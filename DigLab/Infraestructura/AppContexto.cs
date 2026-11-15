@@ -90,12 +90,18 @@ namespace DigLab.Infraestructura
                     return true;
                 }
 
-                DialogResult respuesta = PantallaError.Mostrar(
-                    titulo,
-                    ConAvisoAlEstudiante(problema),
-                    "Reintentar",
-                    !Kiosco.Activo,
-                    Kiosco.Activo ? 30 : 0);
+                // En el kiosco, ademas de reintentar, se entra con una memoria de emergencia o con
+                // la contrasena de un administrador (DigLab 1.3.2): antes solo se reintentaba.
+                DialogResult respuesta = Kiosco.Activo
+                    ? PantallaError.MostrarArranque(titulo, ConAvisoAlEstudiante(problema), 30)
+                    : PantallaError.Mostrar(titulo, ConAvisoAlEstudiante(problema), "Reintentar", true, 0);
+
+                if (respuesta == DialogResult.Abort)
+                {
+                    SesionEquipo.LiberarEmergencia();
+                    IniciarVigilanciaConexion();
+                    return true;
+                }
 
                 if (respuesta != DialogResult.Retry)
                 {

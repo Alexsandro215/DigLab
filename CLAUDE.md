@@ -1,8 +1,10 @@
 # DigLab: lo primero al abrir este proyecto
 
-## ⚠ Tarea pendiente en la escuela: aplicar db/29 antes de instalar DigLab 1.3
+## ✓ Tarea de la escuela: aplicar db/29 antes de instalar DigLab 1.3
 
-**Estado: PENDIENTE** (la dejó el usuario el 13/11/2026: «cuando se lea este proyecto, que se haga la migración, ya que no estaré aquí para hacerla»).
+**Estado: HECHA el 13/11/2026.** Comprobado el 15/11/2026 solo leyendo: en `sql.teschi.edu.mx` las tablas `actualizaciones`, `actualizaciones_trozos` y `ordenes_equipos` existen desde el 13/11/2026 a las 10:07 (hora de México; el respaldo de `migrar_bd.ps1` es de las 10:06), y ya se publicaron ahí las versiones 1.3.0, 1.3.1 y 1.3.4. No hay que volver a aplicarla; lo de abajo queda como referencia.
+
+(La dejó el usuario el 13/11/2026: «cuando se lea este proyecto, que se haga la migración, ya que no estaré aquí para hacerla».)
 
 La base de la escuela (servidor `sql.teschi.edu.mx`, base `teschi_otru`) tiene las migraciones hasta la `db/28` (comprobado el 13/11/2026). Le falta **`db/29_actualizaciones.sql`**, que crea tres tablas: `actualizaciones`, `actualizaciones_trozos` y `ordenes_equipos`. No toca nada más.
 

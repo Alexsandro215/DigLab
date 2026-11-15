@@ -44,5 +44,16 @@ using System.Runtime.InteropServices;
 // version a la vista en el kiosco, sin "Crear cuenta" ni contrasena o correo de estudiantes
 // en la administracion, suspension hasta el inicio del dia, los cambios de cada version con
 // sus autores, y Bitacoras ya no pinta de verde una sesion con avisos de estudiantes pendientes.
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+// 1.3.1: en el kiosco, bajo la hora, la clase de ahora (materia, grupo, docente y lo que
+// queda). Sin migracion.
+// 1.3.2: "Reinstalar este equipo" en Version de DigLab (asistente completo, /REINSTALAR), la
+// memoria de emergencia se reconoce con solo conectarla, y si DigLab es el shell de la cuenta
+// arranca como kiosco aunque falte ModoKiosco. Sin migracion.
+// 1.3.3: la pantalla de arranque del kiosco (sin servidor o sin laboratorio) ya no solo
+// reintenta: se entra con una memoria de emergencia o con la contrasena de un administrador
+// (sin servidor, el que publico la version: admin_emergencia.txt). Sin migracion.
+// 1.3.4: los ajustes de cada equipo van en equipo.config (el Setup no lo trae: una instalacion
+// cortada ya no los borra), y si al instalar el kiosco no queda usable (sin ModoKiosco,
+// laboratorio o conexion) se quita en vez de dejar la pantalla negra. Sin migracion.
+[assembly: AssemblyVersion("1.3.4.0")]
+[assembly: AssemblyFileVersion("1.3.4.0")]

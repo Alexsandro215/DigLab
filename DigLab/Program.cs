@@ -38,6 +38,11 @@ namespace DigLab
             try
             {
                 codigo = MemoriasEmergenciaDatos.CopiarAlEquipo(Emergencia.RutaCopia, out detalle);
+                // Y el administrador que publico la version (DigLab 1.3.2): su contrasena abre el
+                // equipo cuando no arranca. No cambia el codigo de salida de las memorias.
+                string delAdmin;
+                AdminDeEmergencia.CopiarAlEquipo(out delAdmin);
+                detalle += " " + delAdmin;
             }
             catch (Exception ex)
             {

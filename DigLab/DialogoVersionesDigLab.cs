@@ -19,7 +19,7 @@ namespace DigLab
     /// </summary>
     internal sealed class DialogoVersionesDigLab : Form
     {
-        private const int Ancho = 960;
+        private const int Ancho = 1060;
         private const int AnchoLista = 400;
         private static readonly Color Gris = Color.FromArgb(80, 80, 80);
 
@@ -31,6 +31,7 @@ namespace DigLab
         private readonly Button btnPublicar;
         private readonly Button btnRetirar;
         private readonly Button btnActualizarYa;
+        private readonly Button btnReinstalar;
         private readonly Button btnCerrar;
         private List<VersionPublicada> versiones = new List<VersionPublicada>();
         private bool publicando;
@@ -106,7 +107,11 @@ namespace DigLab
             // La senal a los equipos de un laboratorio: instalar ya, sin esperar 10 minutos.
             btnActualizarYa = EstiloHorarios.CrearBoton("Actualizar ya un laboratorio...", new Point(btnRetirar.Right + 10, y), new Size(250, 40));
             btnActualizarYa.Click += (s, e) => ActualizarYa();
-            Controls.AddRange(new Control[] { btnRetirar, btnActualizarYa, btnPublicar, btnCerrar });
+            // DigLab 1.3.2: volver a instalar ESTE equipo con el asistente completo (tipo de equipo,
+            // laboratorio, contrasena de la base), para el que quedo mal instalado.
+            btnReinstalar = EstiloHorarios.CrearBoton("Reinstalar este equipo...", new Point(btnActualizarYa.Right + 10, y), new Size(230, 40));
+            btnReinstalar.Click += (s, e) => Reinstalar();
+            Controls.AddRange(new Control[] { btnRetirar, btnActualizarYa, btnReinstalar, btnPublicar, btnCerrar });
             AcceptButton = btnPublicar;
             ActiveControl = btnPublicar;
 
@@ -226,6 +231,7 @@ namespace DigLab
             VersionPublicada elegida = Elegida();
             btnRetirar.Enabled = !publicando && elegida != null && !elegida.RetiradaEn.HasValue && elegida.Completa;
             btnActualizarYa.Enabled = !publicando && versiones.Exists(v => v.Vigente);
+            btnReinstalar.Enabled = !publicando && versiones.Exists(v => v.Vigente && v.Completa);
             btnCerrar.Enabled = !publicando;
             if (publicando)
             {
@@ -330,6 +336,111 @@ namespace DigLab
                 lblEstado.Text = "Publicada: DigLab " + ActualizacionesDatos.Mostrar(version) + ". Los equipos del laboratorio con conexión la instalan "
                     + "en menos de 10 minutos, cuando nadie los usa; los de administración y docentes la ofrecen al abrir DigLab.";
                 Recargar(tarea.Result);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        /// <summary>
+        /// Baja el instalador de la version que se instala y abre su asistente completo (no en
+        /// silencio): en el se vuelve a elegir el tipo de equipo, el laboratorio y la contrasena
+        /// de la base. Sirve en un equipo que quedo mal instalado, tambien en el kiosco, donde el
+        /// administrador puede entrar a DigLab. Windows pide la contrasena de un administrador; el
+        /// instalador cierra DigLab (y, en el kiosco, que Windows no lo reabra) mientras instala.
+        /// </summary>
+        private void Reinstalar()
+        {
+            if (Permisos.Bloquear(this, "Reinstalar DigLab en este equipo")) return;
+            lblError.Text = "";
+            VersionPublicada version;
+            try
+            {
+                using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+                {
+                    version = ActualizacionesDatos.UltimaVigente(conexion);
+                }
+            }
+            catch (Exception ex)
+            {
+                lblError.Text = TextoDeFallo("Leer la version para reinstalar", "No se pudo leer la versión publicada", ex);
+                return;
+            }
+
+            if (version == null)
+            {
+                lblError.Text = "Primero publica una versión: «Reinstalar este equipo» usa la que está publicada.";
+                return;
+            }
+
+            string mostrada = ActualizacionesDatos.Mostrar(version.Numero);
+            if (!DialogoConfirmacion.Preguntar(this, "Reinstalar este equipo", "¿Reinstalar DigLab " + mostrada + " en esta computadora?",
+                "Se descarga de la base y se abre su instalador completo: ahí vuelves a elegir el tipo de equipo, el laboratorio "
+                + "y la contraseña de la base. Windows pedirá la contraseña de un administrador. Mientras se instala, DigLab se cierra.",
+                "Reinstalar"))
+            {
+                return;
+            }
+
+            string ruta = Path.Combine(Path.GetTempPath(), "DigLab-Setup-" + version.Version + "-reinstalar.exe");
+            publicando = true;
+            ActualizarBotones();
+            barra.Value = 0;
+            barra.Visible = true;
+            lblEstado.ForeColor = Gris;
+            lblEstado.Text = "Descargando DigLab " + mostrada + "...";
+            Cursor = Cursors.WaitCursor;
+            Task.Run(() => ActualizacionesDatos.Descargar(version, ruta, porciento =>
+            {
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        barra.Value = Math.Max(0, Math.Min(100, porciento));
+                        lblEstado.Text = "Descargando DigLab " + mostrada + "... " + porciento + " %";
+                    }));
+                }
+                catch (InvalidOperationException)
+                {
+                    // La ventana ya no esta.
+                }
+            })).ContinueWith(tarea =>
+            {
+                publicando = false;
+                Cursor = Cursors.Default;
+                barra.Visible = false;
+                btnPublicar.Enabled = true;
+                ActualizarBotones();
+                if (tarea.IsFaulted)
+                {
+                    lblEstado.Text = "";
+                    lblError.Text = TextoDeFallo("Descargar DigLab " + version.Version + " para reinstalar", "No se pudo descargar", tarea.Exception.GetBaseException());
+                    return;
+                }
+
+                try
+                {
+                    // /REINSTALAR: el asistente completo aunque este equipo ya tenga conexion
+                    // (instalador/DigLab.iss). Sin "runas": el instalador pide el permiso.
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ruta, "/REINSTALAR")
+                    {
+                        UseShellExecute = true,
+                        WorkingDirectory = Path.GetDirectoryName(ruta) ?? ""
+                    });
+                }
+                catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                {
+                    lblEstado.Text = "";
+                    lblError.Text = "No se reinstaló: Windows necesita la contraseña de un administrador.";
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    lblEstado.Text = "";
+                    lblError.Text = TextoDeFallo("Abrir el instalador para reinstalar", "No se pudo abrir el instalador", ex);
+                    return;
+                }
+
+                Log.Info("Reinstalar este equipo: se abrio el instalador de DigLab " + version.Version + ".");
+                lblEstado.ForeColor = Color.DarkGreen;
+                lblEstado.Text = "Se abrió el instalador de DigLab " + mostrada + ". Sigue sus pasos; al empezar a instalar, cierra DigLab solo.";
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 

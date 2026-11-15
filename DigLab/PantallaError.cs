@@ -13,7 +13,7 @@ namespace DigLab
     /// pasado un tiempo, para que un equipo sin red se recupere sin que nadie
     /// tenga que tocarlo.
     /// </summary>
-    public class PantallaError : Form
+    public partial class PantallaError : Form
     {
         private readonly int segundosAutoReintento;
         private int segundosRestantes;
@@ -24,10 +24,29 @@ namespace DigLab
         private Label lblMensaje;
         private Label lblRutaLog;
 
-        private PantallaError(string titulo, string mensaje, string textoBotonPrincipal, bool permitirCerrar, int segundosAutoReintento)
+        private PantallaError(string titulo, string mensaje, string textoBotonPrincipal, bool permitirCerrar, int segundosAutoReintento,
+            bool conSalidaDeEmergencia = false)
         {
             this.segundosAutoReintento = segundosAutoReintento;
             InicializarComponentes(titulo, mensaje, textoBotonPrincipal, permitirCerrar);
+            if (conSalidaDeEmergencia)
+            {
+                // PantallaError.Emergencia.cs: la memoria o la contrasena de un administrador.
+                PrepararSalidaDeEmergencia();
+            }
+        }
+
+        /// <summary>
+        /// La del arranque en el kiosco (sin servidor o sin laboratorio): ademas de reintentar,
+        /// deja entrar con una memoria de emergencia o con la contrasena de un administrador.
+        /// Devuelve Retry (reintentar) o Abort (se abrio la salida de emergencia).
+        /// </summary>
+        public static DialogResult MostrarArranque(string titulo, string mensaje, int segundosAutoReintento)
+        {
+            using (PantallaError pantalla = new PantallaError(titulo, mensaje, "Reintentar", false, segundosAutoReintento, true))
+            {
+                return pantalla.ShowDialog();
+            }
         }
 
         /// <summary>

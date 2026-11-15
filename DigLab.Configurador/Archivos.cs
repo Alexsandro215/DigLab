@@ -27,19 +27,44 @@ namespace DigLab.Configurador
 
         public static string RutaConexion(string destino) { return Path.Combine(destino, "connections.config"); }
 
-        /// <summary>Escribe (o crea) claves de appSettings sin tocar el resto del archivo.</summary>
+        /// <summary>
+        /// Los ajustes de ESTE equipo (laboratorio, ModoKiosco, numero de maquina...) viven en
+        /// equipo.config, junto al .config, y no dentro de el (DigLab 1.3.4). El .config lo trae
+        /// el Setup en cada instalacion y lo copia encima; antes, si la instalacion se cortaba
+        /// entre copiarlo y reponer los ajustes, el equipo quedaba sin ModoKiosco ni laboratorio
+        /// (y con DigLab de shell: pantalla negra). equipo.config no va en el Setup, asi que
+        /// nada lo pisa. El .config lo enlaza con appSettings file="equipo.config": .NET lee
+        /// los dos y, si una clave esta en ambos, gana equipo.config.
+        /// </summary>
+        public const string ArchivoEquipo = "equipo.config";
+
+        /// <summary>equipo.config junto a ese .config.</summary>
+        public static string AjustesDelEquipo(string archivo)
+        {
+            return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(archivo)) ?? "", ArchivoEquipo);
+        }
+
+        /// <summary>Escribe (o crea) claves en equipo.config y deja el .config enlazado a el, sin tocar lo demas.</summary>
         public static void EscribirAjustes(string archivo, IDictionary<string, string> ajustes)
         {
+            EnlazarAjustesDelEquipo(archivo);
+
+            string externo = AjustesDelEquipo(archivo);
             XmlDocument xml = new XmlDocument { PreserveWhitespace = true };
-            xml.Load(archivo);
-            XmlElement raiz = xml.DocumentElement;
-            XmlElement seccion = raiz["appSettings"];
-            if (seccion == null)
+            if (File.Exists(externo))
             {
-                seccion = xml.CreateElement("appSettings");
-                raiz.AppendChild(seccion);
+                xml.Load(externo);
             }
 
+            if (xml.DocumentElement == null || xml.DocumentElement.Name != "appSettings")
+            {
+                xml = new XmlDocument { PreserveWhitespace = true };
+                xml.AppendChild(xml.CreateXmlDeclaration("1.0", "utf-8", null));
+                xml.AppendChild(xml.CreateComment(" Ajustes de este equipo (DigLab-Setup.exe). El Setup no trae este archivo: ninguna instalacion lo pisa. "));
+                xml.AppendChild(xml.CreateElement("appSettings"));
+            }
+
+            XmlElement seccion = xml.DocumentElement;
             foreach (KeyValuePair<string, string> par in ajustes)
             {
                 XmlElement nodo = null;
@@ -63,10 +88,43 @@ namespace DigLab.Configurador
                 nodo.SetAttribute("value", par.Value ?? "");
             }
 
+            // Primero a un temporal y luego se cambia de nombre: un corte a medias no deja el
+            // archivo a medio escribir.
+            string temporal = externo + ".nuevo";
+            xml.Save(temporal);
+            if (File.Exists(externo))
+            {
+                File.Replace(temporal, externo, null);
+            }
+            else
+            {
+                File.Move(temporal, externo);
+            }
+        }
+
+        /// <summary>Pone appSettings file="equipo.config" en el .config, si no lo tiene (el de una version anterior).</summary>
+        private static void EnlazarAjustesDelEquipo(string archivo)
+        {
+            XmlDocument xml = new XmlDocument { PreserveWhitespace = true };
+            xml.Load(archivo);
+            XmlElement raiz = xml.DocumentElement;
+            XmlElement seccion = raiz["appSettings"];
+            if (seccion == null)
+            {
+                seccion = xml.CreateElement("appSettings");
+                raiz.AppendChild(seccion);
+            }
+
+            if (seccion.GetAttribute("file") == ArchivoEquipo)
+            {
+                return;
+            }
+
+            seccion.SetAttribute("file", ArchivoEquipo);
             xml.Save(archivo);
         }
 
-        private static IEnumerable<XmlElement> Entradas(string archivo)
+        private static IEnumerable<XmlElement> Entradas(string archivo, bool externo)
         {
             if (!File.Exists(archivo))
             {
@@ -75,7 +133,9 @@ namespace DigLab.Configurador
 
             XmlDocument xml = new XmlDocument();
             xml.Load(archivo);
-            XmlElement seccion = xml.DocumentElement == null ? null : xml.DocumentElement["appSettings"];
+            XmlElement seccion = xml.DocumentElement == null ? null
+                : externo ? (xml.DocumentElement.Name == "appSettings" ? xml.DocumentElement : null)
+                : xml.DocumentElement["appSettings"];
             if (seccion == null)
             {
                 yield break;
@@ -91,17 +151,27 @@ namespace DigLab.Configurador
             }
         }
 
-        public static string LeerAjuste(string archivo, string clave)
+        /// <summary>Lo que DigLab lee de verdad: el .config y, encima, equipo.config.</summary>
+        private static Dictionary<string, string> Ajustes(string archivo)
         {
-            foreach (XmlElement elemento in Entradas(archivo))
+            Dictionary<string, string> ajustes = new Dictionary<string, string>();
+            foreach (XmlElement elemento in Entradas(archivo, false))
             {
-                if (elemento.GetAttribute("key") == clave)
-                {
-                    return elemento.GetAttribute("value");
-                }
+                ajustes[elemento.GetAttribute("key")] = elemento.GetAttribute("value");
             }
 
-            return null;
+            foreach (XmlElement elemento in Entradas(AjustesDelEquipo(archivo), true))
+            {
+                ajustes[elemento.GetAttribute("key")] = elemento.GetAttribute("value");
+            }
+
+            return ajustes;
+        }
+
+        public static string LeerAjuste(string archivo, string clave)
+        {
+            string valor;
+            return Ajustes(archivo).TryGetValue(clave, out valor) ? valor : null;
         }
 
         /// <summary>
@@ -120,12 +190,11 @@ namespace DigLab.Configurador
 
         private static void AnotarAjustes(StringBuilder texto, char marca, string archivo)
         {
-            foreach (XmlElement elemento in Entradas(archivo))
+            foreach (KeyValuePair<string, string> par in Ajustes(archivo))
             {
-                string valor = elemento.GetAttribute("value");
-                if (valor.Length > 0)
+                if (par.Value.Length > 0)
                 {
-                    texto.Append(marca).Append(elemento.GetAttribute("key")).Append('=').Append(valor).Append('\n');
+                    texto.Append(marca).Append(par.Key).Append('=').Append(par.Value).Append('\n');
                 }
             }
         }

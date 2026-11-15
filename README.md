@@ -1,8 +1,7 @@
 # DigLab 2.0
 
-> **⚠ Pendiente en la escuela (13/11/2026):** antes de instalar DigLab 1.3, hay que aplicar
-> `db/29_actualizaciones.sql` en la base de la escuela con `deploy/migrar_bd.ps1`. Los pasos
-> están en [CLAUDE.md](CLAUDE.md). El instalador 1.3 es `instalador/DigLab-Setup.exe`.
+> **Base de la escuela:** `db/29_actualizaciones.sql` ya está aplicada (13/11/2026), y las
+> versiones nuevas se publican desde Laboratorios › «Versión de DigLab...». Ver [CLAUDE.md](CLAUDE.md).
 
 Sistema de registro de bitácoras para los laboratorios de cómputo del TESCHI.
 Aplicación de escritorio **WinForms sobre .NET Framework 4.7.2** con base de

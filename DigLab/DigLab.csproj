@@ -231,6 +231,7 @@
     <Compile Include="Infraestructura\NombreAnterior.cs" />
     <Compile Include="Infraestructura\DirectivasKiosco.cs" />
     <Compile Include="Infraestructura\Emergencia.cs" />
+    <Compile Include="Infraestructura\AdminDeEmergencia.cs" />
     <Compile Include="Infraestructura\LibroExcel.cs" />
     <Compile Include="Infraestructura\LectorExcel.cs" />
     <Compile Include="Infraestructura\EnviadorBitacoras.cs" />
@@ -271,6 +272,18 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Login.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="PantallaError.Emergencia.cs">
+      <DependentUpon>PantallaError.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Login.MemoriaEmergencia.cs">
+      <DependentUpon>Login.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Login.ClaseKiosco.cs">
+      <DependentUpon>Login.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Login.designer.cs">

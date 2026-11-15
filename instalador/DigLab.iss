@@ -70,8 +70,9 @@ Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 ; El configurador y lo que necesita para hablar con la base, disponibles desde antes de
 ; instalar (dontcopy: se extraen al temporal; ver Temporales).
 Source: "{#Carga}\Configurador\*"; Flags: dontcopy
-Source: "{#Carga}\DigLab\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Carga}\Vigilante\*"; DestDir: "{app}\Vigilante"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: EsKiosco
+; equipo.config (los ajustes de cada equipo, DigLab 1.3.4) nunca va en el Setup: si fuera, lo pisaria.
+Source: "{#Carga}\DigLab\*"; DestDir: "{app}"; Excludes: "equipo.config"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Carga}\Vigilante\*"; DestDir: "{app}\Vigilante"; Excludes: "equipo.config"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: EsKiosco
 ; Se queda instalado para poder deshacer el kiosco al desinstalar.
 Source: "{#Carga}\Configurador\DigLab.Configurador.exe"; DestDir: "{app}\Configurador"; Flags: ignoreversion
 
@@ -320,7 +321,9 @@ begin
     ModoPrevio := Renglon(Lineas, 'MODO');
     CuentaPrevia := Renglon(Lineas, 'CUENTA');
     LaboratorioPrevio := Renglon(Lineas, 'LABORATORIO');
-    Actualizando := Renglon(Lineas, 'CONEXION') <> 'NO';
+    // /REINSTALAR (DigLab 1.3.2, "Reinstalar este equipo" de Version de DigLab): el asistente
+    // completo aunque ya haya conexion, para volver a elegir el tipo, la base y el laboratorio.
+    Actualizando := (Renglon(Lineas, 'CONEXION') <> 'NO') and (Pos('/REINSTALAR', Uppercase(GetCmdTail)) = 0);
   end;
 end;
 

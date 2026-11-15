@@ -206,6 +206,8 @@ namespace DigLab
             Controls.Add(btnEmergencia);
             btnEmergencia.BringToFront();
             ColocarBotonEmergencia();
+            // Y sin pulsarlo: con conectar una memoria autorizada (Login.MemoriaEmergencia.cs).
+            IniciarDeteccionDeMemoria();
         }
 
         /// <summary>Justo encima del de apagar, y mas discreto que el.</summary>
@@ -446,6 +448,12 @@ namespace DigLab
                 return;
             }
 
+            LiberarPorEmergencia();
+        }
+
+        /// <summary>Abre el escritorio sin bitacora: con el boton o al conectar una memoria autorizada.</summary>
+        private void LiberarPorEmergencia()
+        {
             this.Hide();
             if (!SesionEquipo.LiberarEmergencia())
             {

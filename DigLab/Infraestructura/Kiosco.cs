@@ -100,14 +100,53 @@ namespace DigLab.Infraestructura
                 return EsVerdadero(desdeEntorno);
             }
 
+            bool configurado = false;
             try
             {
-                return EsVerdadero(ConfigurationManager.AppSettings[ClaveAppSettings]);
+                configurado = EsVerdadero(ConfigurationManager.AppSettings[ClaveAppSettings]);
             }
             catch (ConfigurationErrorsException)
             {
                 // Un App.config roto ya lo reporta la comprobacion de conexion con
-                // un mensaje claro; aqui basta con no activar el kiosco.
+                // un mensaje claro; aqui basta con no fiarse de el.
+            }
+
+            if (configurado)
+            {
+                return true;
+            }
+
+            // DigLab 1.3.2 (pedido del 2026-11-13): una instalacion que no termino dejo a DigLab
+            // como shell de la cuenta sin ModoKiosco en DigLab.exe.config. Asi arrancaba como
+            // ventana, sobre negro (sin explorer.exe no hay escritorio) y con su boton de
+            // cerrar: al cerrarla, el equipo se quedaba sin nada. Si DigLab es el shell, es
+            // kiosco aunque el archivo no lo diga.
+            if (EsElShellDeEstaCuenta())
+            {
+                Log.Aviso("DigLab es el shell de esta cuenta, pero DigLab.exe.config no tiene ModoKiosco=true: "
+                    + "se arranca como kiosco. Vuelve a instalar este equipo (Version de DigLab > Reinstalar este equipo).");
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>Si el shell de la cuenta de Windows con la que corre DigLab es DigLab.exe (Winlogon\Shell de HKCU).</summary>
+        private static bool EsElShellDeEstaCuenta()
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey winlogon = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", false))
+                {
+                    string shell = winlogon == null ? null : Convert.ToString(winlogon.GetValue("Shell"));
+                    return !string.IsNullOrWhiteSpace(shell)
+                        && shell.IndexOf("DigLab.exe", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch (Exception)
+            {
+                // Sin poder leerlo, como antes: lo dice el archivo.
                 return false;
             }
         }

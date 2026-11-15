@@ -155,6 +155,7 @@ namespace DigLab
             if (Kiosco.Activo)
             {
                 ConstruirInfoKiosco();
+                ConstruirClaseKiosco();
                 ConstruirIndicadorInternet();
             }
 
@@ -445,6 +446,9 @@ namespace DigLab
                 g.DrawEllipse(anillo, -grande * 25 / 100, todo.Bottom - grande * 35 / 100, grande * 60 / 100, grande * 60 / 100);
             }
 
+            // En el kiosco, la clase de ahora bajo la fecha (Login.ClaseKiosco.cs).
+            PintarClaseKiosco(g);
+
             if (panelTarjeta.Width <= 0)
             {
                 return;
@@ -522,6 +526,8 @@ namespace DigLab
             DateTime ahora = DateTime.Now;
             lblHora.Text = ahora.ToString("HH:mm", mexico);
             lblFecha.Text = ahora.ToString("dddd d 'de' MMMM", mexico);
+            // "quedan 48 min" tambien cambia con el reloj.
+            PonerTextosClase();
             ColocarInfoKiosco();
         }
 
@@ -535,6 +541,7 @@ namespace DigLab
             lblEquipo.Location = new Point(40, 36);
             lblHora.Location = new Point(34, lblEquipo.Text.Length > 0 ? 62 : 36);
             lblFecha.Location = new Point(42, lblHora.Bottom + 2);
+            ColocarClaseKiosco();
             if (indicadorInternet != null)
             {
                 indicadorInternet.Location = new Point(ClientSize.Width - indicadorInternet.Width - 36, 36);

@@ -158,6 +158,23 @@ namespace DigLab.Configurador
             ver(Archivos.LeerAjuste(config, "Laboratorio") == "Cómputo & Redes «1»", "el laboratorio, con acentos y &");
             ver(Archivos.LeerAjuste(config, "Otro") == "sigue", "no toca lo demás del .config");
             ver(File.ReadAllText(config).Contains("<runtime>"), "conserva sus otras secciones");
+            ver(File.Exists(Archivos.AjustesDelEquipo(config)), "los ajustes del equipo van a equipo.config");
+            ver(File.ReadAllText(config).Contains("file=\"equipo.config\""), "el .config queda enlazado a equipo.config");
+
+            // DigLab 1.3.4: el Setup copia su .config de fabrica encima (ya enlazado) y la
+            // instalacion se corta ANTES de reponer los ajustes: tienen que seguir ahi.
+            File.WriteAllText(config, Vacio.Replace("<appSettings>", "<appSettings file=\"equipo.config\">"));
+            ver(Archivos.LeerAjuste(config, "ModoKiosco") == "true" && Archivos.LeerAjuste(config, "Laboratorio") == "Cómputo & Redes «1»",
+                "una instalación que pisa el .config y se corta no borra los ajustes del equipo");
+            System.Configuration.Configuration leida = System.Configuration.ConfigurationManager.OpenMappedExeConfiguration(
+                new System.Configuration.ExeConfigurationFileMap { ExeConfigFilename = config }, System.Configuration.ConfigurationUserLevel.None);
+            ver(leida.AppSettings.Settings["ModoKiosco"] != null && leida.AppSettings.Settings["ModoKiosco"].Value == "true"
+                && leida.AppSettings.Settings["Laboratorio"].Value == "Cómputo & Redes «1»" && leida.AppSettings.Settings["Otro"].Value == "sigue",
+                ".NET lee equipo.config encima del .config (como lo lee DigLab)");
+            ver(Pasos.ProblemaDelKiosco(destino) == "no tiene la conexión a la base", "la revisión del kiosco ve lo que falta (aquí, la conexión)");
+            File.Delete(Archivos.AjustesDelEquipo(config));
+            ver(Pasos.ProblemaDelKiosco(destino) == "la configuración no dice ModoKiosco=true", "y sin los ajustes, que falta ModoKiosco");
+            Archivos.EscribirAjustes(config, new Dictionary<string, string> { { "ModoKiosco", "true" }, { "Laboratorio", "Cómputo & Redes «1»" }, { "NumeroMaquina", "12" }, { "CarpetaDatos", @"D:\Datos" }, { "ClaveRecuperacion", "clave=de-prueba-sin-valor" }, { "UnaClaveQueAunNoExiste", "sigue" } });
 
             string ajustes = Path.Combine(destino, "ajustes.txt");
             Archivos.GuardarAjustes(destino, ajustes);

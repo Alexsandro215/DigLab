@@ -146,7 +146,114 @@ namespace DigLab.Configurador
             public string RutaAjustes;
         }
 
+        /// <summary>
+        /// Configura el equipo y, si es un kiosco, comprueba al final que quedo usable (DigLab
+        /// 1.3.4, pedido del 2026-11-13): con ModoKiosco, laboratorio y conexion a la base. Si no,
+        /// quita el kiosco (shell, directivas e inicio automatico) para que el equipo no se quede
+        /// en una pantalla negra de la que no se sale, y lo dice. Se comprueba aunque la
+        /// configuracion haya fallado a medias: es justo cuando puede quedar mal.
+        /// </summary>
         public static void Configurar(Datos datos)
+        {
+            Exception fallo = null;
+            try
+            {
+                ConfigurarSinRevisar(datos);
+            }
+            catch (Exception ex)
+            {
+                fallo = ex;
+            }
+
+            if (EsKiosco(datos.Modo) && !Sistema.Simular)
+            {
+                string problema = ProblemaDelKiosco(datos.Destino);
+                if (problema != null)
+                {
+                    Salida.Paso("El kiosco no quedó bien: se quita");
+                    DesactivarKiosco(datos.Destino, datos.Cuenta);
+                    throw new FalloDeInstalacion("El equipo no quedó listo como kiosco (" + problema + "). Para que no se quede en una pantalla "
+                        + "negra, se quitó el kiosco: arranca con el escritorio de Windows. Corrige eso y vuelve a abrir el instalador"
+                        + (fallo != null ? ". Antes falló: " + fallo.Message : "."));
+                }
+            }
+
+            if (fallo != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fallo).Throw();
+            }
+        }
+
+        /// <summary>Null si el kiosco puede arrancar: ModoKiosco=true, un laboratorio y conexion a la base.</summary>
+        internal static string ProblemaDelKiosco(string destino)
+        {
+            string config = Archivos.ConfigDigLab(destino);
+            if (!File.Exists(config))
+            {
+                return "falta DigLab.exe.config";
+            }
+
+            if (!string.Equals(Archivos.LeerAjuste(config, "ModoKiosco"), "true", StringComparison.OrdinalIgnoreCase))
+            {
+                return "la configuración no dice ModoKiosco=true";
+            }
+
+            if (string.IsNullOrWhiteSpace(Archivos.LeerAjuste(config, "Laboratorio")))
+            {
+                return "no tiene laboratorio";
+            }
+
+            if (Archivos.LeerConexion(destino) == null)
+            {
+                return "no tiene la conexión a la base";
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Lo minimo para que el equipo arranque con el escritorio de Windows: sin shell ni
+        /// directivas de DigLab en la cuenta del kiosco y sin inicio automatico. Conserva los
+        /// archivos, el vigilante y el tipo de equipo, para volver a instalar encima.
+        /// </summary>
+        private static void DesactivarKiosco(string destino, string cuenta)
+        {
+            if (string.IsNullOrWhiteSpace(cuenta))
+            {
+                using (RegistryKey equipo = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey clave = equipo.OpenSubKey(RutaRegistro))
+                {
+                    cuenta = clave == null ? null : clave.GetValue(ValorCuentaKiosco) as string;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(cuenta) || !Cuenta.Existe(cuenta))
+            {
+                Salida.Aviso("No hay cuenta de kiosco que deshacer.");
+                return;
+            }
+
+            Intentar("Apagar el inicio de sesión automático", Kiosco.QuitarInicioAutomatico);
+            string exeDigLab = Path.Combine(destino, "DigLab.exe");
+            Intentar("Quitar el shell y las directivas de «" + cuenta + "»", () =>
+                Kiosco.ConRegistroDeLaCuenta(Cuenta.Sid(cuenta), raiz => Kiosco.BorrarValores(raiz, Kiosco.ValoresUsuario(exeDigLab))));
+            if (CuentaEsOriginal())
+            {
+                Intentar("Devolverle a «" + cuenta + "» sus permisos sobre su registro", () =>
+                {
+                    SecurityIdentifier sid = Cuenta.Sid(cuenta);
+                    Kiosco.ConRegistroDeLaCuenta(sid, raiz =>
+                    {
+                        Kiosco.DesprotegerShell(raiz, Kiosco.ClaveShell, sid);
+                        Kiosco.QuitarPermisoDirectivas(raiz, sid);
+                    });
+                });
+            }
+
+            Intentar("Devolver el reinicio automático del escritorio de Windows", () => Kiosco.ReinicioDelShell(true));
+        }
+
+        private static void ConfigurarSinRevisar(Datos datos)
         {
             bool kiosco = EsKiosco(datos.Modo);
             string cadena = BaseDatos.CadenaDelEntorno();
