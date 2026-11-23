@@ -128,6 +128,10 @@ namespace DigLab.conexion
         public const string QuitarSuspension = "quitar_suspension";
         /// <summary>Se mandaron apagar los equipos de un laboratorio o de todos (TipoDeCambio.Laboratorio, ordenes_equipos).</summary>
         public const string Apagar = "apagar";
+        /// <summary>Los kioscos de un laboratorio abren el escritorio sin bitacora (TipoDeCambio.Laboratorio, db/30).</summary>
+        public const string QuitarKiosco = "quitar_kiosco";
+        /// <summary>Se vuelve a poner el kiosco en un laboratorio (TipoDeCambio.Laboratorio, db/30).</summary>
+        public const string PonerKiosco = "poner_kiosco";
     }
 
     /// <summary>Un cambio por anotar (HistorialCambios.Anotar), en la misma transaccion que el cambio.</summary>
@@ -449,6 +453,10 @@ namespace DigLab.conexion
                             return "Laboratorio deshabilitado";
                         case AccionDeCambio.Apagar:
                             return "Se mandó apagar los equipos";
+                        case AccionDeCambio.QuitarKiosco:
+                            return "Se quitó el kiosco";
+                        case AccionDeCambio.PonerKiosco:
+                            return "Se volvió a poner el kiosco";
                         default:
                             return "Laboratorio renombrado";
                     }

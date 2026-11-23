@@ -115,7 +115,7 @@ namespace DigLab.Configurador
             }
             else if (string.IsNullOrWhiteSpace(Archivos.LeerAjuste(config, "EmergenciaMemoria")))
             {
-                Salida.Aviso("Sin memorias de emergencia: regístralas en DigLab (Laboratorios > Memorias de emergencia). Sin servidor y "
+                Salida.Aviso("Sin memorias de emergencia: regístralas en DigLab (Laboratorios > Mantenimiento > Memorias de emergencia). Sin servidor y "
                     + "sin bitácora, solo se llega al escritorio con otra cuenta del equipo, si la hay.");
             }
 

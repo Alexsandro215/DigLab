@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using DigLab.Infraestructura;
 using MySql.Data.MySqlClient;
 
@@ -78,49 +79,99 @@ namespace DigLab.conexion
         }
 
         /// <summary>
-        /// DigLab.exe --revisar-ordenes (el vigilante, como SYSTEM): si la administracion
-        /// mando apagar los equipos de este laboratorio (o de todos) mientras este ya estaba
-        /// encendido y la orden no ha caducado. Codigo de salida: 0 nada; 20 apagar (detalle
-        /// "APAGAR id"); 1 sin servidor; 3 la base no tiene la tabla. Sin acentos: va al log
-        /// del vigilante, que es ASCII.
+        /// DigLab.exe --revisar-ordenes (el vigilante, como SYSTEM, cada minuto), todo en UNA
+        /// conexion (pedido del 2026-11-16: sin agregar conexiones): que tablas hay, las ordenes
+        /// para este laboratorio (o para todos) y si tiene el kiosco quitado (db/30), y deja el
+        /// estado de este equipo (equipos_estado, db/30). Dice una linea por cosa:
+        ///   "APAGAR id"      una orden de apagar mandada despues de encenderse, sin caducar
+        ///   "ACTUALIZAR id"  una orden de "actualizar ya" sin caducar
+        ///   "KIOSCO SI|NO"   si el laboratorio tiene el kiosco puesto (con db/30)
+        /// Codigo de salida: 0 (o 20 si hay que apagar); 1 sin servidor; 3 la base no tiene las
+        /// ordenes (db/29). Sin acentos: va al log del vigilante, que es ASCII.
         /// </summary>
-        public static int RevisarParaElEquipo(out string detalle)
+        public static int RevisarParaElEquipo(ReporteDeEquipo reporte, out string detalle)
         {
             try
             {
                 using (MySqlConnection conexion = new Conexion().GetConexion())
                 {
-                    if (!Esquema.OrdenesEquipos(conexion))
+                    // Sin Esquema: aqui no se avisa de lo que falta (seria una linea por minuto en el log).
+                    bool conOrdenes = false;
+                    bool conEstado = false;
+                    bool conKiosco = false;
+                    using (MySqlCommand comando = new MySqlCommand(@"
+                        SELECT table_name FROM information_schema.tables
+                        WHERE table_schema = DATABASE() AND table_name IN ('ordenes_equipos', 'equipos_estado', 'laboratorios_kiosco')", conexion))
+                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    {
+                        while (lector.Read())
+                        {
+                            string tabla = lector.GetString(0).ToLowerInvariant();
+                            conOrdenes |= tabla == "ordenes_equipos";
+                            conEstado |= tabla == "equipos_estado";
+                            conKiosco |= tabla == "laboratorios_kiosco";
+                        }
+                    }
+
+                    if (!conOrdenes)
                     {
                         detalle = "La base no tiene ordenes para los equipos (falta db/29, o esta cuenta no puede leerlas).";
                         return 3;
                     }
 
-                    // Solo las mandadas despues de encenderse: el tiempo encendido, con un
+                    // Solo las de apagar mandadas despues de encenderse: el tiempo encendido, con un
                     // minuto de margen por si el reloj del equipo y el del servidor no van igual.
-                    long encendido = (long)(GetTickCount64() / 1000UL) + 60;
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        SELECT MAX(o.idordenes_equipos)
-                        FROM ordenes_equipos o
-                        WHERE o.tipo = @Tipo AND o.caduca_en > NOW()
-                          AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND
-                          AND (o.laboratorios_idlaboratorios IS NULL
-                               OR o.laboratorios_idlaboratorios IN (SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio))",
+                    long encendido = (long)(GetTickCount64() / 1000UL);
+                    const string DeEsteLaboratorio = "(o.laboratorios_idlaboratorios IS NULL OR o.laboratorios_idlaboratorios = "
+                        + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))";
+                    StringBuilder lineas = new StringBuilder();
+                    bool apagar = false;
+                    using (MySqlCommand comando = new MySqlCommand(
+                        "SELECT (SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Apagar AND o.caduca_en > NOW() "
+                        + "AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND AND " + DeEsteLaboratorio + "), "
+                        + "(SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Actualizar AND o.caduca_en > NOW() AND " + DeEsteLaboratorio + "), "
+                        + (conKiosco
+                            ? "(SELECT k.sin_kiosco FROM laboratorios_kiosco k WHERE k.laboratorios_idlaboratorios = "
+                              + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))"
+                            : "NULL"),
                         conexion))
                     {
-                        comando.Parameters.AddWithValue("@Tipo", OrdenApagar);
-                        comando.Parameters.AddWithValue("@Encendido", encendido);
+                        comando.Parameters.AddWithValue("@Apagar", OrdenApagar);
+                        comando.Parameters.AddWithValue("@Actualizar", ActualizacionesDatos.OrdenActualizar);
+                        comando.Parameters.AddWithValue("@Encendido", encendido + 60);
                         comando.Parameters.AddWithValue("@Laboratorio", LaboratorioEquipo.NombreConfigurado ?? "");
-                        object valor = comando.ExecuteScalar();
-                        if (valor == null || valor == DBNull.Value)
+                        using (MySqlDataReader lector = comando.ExecuteReader())
                         {
-                            detalle = "Sin ordenes.";
-                            return 0;
-                        }
+                            if (lector.Read())
+                            {
+                                if (!lector.IsDBNull(0))
+                                {
+                                    apagar = true;
+                                    lineas.Append("APAGAR ").Append(Convert.ToInt32(lector.GetValue(0), CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)).Append('\n');
+                                }
 
-                        detalle = "APAGAR " + Convert.ToInt32(valor, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
-                        return CodigoApagar;
+                                if (!lector.IsDBNull(1))
+                                {
+                                    lineas.Append("ACTUALIZAR ").Append(Convert.ToInt32(lector.GetValue(1), CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)).Append('\n');
+                                }
+
+                                if (conKiosco)
+                                {
+                                    bool sinKiosco = !lector.IsDBNull(2) && Convert.ToInt32(lector.GetValue(2), CultureInfo.InvariantCulture) == 1;
+                                    lineas.Append("KIOSCO ").Append(sinKiosco ? "NO" : "SI").Append('\n');
+                                }
+                            }
+                        }
                     }
+
+                    if (conEstado && reporte != null)
+                    {
+                        reporte.SegundosEncendido = encendido;
+                        EquiposDatos.Reportar(conexion, reporte);
+                    }
+
+                    detalle = lineas.Length == 0 ? "Sin ordenes." : lineas.ToString().TrimEnd('\n');
+                    return apagar ? CodigoApagar : 0;
                 }
             }
             catch (Exception ex)

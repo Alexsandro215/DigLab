@@ -1,5 +1,9 @@
 # DigLab: lo primero al abrir este proyecto
 
+## ⚠ Tarea pendiente en la escuela: aplicar db/30 antes de publicar DigLab 1.3.5
+
+**Estado: PENDIENTE** (16/11/2026). `db/30_equipos.sql` crea dos tablas (`equipos_estado` y `laboratorios_kiosco`) y no toca nada más. Sin ella la 1.3.5 funciona, pero Mantenimiento (en Laboratorios) avisa que falta para ver las computadoras y quitar el kiosco. Se aplica igual que la db/29 de abajo (pasos 1 a 4, con las tablas `equipos_estado` y `laboratorios_kiosco` en la consulta): `deploy/migrar_bd.ps1` ya la incluye y respalda la base antes. Después se publica la 1.3.5 en Laboratorios › Mantenimiento › «Versión de DigLab...». Al terminar, cambia este estado por «HECHA el dd/mm/aaaa».
+
 ## ✓ Tarea de la escuela: aplicar db/29 antes de instalar DigLab 1.3
 
 **Estado: HECHA el 13/11/2026.** Comprobado el 15/11/2026 solo leyendo: en `sql.teschi.edu.mx` las tablas `actualizaciones`, `actualizaciones_trozos` y `ordenes_equipos` existen desde el 13/11/2026 a las 10:07 (hora de México; el respaldo de `migrar_bd.ps1` es de las 10:06), y ya se publicaron ahí las versiones 1.3.0, 1.3.1 y 1.3.4. No hay que volver a aplicarla; lo de abajo queda como referencia.
@@ -35,7 +39,7 @@ Hazlo en una computadora de la escuela que tenga este repositorio y llegue a la 
 
 4. **Comprueba** que ya están las tres tablas (la consulta del paso 2).
 
-5. **Después:** instala DigLab 1.3 una sola vez en cada equipo, con `instalador/DigLab-Setup.exe` (de este repositorio) en la memoria USB. Desde entonces, las versiones nuevas se publican en Laboratorios › «Versión de DigLab...» y los equipos se actualizan solos.
+5. **Después:** instala DigLab 1.3 una sola vez en cada equipo, con `instalador/DigLab-Setup.exe` (de este repositorio) en la memoria USB. Desde entonces, las versiones nuevas se publican en Laboratorios › Mantenimiento › «Versión de DigLab...» (desde la 1.3.5; antes, un botón en Laboratorios) y los equipos se actualizan solos.
 
 6. **Marca la tarea como hecha:** cambia arriba «Estado: PENDIENTE» por «Estado: HECHA el dd/mm/aaaa, con lo que dijo el guion». Si se puede, haz commit.
 
@@ -43,4 +47,5 @@ Hazlo en una computadora de la escuela que tenga este repositorio y llegue a la 
 
 - Responde en español. El programa se llama DigLab (antes DigBit; ver README.md).
 - No escribas en la base de la escuela salvo esta tarea, y solo con el respaldo que hace `migrar_bd.ps1`.
+- Copia de pruebas: `docs/copia-de-pruebas.md` explica cómo el profe, con root, copia `teschi_otru` a `teschi_pruebas` en el mismo servidor y crea el usuario `teschi_observa`. Ese usuario solo puede leer `teschi_otru` y en la copia puede todo. Las pruebas que escriben van en `teschi_pruebas`, y solo cuando el usuario lo pida; en `teschi_otru`, nunca. La contraseña de `teschi_observa` tampoco se escribe en archivos, commits ni conversación.
 - Los pendientes y las decisiones están en `docs/pendientes.md` (para la 1.3, los puntos 1m, 1n y 1o). Cómo instalar: `INSTALAR.md`.

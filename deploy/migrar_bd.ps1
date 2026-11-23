@@ -61,6 +61,10 @@
     basta para crearlas; con root da ademas a digbit_equipo solo SELECT sobre
     ellas (un equipo nunca debe poder publicar un instalador).
 
+    La 30 (DigLab 1.3.5: el estado de cada equipo y quitar el kiosco por
+    laboratorio) crea dos tablas y no toca nada mas. Sin ella, la 1.3.5 funciona
+    como la 1.3.4 en eso. Con root da a digbit_equipo leer y escribir su estado.
+
 .EXAMPLE
     .\migrar_bd.ps1 -Servidor 127.0.0.1 -Usuario root -ContrasenaAdmin "LaDelAdministrador"
     .\migrar_bd.ps1 -Servidor 10.0.0.5 -Usuario root -SoloRevisar
@@ -127,7 +131,8 @@ $migraciones = @(
     "26_fallas_resueltas.sql",
     "27_suspensiones.sql",
     "28_memorias_emergencia.sql",
-    "29_actualizaciones.sql"
+    "29_actualizaciones.sql",
+    "30_equipos.sql"
 ) | ForEach-Object { Join-Path $carpetaDb $_ }
 
 # Repone la clave foranea que la 04 quita un momento, si una migracion se

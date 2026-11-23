@@ -40,6 +40,51 @@ namespace DigLab.Infraestructura
         public const string ArchivoPedido = "actualizar_ahora.txt";
 
         /// <summary>
+        /// Como va la actualizacion de este equipo, en palabras ("Descargando la 1.3.5: 45 %"):
+        /// lo escriben la descarga (--buscar-actualizacion) y el vigilante, los dos como
+        /// SYSTEM, junto a DigLab.exe (ahi un estudiante no puede escribir). Lo leen
+        /// --revisar-ordenes, que lo deja en la base para Mantenimiento, y el boton naranja
+        /// del kiosco.
+        /// </summary>
+        public static string RutaEstado
+        {
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "estado_actualizacion.txt"); }
+        }
+
+        /// <summary>Deja el estado de la actualizacion (nunca lanza: es solo para informar).</summary>
+        public static void EscribirEstado(string texto)
+        {
+            try
+            {
+                File.WriteAllText(RutaEstado, texto ?? "", new System.Text.UTF8Encoding(false));
+            }
+            catch (Exception)
+            {
+                // Sin permiso (DigLab abierto como el usuario) o el disco: no importa.
+            }
+        }
+
+        /// <summary>El ultimo estado de la actualizacion, si es de las ultimas 24 horas; si no, null.</summary>
+        public static string LeerEstado()
+        {
+            try
+            {
+                FileInfo archivo = new FileInfo(RutaEstado);
+                if (!archivo.Exists || DateTime.Now - archivo.LastWriteTime > TimeSpan.FromHours(24))
+                {
+                    return null;
+                }
+
+                string texto = File.ReadAllText(archivo.FullName, System.Text.Encoding.UTF8).Trim();
+                return texto.Length == 0 ? null : texto;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Si la administracion mando "actualizar ya" a los equipos del laboratorio de este
         /// kiosco (ordenes_equipos, db/29). Lanza si no hay servidor.
         /// </summary>
@@ -183,6 +228,7 @@ namespace DigLab.Infraestructura
                         // Sin acentos: va al log del vigilante, que es ASCII.
                         detalle = "Al dia con " + ActualizacionesDatos.Mostrar(ActualizacionesDatos.VersionInstalada)
                             + (ultima == null ? " (no hay ninguna publicada)." : ".");
+                        EscribirEstado("Al día con la " + ActualizacionesDatos.Mostrar(ActualizacionesDatos.VersionInstalada) + ".");
                         return 0;
                     }
 
@@ -192,12 +238,15 @@ namespace DigLab.Infraestructura
             catch (Exception ex)
             {
                 detalle = "No se pudo leer la base: " + ex.Message;
+                EscribirEstado("Sin conexión con el servidor para buscar versiones nuevas; se vuelve a intentar en 2 minutos.");
                 return 1;
             }
 
             // Junto a DigLab.exe: C:\DigLab hereda permisos en los que un estudiante solo lee.
             string carpeta = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Actualizacion");
             string ruta = Path.Combine(carpeta, "DigLab-Setup-" + nueva.Version + ".exe");
+            string mostrada = ActualizacionesDatos.Mostrar(nueva.Numero);
+            int avance = 0;
             try
             {
                 Directory.CreateDirectory(carpeta);
@@ -205,20 +254,40 @@ namespace DigLab.Infraestructura
                     && ActualizacionesDatos.HuellaDe(ruta) == nueva.Huella;
                 if (!yaEsta)
                 {
-                    foreach (string viejo in Directory.GetFiles(carpeta))
+                    // Solo los instaladores de OTRAS versiones: lo bajado a medias de esta se
+                    // conserva, y la descarga sigue desde ahi (pedido del 2026-11-16: "a veces no
+                    // se descarga o se queda descargando").
+                    string propio = Path.GetFileName(ruta);
+                    foreach (string viejo in Directory.GetFiles(carpeta, "DigLab-Setup-*"))
                     {
-                        File.Delete(viejo);
+                        if (!Path.GetFileName(viejo).StartsWith(propio, StringComparison.OrdinalIgnoreCase))
+                        {
+                            File.Delete(viejo);
+                        }
                     }
 
-                    ActualizacionesDatos.Descargar(nueva, ruta, null);
+                    EscribirEstado("Descargando la " + mostrada + ".");
+                    ActualizacionesDatos.Descargar(nueva, ruta, porciento =>
+                    {
+                        // Al estado, de 10 en 10: lo lee --revisar-ordenes cada minuto.
+                        if (porciento / 10 != avance / 10 || porciento == 100)
+                        {
+                            EscribirEstado("Descargando la " + mostrada + ": " + porciento + " %.");
+                        }
+
+                        avance = porciento;
+                    });
                 }
             }
             catch (Exception ex)
             {
-                detalle = "No se pudo descargar DigLab " + ActualizacionesDatos.Mostrar(nueva.Numero) + ": " + ex.Message;
+                detalle = "No se pudo descargar DigLab " + mostrada + ": " + ex.Message;
+                EscribirEstado("No se pudo descargar la " + mostrada + (avance > 0 ? " (iba en " + avance + " %)" : "")
+                    + ": " + ex.Message + " Se vuelve a intentar en 2 minutos, desde donde se quedó.");
                 return 2;
             }
 
+            EscribirEstado("Descargada la " + mostrada + ": lista para instalarse.");
             detalle = "LISTA " + nueva.Version + " " + nueva.Huella + " " + ruta;
             return CodigoLista;
         }

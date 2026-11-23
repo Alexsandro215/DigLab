@@ -316,6 +316,26 @@ namespace DigLab.conexion
             return TablaOrdenesEquipos.Existe(conexion, transaccion);
         }
 
+        private static readonly Columna TablaEquiposEstado = new Columna("equipos_estado", "visto_en",
+            "La base no tiene la tabla equipos_estado (o este usuario no puede leerla): falta db/30_equipos.sql. "
+            + "Hasta aplicarla, los equipos no dejan su estado y Mantenimiento (en Laboratorios) no los ve.");
+
+        /// <summary>True si cada equipo del laboratorio deja su estado en la base (db/30_equipos.sql).</summary>
+        public static bool EquiposEstado(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        {
+            return TablaEquiposEstado.Existe(conexion, transaccion);
+        }
+
+        private static readonly Columna TablaKioscoPorLaboratorio = new Columna("laboratorios_kiosco", "sin_kiosco",
+            "La base no tiene la tabla laboratorios_kiosco (o este usuario no puede leerla): falta db/30_equipos.sql. "
+            + "Hasta aplicarla, el kiosco no se puede quitar desde la administración.");
+
+        /// <summary>True si la administracion puede quitar el kiosco de un laboratorio y este equipo lo ve (db/30).</summary>
+        public static bool KioscoPorLaboratorio(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        {
+            return TablaKioscoPorLaboratorio.Existe(conexion, transaccion);
+        }
+
         private static bool usoLibre;
         private static bool avisadoUsoLibre;
         private static readonly NoReciente sinUsoLibre = new NoReciente();

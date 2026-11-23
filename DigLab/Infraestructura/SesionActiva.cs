@@ -154,6 +154,79 @@ namespace DigLab.Infraestructura
             }
         }
 
+        // --- El escritorio abierto sin bitacora (DigLab 1.3.5) ---------------
+
+        /// <summary>Se abrio con una memoria o la contrasena de emergencia.</summary>
+        public const string MotivoEmergencia = "emergencia";
+
+        /// <summary>La administracion quito el kiosco de este laboratorio (db/30).</summary>
+        public const string MotivoSinKiosco = "sin_kiosco";
+
+        private static string RutaEscritorioLibre
+        {
+            get { return Path.Combine(Carpeta, "escritorio_libre.txt"); }
+        }
+
+        /// <summary>
+        /// Lo deja DigLab al abrir el escritorio sin bitacora, con el porque y el arranque del
+        /// sistema: el vigilante lo dice en el estado del equipo y, si se vuelve a poner el
+        /// kiosco, reinicia los que lo tenian quitado. Solo informa: un estudiante puede
+        /// borrarlo, y entonces el equipo vuelve al kiosco en su siguiente reinicio.
+        /// </summary>
+        public static void MarcarEscritorioLibre(string motivo)
+        {
+            try
+            {
+                Directory.CreateDirectory(Carpeta);
+                File.WriteAllText(RutaEscritorioLibre, motivo + "|" + ArranqueActual().ToString("o", CultureInfo.InvariantCulture), Encoding.UTF8);
+            }
+            catch (Exception)
+            {
+                // Solo informa.
+            }
+        }
+
+        /// <summary>Por que esta abierto el escritorio sin bitacora en este arranque (Motivo...), o null.</summary>
+        public static string EscritorioLibre()
+        {
+            try
+            {
+                if (!File.Exists(RutaEscritorioLibre))
+                {
+                    return null;
+                }
+
+                string[] partes = File.ReadAllText(RutaEscritorioLibre, Encoding.UTF8).Trim().Split('|');
+                DateTime arranque;
+                if (partes.Length != 2 || !DateTime.TryParse(partes[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out arranque)
+                    || (arranque - ArranqueActual()).Duration() > ToleranciaArranque)
+                {
+                    return null;
+                }
+
+                return partes[0] == MotivoEmergencia || partes[0] == MotivoSinKiosco ? partes[0] : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        public static void BorrarEscritorioLibre()
+        {
+            try
+            {
+                if (File.Exists(RutaEscritorioLibre))
+                {
+                    File.Delete(RutaEscritorioLibre);
+                }
+            }
+            catch (Exception)
+            {
+                // Lo vuelve a ignorar el siguiente arranque.
+            }
+        }
+
         public string Serializar()
         {
             StringBuilder sb = new StringBuilder();

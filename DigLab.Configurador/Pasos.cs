@@ -418,6 +418,7 @@ namespace DigLab.Configurador
                 {
                     if (Servicio.Existe())
                     {
+                        Servicio.AjustarArranque();
                         Servicio.Arrancar();
                     }
                     else
@@ -472,7 +473,7 @@ namespace DigLab.Configurador
         private static void CopiarMemorias(string destino)
         {
             Salida.Paso("Memorias de emergencia");
-            Sistema.Hacer("Copiar de la base las memorias registradas en DigLab (Laboratorios > Memorias de emergencia)", () =>
+            Sistema.Hacer("Copiar de la base las memorias registradas en DigLab (Laboratorios > Mantenimiento > Memorias de emergencia)", () =>
             {
                 int codigo;
                 string resultado = LanzarCopiaDeMemorias(Path.Combine(destino, "DigLab.exe"), out codigo);

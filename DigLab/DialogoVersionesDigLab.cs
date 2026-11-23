@@ -12,7 +12,7 @@ using DrawingFont = System.Drawing.Font;
 namespace DigLab
 {
     /// <summary>
-    /// Laboratorios > "Versión de DigLab...": publicar en la base el instalador de una
+    /// Laboratorios > Mantenimiento > "Versión de DigLab...": publicar en la base el instalador de una
     /// version nueva para que los equipos se actualicen solos (db/29; pedido del
     /// 2026-11-13), y retirarla. Los del laboratorio la instalan cuando nadie los usa
     /// (DigLab.Vigilante); los de administracion y docentes la ofrecen al abrir DigLab.

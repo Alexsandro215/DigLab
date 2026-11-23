@@ -383,11 +383,11 @@ namespace DigLab.conexion
                     carreras.nombre_carrera AS NombreCarrera,
                     semestres.numero_semestre AS NombreSemestre,
                     grupos.nombre_grupo AS NombreGrupo
-                FROM teschi_otru.usuarios AS u
-                LEFT JOIN teschi_otru.carrera_grupo_semestre AS cgs ON u.idusuarios = cgs.usuarios_numero_identificador
-                LEFT JOIN teschi_otru.carreras AS carreras ON cgs.carreras_idcarreras = carreras.idcarreras
-                LEFT JOIN teschi_otru.semestres AS semestres ON cgs.semestres_idsemestres = semestres.idsemestres
-                LEFT JOIN teschi_otru.grupos AS grupos ON cgs.grupos_idgrupos = grupos.idgrupos
+                FROM usuarios AS u
+                LEFT JOIN carrera_grupo_semestre AS cgs ON u.idusuarios = cgs.usuarios_numero_identificador
+                LEFT JOIN carreras AS carreras ON cgs.carreras_idcarreras = carreras.idcarreras
+                LEFT JOIN semestres AS semestres ON cgs.semestres_idsemestres = semestres.idsemestres
+                LEFT JOIN grupos AS grupos ON cgs.grupos_idgrupos = grupos.idgrupos
                 WHERE u.numero_identificador = @NumeroIdentificador";
 
                         using (MySqlCommand mysqlcomand = new MySqlCommand(consulta, conexion))
@@ -1105,7 +1105,7 @@ namespace DigLab.conexion
                 {
             
 
-                    string consulta = "SELECT nombre, apellido_paterno, apellido_materno FROM teschi_otru.usuarios WHERE numero_identificador = @NumeroIdentificador";
+                    string consulta = "SELECT nombre, apellido_paterno, apellido_materno FROM usuarios WHERE numero_identificador = @NumeroIdentificador";
                     using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NumeroIdentificador", numeroIdentificador);

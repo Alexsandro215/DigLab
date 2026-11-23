@@ -95,7 +95,7 @@ namespace DigLab
             {
                 buscarMemoria.Stop();
                 Mostrar("Sin memorias autorizadas",
-                    "Las memorias de emergencia se registran en DigLab, en Laboratorios > «Memorias de emergencia...», "
+                    "Las memorias de emergencia se registran en DigLab, en Laboratorios > Mantenimiento > «Memorias de emergencia...», "
                     + "con la memoria conectada a la computadora de la administración.\n\n"
                     + "Un equipo sin conexión las recibe al volver a tenerla.", Aviso);
                 Log.Aviso("Acceso de emergencia pedido, pero este equipo no tiene ninguna memoria autorizada.");

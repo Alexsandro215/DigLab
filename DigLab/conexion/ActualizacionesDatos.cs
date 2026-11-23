@@ -114,7 +114,7 @@ namespace DigLab.conexion
     }
 
     /// <summary>
-    /// Laboratorios > "Versión de DigLab...": la administracion publica en la base el
+    /// Laboratorios > Mantenimiento > "Versión de DigLab...": la administracion publica en la base el
     /// instalador de una version nueva (DigLab-Setup.exe), partido en trozos y con su
     /// huella SHA-256; los equipos lo descargan y se actualizan (Actualizador). Solo la
     /// administracion publica y retira; los equipos solo leen (digbit_equipo, solo
@@ -443,24 +443,79 @@ namespace DigLab.conexion
         /// </summary>
         public static void Descargar(VersionPublicada version, string destino, Action<int> progreso)
         {
+            // Lo bajado a medias se conserva (destino.parcial) con lo que lleva (destino.parcial.txt:
+            // "huella|trozos|bytes"): si se corta la red o se apaga el equipo, la siguiente vez
+            // sigue desde ahi (pedido del 2026-11-16: "a veces no se descarga o se queda
+            // descargando pero no pasa nada"). Cada trozo se reintenta con otra conexion.
             string parcial = destino + ".parcial";
-            File.Delete(parcial);
+            string marca = parcial + ".txt";
+            int desde = 0;
             long escritos = 0;
-            using (SHA256 sha = SHA256.Create())
+            try
             {
-                using (FileStream archivo = new FileStream(parcial, FileMode.Create, FileAccess.Write, FileShare.None))
-                using (MySqlConnection conexion = new Conexion().GetConexion())
+                string[] partes = File.Exists(parcial) && File.Exists(marca) ? File.ReadAllText(marca).Trim().Split('|') : new string[0];
+                int trozos;
+                long bytes;
+                if (partes.Length == 3 && partes[0] == version.Huella
+                    && int.TryParse(partes[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out trozos) && trozos > 0 && trozos <= version.Trozos
+                    && long.TryParse(partes[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out bytes) && new FileInfo(parcial).Length == bytes)
                 {
-                    for (int numero = 0; numero < version.Trozos; numero++)
+                    desde = trozos;
+                    escritos = bytes;
+                }
+            }
+            catch (Exception)
+            {
+                desde = 0;
+                escritos = 0;
+            }
+
+            if (desde == 0)
+            {
+                TryDelete(parcial);
+                TryDelete(marca);
+            }
+            else
+            {
+                Log.Info("Descarga de DigLab " + Mostrar(version.Numero) + ": sigue desde el trozo " + (desde + 1) + " de " + version.Trozos + ".");
+            }
+
+            MySqlConnection conexion = null;
+            try
+            {
+                using (FileStream archivo = new FileStream(parcial, desde > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read))
+                {
+                    for (int numero = desde; numero < version.Trozos; numero++)
                     {
-                        byte[] datos;
-                        using (MySqlCommand comando = new MySqlCommand(
-                            "SELECT datos FROM actualizaciones_trozos WHERE idactualizaciones = @Id AND numero = @Numero", conexion))
+                        byte[] datos = null;
+                        for (int intento = 1; ; intento++)
                         {
-                            comando.CommandTimeout = Espera;
-                            comando.Parameters.AddWithValue("@Id", version.Id);
-                            comando.Parameters.AddWithValue("@Numero", numero);
-                            datos = comando.ExecuteScalar() as byte[];
+                            try
+                            {
+                                if (conexion == null)
+                                {
+                                    conexion = new Conexion().GetConexion();
+                                }
+
+                                using (MySqlCommand comando = new MySqlCommand(
+                                    "SELECT datos FROM actualizaciones_trozos WHERE idactualizaciones = @Id AND numero = @Numero", conexion))
+                                {
+                                    comando.CommandTimeout = Espera;
+                                    comando.Parameters.AddWithValue("@Id", version.Id);
+                                    comando.Parameters.AddWithValue("@Numero", numero);
+                                    datos = comando.ExecuteScalar() as byte[];
+                                }
+
+                                break;
+                            }
+                            catch (Exception ex) when (intento < PausasEntreIntentos.Length + 1)
+                            {
+                                Log.Aviso("Descarga de DigLab " + Mostrar(version.Numero) + ": el trozo " + (numero + 1) + " fallo (intento " + intento
+                                    + "): " + ex.Message + " Se reintenta con otra conexion.");
+                                CerrarSinFallar(conexion);
+                                conexion = null;
+                                System.Threading.Thread.Sleep(PausasEntreIntentos[intento - 1]);
+                            }
                         }
 
                         if (datos == null)
@@ -469,26 +524,54 @@ namespace DigLab.conexion
                         }
 
                         archivo.Write(datos, 0, datos.Length);
-                        sha.TransformBlock(datos, 0, datos.Length, null, 0);
+                        archivo.Flush(true);
                         escritos += datos.Length;
+                        File.WriteAllText(marca, version.Huella + "|" + (numero + 1).ToString(CultureInfo.InvariantCulture) + "|"
+                            + escritos.ToString(CultureInfo.InvariantCulture));
                         if (progreso != null)
                         {
                             progreso((numero + 1) * 100 / Math.Max(1, version.Trozos));
                         }
                     }
                 }
+            }
+            finally
+            {
+                CerrarSinFallar(conexion);
+            }
 
-                sha.TransformFinalBlock(new byte[0], 0, 0);
-                string huella = Hex(sha.Hash);
-                if (escritos != version.Tamano || huella != version.Huella)
-                {
-                    TryDelete(parcial);
-                    throw new ErrorDeDatos("La descarga de DigLab " + Mostrar(version.Numero) + " no coincide con lo que se publicó (tamaño o huella): no se instala.");
-                }
+            // La huella, del archivo entero (puede venir de varias descargas).
+            if (escritos != version.Tamano || HuellaDe(parcial) != version.Huella)
+            {
+                TryDelete(parcial);
+                TryDelete(marca);
+                throw new ErrorDeDatos("La descarga de DigLab " + Mostrar(version.Numero) + " no coincide con lo que se publicó (tamaño o huella): no se instala; "
+                    + "la siguiente vez se descarga de nuevo.");
             }
 
             TryDelete(destino);
             File.Move(parcial, destino);
+            TryDelete(marca);
+        }
+
+        /// <summary>Lo que se espera antes de reintentar un trozo que fallo: 3 intentos mas.</summary>
+        private static readonly int[] PausasEntreIntentos = { 2000, 5000, 15000 };
+
+        private static void CerrarSinFallar(MySqlConnection conexion)
+        {
+            if (conexion == null)
+            {
+                return;
+            }
+
+            try
+            {
+                conexion.Dispose();
+            }
+            catch (Exception)
+            {
+                // Ya estaba rota: nada que cerrar.
+            }
         }
 
         // --- "Actualizar ya": la senal a los equipos de un laboratorio (ordenes_equipos) ---

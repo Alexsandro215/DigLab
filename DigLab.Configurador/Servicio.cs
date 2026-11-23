@@ -248,9 +248,14 @@ namespace DigLab.Configurador
             }
 
             Quitar();
-            Sistema.ExigirCero("sc.exe", "create " + Nombre + " binPath= \"\\\"" + rutaExe + "\\\"\" start= auto DisplayName= \"DigLab Vigilante\" obj= LocalSystem");
+            // Inicio retrasado (DigLab 1.3.5): al encender, Windows le da al servicio 30 a 45 s para
+            // responder y, si no, lo deja detenido sin reintentar. En un equipo lento al arrancar
+            // (visto en la VM el 2026-11-16: error 7009) el equipo se quedaba sin vigilante hasta el
+            // siguiente reinicio: sin actualizaciones ni ordenes. Retrasado, arranca un par de
+            // minutos despues, con el equipo ya desocupado; nadie entra antes al kiosco.
+            Sistema.ExigirCero("sc.exe", "create " + Nombre + " binPath= \"\\\"" + rutaExe + "\\\"\" start= delayed-auto DisplayName= \"DigLab Vigilante\" obj= LocalSystem");
             Sistema.Ejecutar("sc.exe", "description " + Nombre + " \"Cierra la sesion de Windows de quien usa el equipo cuando vence su codigo de acceso de DigLab.\"");
-            Sistema.Ejecutar("sc.exe", "failure " + Nombre + " reset= 86400 actions= restart/5000/restart/5000/restart/5000");
+            AjustarArranque();
             Arrancar();
 
             // El modo seguro arranca sin los servicios que no esten en su lista: Mayus +
@@ -265,6 +270,19 @@ namespace DigLab.Configurador
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Inicio retrasado y reintentos (DigLab 1.3.5). Tambien al actualizar encima, donde el
+        /// servicio no se vuelve a crear: sin esto, los equipos instalados antes de la 1.3.5 se
+        /// quedaban con el inicio automatico de antes (visto en la VM el 2026-11-16).
+        /// </summary>
+        public static void AjustarArranque()
+        {
+            Sistema.Ejecutar("sc.exe", "config " + Nombre + " start= delayed-auto");
+            Sistema.Ejecutar("sc.exe", "failure " + Nombre + " reset= 86400 actions= restart/5000/restart/30000/restart/60000");
+            // Que los reintentos valgan tambien si se detiene con error, no solo si se cae.
+            Sistema.Ejecutar("sc.exe", "failureflag " + Nombre + " 1");
         }
 
         public static void Arrancar()

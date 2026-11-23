@@ -32,25 +32,36 @@ namespace DigLab.Vigilante
         private static readonly TimeSpan EsperaCopia = TimeSpan.FromSeconds(90);
 
         // La version nueva publicada en la base (db/29, BuscarVersion): a los 2 minutos de
-        // arrancar y cada 10; la descarga puede tardar con una red lenta.
+        // arrancar y cada 10; la descarga puede tardar con una red lenta. Si no se pudo (sin red,
+        // una descarga cortada), a los 2 minutos, y sigue desde donde se quedo (pedido del
+        // 2026-11-16: "aplicar insistencia cuando se aplica una actualizacion").
         private static readonly TimeSpan PrimeraBusqueda = TimeSpan.FromMinutes(2);
         private static readonly TimeSpan PeriodoBusqueda = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan ReintentoBusqueda = TimeSpan.FromMinutes(2);
+        // Descargada pero con alguien usando el equipo: se vuelve a mirar en 5 minutos.
+        private static readonly TimeSpan EsperaOcupado = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan EsperaBusqueda = TimeSpan.FromMinutes(15);
-        // Si una version no quedo instalada, no se reintenta antes de esto: un instalador que
-        // falla no debe dejar al equipo cerrando la sesion cada 10 minutos.
-        private static readonly TimeSpan EntreIntentos = TimeSpan.FromHours(6);
+        // Si una version no quedo instalada, se reintenta a los 30 minutos; tras 3 intentos, a las
+        // 6 horas: un instalador que falla no debe dejar al equipo reiniciandose sin parar.
+        private static readonly TimeSpan EntreIntentos = TimeSpan.FromMinutes(30);
+        private static readonly TimeSpan TrasVariosIntentos = TimeSpan.FromHours(6);
+        private const int IntentosSeguidos = 3;
         private const string ArgumentoBuscar = "--buscar-actualizacion";
         private const int CodigoLista = 10;
 
-        // Las ordenes de la administracion (apagar, OrdenesEquiposDatos de DigLab): cada minuto,
-        // desde poco despues de arrancar. Con quien usa el equipo, Windows avisa 2 minutos antes.
+        // Las ordenes de la administracion y el estado de este equipo (OrdenesEquiposDatos de
+        // DigLab): cada minuto, mas unos segundos al azar para que los equipos de un laboratorio
+        // no lleguen al servidor en el mismo instante. Con quien usa el equipo, Windows avisa 2
+        // minutos antes de apagarlo.
         private static readonly TimeSpan PrimeraOrden = TimeSpan.FromSeconds(75);
         private static readonly TimeSpan PeriodoOrdenes = TimeSpan.FromMinutes(1);
+        private const int AzarOrdenesSegundos = 20;
         private static readonly TimeSpan EsperaOrdenes = TimeSpan.FromSeconds(40);
         private const string ArgumentoOrdenes = "--revisar-ordenes";
         private const int CodigoApagar = 20;
         private const int SegundosAvisoEnUso = 120;
         private const int SegundosAvisoLibre = 15;
+        private static readonly Random Azar = new Random();
 
         private readonly bool simular;
         private readonly object candado = new object();
@@ -64,6 +75,10 @@ namespace DigLab.Vigilante
         private string ultimaCopia;
         private string ultimaBusqueda;
         private string ultimaOrden;
+        // La ultima orden de "actualizar ya" atendida (para no atenderla cada minuto).
+        private string ultimaActualizarYa;
+        // Ya se pidio reiniciar porque se volvio a poner el kiosco.
+        private bool reiniciandoPorKiosco;
 
         // Lo que el vigilante RECUERDA de la sesion vigente. El archivo lo puede
         // tocar el alumno (tiene permiso de escritura sobre la carpeta): si lo
@@ -86,7 +101,7 @@ namespace DigLab.Vigilante
             temporizador = new Timer(estado => Revisar(), null, TimeSpan.Zero, Periodo);
             temporizadorCopia = new Timer(estado => CopiarMemorias(), null, PrimeraCopia, Timeout.InfiniteTimeSpan);
             temporizadorVersion = new Timer(estado => BuscarVersion(), null, PrimeraBusqueda, Timeout.InfiniteTimeSpan);
-            temporizadorOrdenes = new Timer(estado => RevisarOrdenes(), null, PrimeraOrden, Timeout.InfiniteTimeSpan);
+            temporizadorOrdenes = new Timer(estado => RevisarOrdenes(), null, PrimeraOrden + ConAzar(), Timeout.InfiniteTimeSpan);
         }
 
         public void Detener()
@@ -269,6 +284,7 @@ namespace DigLab.Vigilante
             }
 
             bool instalando = false;
+            TimeSpan siguiente = PeriodoBusqueda;
             try
             {
                 if (simular)
@@ -282,6 +298,17 @@ namespace DigLab.Vigilante
                 string resultado = LanzarDigLab(RutaDigLab(), ArgumentoBuscar, EsperaBusqueda, out codigo, out dicho);
                 if (codigo != CodigoLista)
                 {
+                    // Sin servidor (1), una descarga que no termino (2) o que no respondio (-1): en 2
+                    // minutos, y la descarga sigue desde donde se quedo. El estado ya lo dejo DigLab.
+                    if (codigo != 0 && codigo != 3)
+                    {
+                        siguiente = ReintentoBusqueda;
+                        if (codigo == -1)
+                        {
+                            EscribirEstado("La búsqueda de la versión nueva no terminó a tiempo; se vuelve a intentar en 2 minutos.");
+                        }
+                    }
+
                     AnotarVersion("Version de DigLab: " + resultado, codigo == 0 || codigo == 3);
                     return;
                 }
@@ -291,30 +318,47 @@ namespace DigLab.Vigilante
                 if (partes.Length < 4 || partes[0] != "LISTA")
                 {
                     AnotarVersion("Version de DigLab: respuesta que no se entiende: " + dicho, false);
+                    siguiente = ReintentoBusqueda;
                     return;
                 }
 
                 string version = partes[1];
                 string huella = partes[2].ToLowerInvariant();
                 string ruta = partes[3].Trim();
+                string mostrada = Mostrar(version);
 
                 string porQue;
                 if (!EquipoLibre(out porQue))
                 {
                     AnotarVersion("DigLab " + version + " esta lista; se instalara cuando nadie use el equipo (" + porQue + ").", true);
+                    EscribirEstado("Descargada la " + mostrada + ": se instala en cuanto nadie use el equipo (" + porQue + ").");
+                    siguiente = EsperaOcupado;
                     return;
                 }
 
-                if (YaSeIntento(version))
+                int veces;
+                DateTime cuando;
+                if (IntentoAnterior(version, out cuando, out veces))
                 {
-                    AnotarVersion("DigLab " + version + " ya se intento instalar hace menos de " + (int)EntreIntentos.TotalHours
-                        + " horas y no quedo; se reintentara despues.", false);
-                    return;
+                    TimeSpan espera = veces >= IntentosSeguidos ? TrasVariosIntentos : EntreIntentos;
+                    if (DateTime.UtcNow - cuando < espera)
+                    {
+                        DateTime otraVez = (cuando + espera).ToLocalTime();
+                        AnotarVersion("DigLab " + version + " no quedo instalada (intento " + veces + "); se reintenta a las " + otraVez.ToString("HH:mm") + ".", false);
+                        EscribirEstado("La instalación de la " + mostrada + " no quedó (" + (veces == 1 ? "1 intento" : veces + " intentos")
+                            + "); se vuelve a intentar a las " + otraVez.ToString("HH:mm") + "."
+                            + (veces >= IntentosSeguidos ? " Revisa su registro en " + Path.Combine(SesionActiva.Carpeta, "logs") + "." : ""));
+                        siguiente = EsperaOcupado;
+                        return;
+                    }
                 }
 
                 if (!File.Exists(ruta) || HuellaDe(ruta) != huella)
                 {
-                    AnotarVersion("El instalador de DigLab " + version + " no coincide con su huella: no se instala.", false);
+                    AnotarVersion("El instalador de DigLab " + version + " no coincide con su huella: no se instala; se descarga de nuevo.", false);
+                    EscribirEstado("El instalador descargado de la " + mostrada + " no coincide con el publicado; se descarga de nuevo.");
+                    BorrarSinFallar(ruta);
+                    siguiente = ReintentoBusqueda;
                     return;
                 }
 
@@ -322,6 +366,7 @@ namespace DigLab.Vigilante
                 string registro = Path.Combine(SesionActiva.Carpeta, "logs", "actualizacion-" + version + "-"
                     + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".log");
                 Log.Info("Se instala DigLab " + version + " en silencio (" + ruta + "); al terminar, el equipo se reinicia. Registro: " + registro);
+                EscribirEstado("Instalando la " + mostrada + "; al terminar, el equipo se reinicia.");
                 ProcessStartInfo info = new ProcessStartInfo(ruta, "/VERYSILENT /SUPPRESSMSGBOXES /LOG=\"" + registro + "\"")
                 {
                     UseShellExecute = false,
@@ -338,6 +383,7 @@ namespace DigLab.Vigilante
             catch (Exception ex)
             {
                 AnotarVersion("Version de DigLab: no se pudo buscar o instalar (" + ex.Message + ").", false);
+                siguiente = ReintentoBusqueda;
             }
             finally
             {
@@ -347,13 +393,52 @@ namespace DigLab.Vigilante
                     Timer version = temporizadorVersion;
                     if (version != null && !instalando)
                     {
-                        version.Change(PeriodoBusqueda, Timeout.InfiniteTimeSpan);
+                        version.Change(siguiente, Timeout.InfiniteTimeSpan);
                     }
                 }
                 catch (ObjectDisposedException)
                 {
                     // Se detuvo el vigilante mientras tanto.
                 }
+            }
+        }
+
+        /// <summary>"1.3.5.0" como lo ve la gente: "1.3.5".</summary>
+        private static string Mostrar(string version)
+        {
+            return version != null && version.EndsWith(".0", StringComparison.Ordinal) && version.Split('.').Length == 4
+                ? version.Substring(0, version.Length - 2) : version;
+        }
+
+        /// <summary>
+        /// Como va la actualizacion, para Mantenimiento y el boton del kiosco (lo lee
+        /// DigLab.exe --revisar-ordenes): junto a DigLab.exe, donde un estudiante no escribe.
+        /// </summary>
+        private static void EscribirEstado(string texto)
+        {
+            try
+            {
+                string carpeta = Path.GetDirectoryName(RutaDigLab()) ?? "";
+                File.WriteAllText(Path.Combine(carpeta, "estado_actualizacion.txt"), texto, new UTF8Encoding(false));
+            }
+            catch (Exception)
+            {
+                // Solo informa.
+            }
+        }
+
+        private static void BorrarSinFallar(string ruta)
+        {
+            try
+            {
+                if (File.Exists(ruta))
+                {
+                    File.Delete(ruta);
+                }
+            }
+            catch (Exception)
+            {
+                // La siguiente descarga lo reemplaza.
             }
         }
 
@@ -442,31 +527,45 @@ namespace DigLab.Vigilante
                 }
             }
 
-            int consola = SesionConsolaActiva();
-            foreach (Process explorador in Process.GetProcessesByName("explorer"))
+            if (HayEscritorioEnConsola())
             {
-                using (explorador)
-                {
-                    if (explorador.SessionId == consola)
-                    {
-                        porQue = "hay un escritorio abierto";
-                        return false;
-                    }
-                }
+                porQue = "hay un escritorio abierto";
+                return false;
             }
 
             porQue = "";
             return true;
         }
 
+        /// <summary>explorer.exe corre en la sesion de la consola: alguien tiene el escritorio abierto.</summary>
+        private static bool HayEscritorioEnConsola()
+        {
+            int consola = SesionConsolaActiva();
+            bool hay = false;
+            foreach (Process explorador in Process.GetProcessesByName("explorer"))
+            {
+                using (explorador)
+                {
+                    hay |= explorador.SessionId == consola;
+                }
+            }
+
+            return hay;
+        }
+
         // --- Apagar desde la administracion (ordenes_equipos, db/29) ----------------
 
         /// <summary>
-        /// Cada minuto: DigLab.exe --revisar-ordenes (como SYSTEM) dice si la administracion
-        /// mando apagar los equipos de este laboratorio mientras este ya estaba encendido. Si
-        /// si, se apaga con shutdown.exe y el aviso de Windows: 2 minutos si alguien usa el
-        /// equipo (para que guarde su trabajo), unos segundos si esta libre. Cada orden se
-        /// cumple una vez (HKLM\SOFTWARE\DigLab\OrdenCumplida).
+        /// Cada minuto (mas unos segundos al azar): DigLab.exe --revisar-ordenes (como SYSTEM)
+        /// deja en la base el estado de este equipo (db/30, Mantenimiento) y dice, una linea
+        /// por cosa, las ordenes de la administracion para su laboratorio:
+        ///   APAGAR id      se apaga con shutdown.exe y el aviso de Windows: 2 minutos si alguien
+        ///                  usa el equipo, unos segundos si esta libre. Cada orden se cumple una
+        ///                  vez (HKLM\SOFTWARE\DigLab\OrdenCumplida) y queda en su estado.
+        ///   ACTUALIZAR id  "Actualizar ya": se busca e instala la version nueva sin esperar.
+        ///   KIOSCO SI|NO   si se volvio a poner el kiosco y este equipo lo tenia quitado (el
+        ///                  escritorio abierto sin bitacora), se reinicia con aviso.
+        /// Todo en la conexion que ya abria: no agrega conexiones (pedido del 2026-11-16).
         /// </summary>
         internal void RevisarOrdenes()
         {
@@ -480,47 +579,36 @@ namespace DigLab.Vigilante
             {
                 int codigo;
                 string dicho;
-                string resultado = LanzarDigLab(RutaDigLab(), ArgumentoOrdenes, EsperaOrdenes, out codigo, out dicho);
+                string resultado = LanzarDigLab(RutaDigLab(), ArgumentoOrdenes + ArgumentosDeEstado(), EsperaOrdenes, out codigo, out dicho);
                 // La base sin db/29 (codigo 3): se vuelve a mirar en 10 minutos, no cada minuto.
                 sinTabla = codigo == 3;
-                if (codigo != CodigoApagar)
-                {
-                    // Al log solo cuando cambia: cada minuto, "Sin ordenes" lo llenaria.
-                    AnotarOrden("Ordenes de la administracion: " + resultado, codigo == 0 || codigo == 3);
-                    return;
-                }
-
-                string[] partes = dicho.Split(' ');
-                if (partes.Length != 2 || partes[0] != "APAGAR")
-                {
-                    AnotarOrden("Ordenes de la administracion: respuesta que no se entiende: " + dicho, false);
-                    return;
-                }
-
-                string orden = partes[1];
-                if (OrdenYaCumplida(orden))
+                // Al log solo cuando cambia: cada minuto, "Sin ordenes" lo llenaria.
+                AnotarOrden("Ordenes de la administracion: " + resultado.Replace('\n', ' ').Replace('\r', ' '), codigo == 0 || codigo == 3 || codigo == CodigoApagar);
+                if (codigo != 0 && codigo != CodigoApagar)
                 {
                     return;
                 }
 
-                string porQue;
-                bool libre = EquipoLibre(out porQue);
-                int segundos = libre ? SegundosAvisoLibre : SegundosAvisoEnUso;
-                if (simular)
+                foreach (string linea in dicho.Split('\n'))
                 {
-                    Log.Aviso("SIMULACION: aqui se apagaria el equipo (orden " + orden + " de la administracion, en " + segundos + " s"
-                        + (libre ? "" : "; " + porQue) + ").");
-                    MarcarOrdenCumplida(orden);
-                    return;
-                }
+                    string[] partes = linea.Trim().Split(' ');
+                    if (partes.Length != 2)
+                    {
+                        continue;
+                    }
 
-                Log.Info("La administracion mando apagar los equipos (orden " + orden + "): se apaga en " + segundos + " s"
-                    + (libre ? "." : " (" + porQue + "; Windows le avisa)."));
-                MarcarOrdenCumplida(orden);
-                if (!Apagar(segundos))
-                {
-                    // Que se reintente en la siguiente vuelta.
-                    OlvidarOrdenCumplida();
+                    switch (partes[0])
+                    {
+                        case "APAGAR":
+                            AtenderApagar(partes[1]);
+                            break;
+                        case "ACTUALIZAR":
+                            AtenderActualizarYa(partes[1]);
+                            break;
+                        case "KIOSCO":
+                            AtenderKiosco(partes[1] == "SI");
+                            break;
+                    }
                 }
             }
             catch (Exception ex)
@@ -535,7 +623,7 @@ namespace DigLab.Vigilante
                     Timer ordenes = temporizadorOrdenes;
                     if (ordenes != null)
                     {
-                        ordenes.Change(sinTabla ? PeriodoBusqueda : PeriodoOrdenes, Timeout.InfiniteTimeSpan);
+                        ordenes.Change(sinTabla ? PeriodoBusqueda : PeriodoOrdenes + ConAzar(), Timeout.InfiniteTimeSpan);
                     }
                 }
                 catch (ObjectDisposedException)
@@ -545,10 +633,134 @@ namespace DigLab.Vigilante
             }
         }
 
+        private static TimeSpan ConAzar()
+        {
+            lock (Azar)
+            {
+                return TimeSpan.FromSeconds(Azar.Next(0, AzarOrdenesSegundos + 1));
+            }
+        }
+
+        /// <summary>
+        /// Lo que se le pasa a DigLab.exe --revisar-ordenes sobre este equipo: " --estado en_uso
+        /// --en-uso 1800" (con su bitacora, hasta su hora de salida), " --estado sin_kiosco" o
+        /// " --estado emergencia" (el escritorio abierto sin bitacora), " --estado escritorio"
+        /// (hay escritorio y no se sabe por que) o " --estado libre".
+        /// </summary>
+        private string ArgumentosDeEstado()
+        {
+            lock (candado)
+            {
+                if (recordada != null)
+                {
+                    int segundos = (int)Math.Max(0, (recordada.FinLocal - DateTime.Now).TotalSeconds);
+                    return " --estado en_uso --en-uso " + segundos;
+                }
+            }
+
+            string motivo = SesionActiva.EscritorioLibre();
+            if (motivo != null)
+            {
+                return " --estado " + motivo;
+            }
+
+            return " --estado " + (HayEscritorioEnConsola() ? "escritorio" : "libre");
+        }
+
+        private void AtenderApagar(string orden)
+        {
+            if (OrdenYaCumplida(orden))
+            {
+                return;
+            }
+
+            string porQue;
+            bool libre = EquipoLibre(out porQue);
+            int segundos = libre ? SegundosAvisoLibre : SegundosAvisoEnUso;
+            if (simular)
+            {
+                Log.Aviso("SIMULACION: aqui se apagaria el equipo (orden " + orden + " de la administracion, en " + segundos + " s"
+                    + (libre ? "" : "; " + porQue) + ").");
+                MarcarOrdenCumplida(orden);
+                return;
+            }
+
+            Log.Info("La administracion mando apagar los equipos (orden " + orden + "): se apaga en " + segundos + " s"
+                + (libre ? "." : " (" + porQue + "; Windows le avisa)."));
+            MarcarOrdenCumplida(orden);
+            if (!Apagar(segundos))
+            {
+                // Que se reintente en la siguiente vuelta.
+                OlvidarOrdenCumplida();
+                return;
+            }
+
+            // En su estado, para Mantenimiento: la cumplio y se esta apagando. Una conexion
+            // mas, una sola vez por orden.
+            int codigo;
+            string dicho;
+            LanzarDigLab(RutaDigLab(), ArgumentoOrdenes + " --estado apagando --cumplida " + orden, EsperaOrdenes, out codigo, out dicho);
+        }
+
+        /// <summary>"Actualizar ya" de la administracion: se busca e instala ya (si nadie usa el equipo), una vez por orden.</summary>
+        private void AtenderActualizarYa(string orden)
+        {
+            if (orden == ultimaActualizarYa || simular)
+            {
+                return;
+            }
+
+            ultimaActualizarYa = orden;
+            Log.Info("La administracion mando actualizar ya (orden " + orden + "): se busca la version nueva de DigLab.");
+            OlvidarIntento();
+            ultimaBusqueda = null;
+            Task.Run(() => BuscarVersion());
+        }
+
+        /// <summary>
+        /// Si la administracion volvio a poner el kiosco y este equipo tiene el escritorio
+        /// abierto porque se lo habia quitado (sin bitacora de nadie), se reinicia con 2
+        /// minutos de aviso y vuelve al inicio de sesion. Una vez por arranque.
+        /// </summary>
+        private void AtenderKiosco(bool kioscoPuesto)
+        {
+            if (!kioscoPuesto || reiniciandoPorKiosco || SesionActiva.EscritorioLibre() != SesionActiva.MotivoSinKiosco)
+            {
+                return;
+            }
+
+            lock (candado)
+            {
+                if (recordada != null)
+                {
+                    return;
+                }
+            }
+
+            reiniciandoPorKiosco = true;
+            if (simular)
+            {
+                Log.Aviso("SIMULACION: aqui se reiniciaria el equipo porque la administracion volvio a poner el kiosco.");
+                return;
+            }
+
+            Log.Info("La administracion volvio a poner el kiosco: este equipo (con el escritorio abierto sin bitacora) se reinicia en "
+                + SegundosAvisoEnUso + " s.");
+            if (EjecutarShutdown("/r /f /t " + SegundosAvisoEnUso + " /d p:0:0 /c \"DigLab: La administración volvió a poner el kiosco. "
+                + "Guarda tu trabajo: este equipo se reinicia en " + (SegundosAvisoEnUso / 60) + " minutos.\""))
+            {
+                SesionActiva.BorrarEscritorioLibre();
+            }
+            else
+            {
+                reiniciandoPorKiosco = false;
+            }
+        }
+
         /// <summary>
         /// Lo que se le pasa a shutdown.exe: apagar (/s) en esos segundos, cerrando los
         /// programas (/f), como apagado planeado y con el porque, que Windows ensena a quien
-        /// usa el equipo. El texto va con sus acentos (escritos ó: este archivo es ASCII).
+        /// usa el equipo, con sus acentos.
         /// </summary>
         internal static string ArgumentosDeApagado(int segundos)
         {
@@ -561,9 +773,15 @@ namespace DigLab.Vigilante
 
         private static bool Apagar(int segundos)
         {
+            return EjecutarShutdown(ArgumentosDeApagado(segundos));
+        }
+
+        /// <summary>shutdown.exe con esos argumentos. True si quedo en marcha (o ya habia uno en marcha).</summary>
+        private static bool EjecutarShutdown(string argumentos)
+        {
             try
             {
-                ProcessStartInfo info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), ArgumentosDeApagado(segundos))
+                ProcessStartInfo info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), argumentos)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true
@@ -572,7 +790,7 @@ namespace DigLab.Vigilante
                 {
                     if (!proceso.WaitForExit(30000))
                     {
-                        Log.Aviso("shutdown.exe /s no termino en 30 s.");
+                        Log.Aviso("shutdown.exe no termino en 30 s.");
                         return false;
                     }
 
@@ -581,13 +799,13 @@ namespace DigLab.Vigilante
                         return true;
                     }
 
-                    Log.Aviso("shutdown.exe /s salio con el codigo " + proceso.ExitCode + ".");
+                    Log.Aviso("shutdown.exe " + argumentos.Substring(0, Math.Min(8, argumentos.Length)) + " salio con el codigo " + proceso.ExitCode + ".");
                     return false;
                 }
             }
             catch (Exception ex)
             {
-                Log.Error("Apagar el equipo por orden de la administracion", ex);
+                Log.Error("shutdown.exe por orden de la administracion", ex);
                 return false;
             }
         }
@@ -666,8 +884,15 @@ namespace DigLab.Vigilante
         private const string ClaveDigLab = @"SOFTWARE\DigLab";
         private const string ValorIntento = "ActualizacionIntentada";
 
-        private static bool YaSeIntento(string version)
+        /// <summary>
+        /// Si ya se intento instalar esa version y sigue aqui (no quedo): cuando fue el ultimo
+        /// intento (UTC) y cuantos van. HKLM\SOFTWARE\DigLab\ActualizacionIntentada =
+        /// "version|ticks|veces" (las de antes de 1.3.5 no traen veces: cuentan como 1).
+        /// </summary>
+        private static bool IntentoAnterior(string version, out DateTime cuando, out int veces)
         {
+            cuando = DateTime.MinValue;
+            veces = 0;
             try
             {
                 using (RegistryKey equipo = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -675,8 +900,18 @@ namespace DigLab.Vigilante
                 {
                     string[] valor = Convert.ToString(clave == null ? null : clave.GetValue(ValorIntento)).Split('|');
                     long marca;
-                    return valor.Length == 2 && valor[0] == version && long.TryParse(valor[1], out marca)
-                        && DateTime.UtcNow - new DateTime(marca, DateTimeKind.Utc) < EntreIntentos;
+                    if (valor.Length < 2 || valor[0] != version || !long.TryParse(valor[1], out marca))
+                    {
+                        return false;
+                    }
+
+                    cuando = new DateTime(marca, DateTimeKind.Utc);
+                    if (valor.Length < 3 || !int.TryParse(valor[2], out veces) || veces < 1)
+                    {
+                        veces = 1;
+                    }
+
+                    return true;
                 }
             }
             catch (Exception)
@@ -687,12 +922,15 @@ namespace DigLab.Vigilante
 
         private static void MarcarIntento(string version)
         {
+            DateTime cuando;
+            int veces;
+            int estas = IntentoAnterior(version, out cuando, out veces) ? veces + 1 : 1;
             try
             {
                 using (RegistryKey equipo = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
                 using (RegistryKey clave = equipo.CreateSubKey(ClaveDigLab))
                 {
-                    clave.SetValue(ValorIntento, version + "|" + DateTime.UtcNow.Ticks, RegistryValueKind.String);
+                    clave.SetValue(ValorIntento, version + "|" + DateTime.UtcNow.Ticks + "|" + estas, RegistryValueKind.String);
                 }
             }
             catch (Exception ex)

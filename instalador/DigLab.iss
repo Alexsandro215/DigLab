@@ -71,8 +71,13 @@ Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 ; instalar (dontcopy: se extraen al temporal; ver Temporales).
 Source: "{#Carga}\Configurador\*"; Flags: dontcopy
 ; equipo.config (los ajustes de cada equipo, DigLab 1.3.4) nunca va en el Setup: si fuera, lo pisaria.
-Source: "{#Carga}\DigLab\*"; DestDir: "{app}"; Excludes: "equipo.config"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Carga}\Vigilante\*"; DestDir: "{app}\Vigilante"; Excludes: "equipo.config"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: EsKiosco
+; restartreplace (DigLab 1.3.5): si un archivo sigue en uso, se reemplaza al reiniciar en vez de
+; cancelar todo. En la actualizacion que lanza el vigilante, "preparar" cierra la sesion del kiosco,
+; pero Windows vuelve a entrar solo con la cuenta del laboratorio y DigLab.exe se abre otra vez antes
+; de copiarlo: el Setup se cancelaba ("DeleteFile fallo; codigo 5") y el equipo seguia en la version
+; vieja (visto en la VM el 2026-11-16). Un kiosco reinicia al terminar de todos modos (NeedRestart).
+Source: "{#Carga}\DigLab\*"; DestDir: "{app}"; Excludes: "equipo.config"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace
+Source: "{#Carga}\Vigilante\*"; DestDir: "{app}\Vigilante"; Excludes: "equipo.config"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace; Check: EsKiosco
 ; Se queda instalado para poder deshacer el kiosco al desinstalar.
 Source: "{#Carga}\Configurador\DigLab.Configurador.exe"; DestDir: "{app}\Configurador"; Flags: ignoreversion
 
@@ -125,6 +130,9 @@ var
   Actualizando: Boolean;
   ModoPrevio, CuentaPrevia, LaboratorioPrevio: String;
   ConfiguradoBien: Boolean;
+  // "preparar" ya detuvo el vigilante y la instalacion aun no llega a configurar: si se cancela
+  // aqui, DeinitializeSetup lo vuelve a arrancar (sin el, el equipo no se actualiza ni cumple ordenes).
+  PreparadoSinTerminar: Boolean;
 
 function SetEnvironmentVariable(lpName, lpValue: String): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
@@ -665,6 +673,7 @@ begin
   Exit;
 #endif
   SetEnvironmentVariable(VarSetup, '1');
+  PreparadoSinTerminar := True;
   if Configurador('preparar', '--destino ' + AddQuotes('{#Destino}') + ' --modo ' + ModoElegido +
     ' --ajustes ' + AddQuotes(ExpandConstant('{tmp}\ajustes.txt')), Lineas) <> 0 then
   begin
@@ -789,7 +798,24 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
+    PreparadoSinTerminar := False;
     ConfigurarEquipo;
+  end;
+end;
+
+// Si la instalacion se cancelo despues de "preparar" (que detiene el vigilante), el vigilante que
+// ya estaba se vuelve a arrancar: antes se quedaba detenido hasta el siguiente reinicio y, mientras,
+// el equipo no buscaba versiones ni cumplia ordenes (visto en la VM el 2026-11-16). Al arrancar, el
+// vigilante tambien devuelve el reinicio del shell de Winlogon (AsegurarReinicioDelShell).
+procedure DeinitializeSetup;
+var
+  Codigo: Integer;
+begin
+#ifndef VistaPrevia
+  if PreparadoSinTerminar and FileExists(ExpandConstant('{#Destino}\Vigilante\DigLab.Vigilante.exe')) then
+    Exec(ExpandConstant('{sys}\sc.exe'), 'start DigLabVigilante', '', SW_HIDE, ewWaitUntilTerminated, Codigo);
+#endif
 end;
 
 // Un kiosco arranca como kiosco despues de reiniciar, tambien al actualizar, que le cierra

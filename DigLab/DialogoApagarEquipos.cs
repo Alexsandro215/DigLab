@@ -9,7 +9,7 @@ using DrawingFont = System.Drawing.Font;
 namespace DigLab
 {
     /// <summary>
-    /// Laboratorios > "Apagar equipos...": la orden de apagar los equipos encendidos de un
+    /// Laboratorios > Mantenimiento > "Apagar todos...": la orden de apagar los equipos encendidos de un
     /// laboratorio, o de todos (OrdenesEquiposDatos; pedido del 2026-11-13: "Manda senal y
     /// las apaga"). La cumple el vigilante de cada equipo en el minuto siguiente; a quien
     /// este usando uno, Windows le avisa 2 minutos antes. Se confirma con la contrasena.

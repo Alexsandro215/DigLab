@@ -55,5 +55,8 @@ using System.Runtime.InteropServices;
 // 1.3.4: los ajustes de cada equipo van en equipo.config (el Setup no lo trae: una instalacion
 // cortada ya no los borra), y si al instalar el kiosco no queda usable (sin ModoKiosco,
 // laboratorio o conexion) se quita en vez de dejar la pantalla negra. Sin migracion.
-[assembly: AssemblyVersion("1.3.4.0")]
-[assembly: AssemblyFileVersion("1.3.4.0")]
+// 1.3.5: Mantenimiento en Laboratorios (doble clic: cada equipo deja su version y estado en la base, db/30),
+// quitar o volver a poner el kiosco por laboratorio, la descarga de una version sigue desde donde se
+// quedo y se reintenta, y las conexiones calladas se cierran a los 10 minutos.
+[assembly: AssemblyVersion("1.3.5.0")]
+[assembly: AssemblyFileVersion("1.3.5.0")]

@@ -86,6 +86,16 @@ namespace DigLab.Infraestructura
                     }
 
                     IniciarVigilanciaConexion();
+                    // La administracion le quito el kiosco a este laboratorio (db/30): el escritorio,
+                    // sin pedir bitacora. Sin servidor no se sabe y queda el kiosco, lo seguro.
+                    if (Kiosco.Activo && conServidor && KioscoQuitadoSinFallar())
+                    {
+                        if (SesionEquipo.LiberarSinKiosco())
+                        {
+                            return true;
+                        }
+                    }
+
                     MostrarLogin();
                     return true;
                 }
@@ -110,6 +120,19 @@ namespace DigLab.Infraestructura
                 }
 
                 Log.Info("Reintentando la comprobacion de arranque.");
+            }
+        }
+
+        private static bool KioscoQuitadoSinFallar()
+        {
+            try
+            {
+                return LaboratorioEquipo.Resuelto && EquiposDatos.KioscoQuitado(LaboratorioEquipo.Id);
+            }
+            catch (Exception ex)
+            {
+                Log.Aviso("No se pudo saber si la administracion quito el kiosco: " + ex.Message);
+                return false;
             }
         }
 

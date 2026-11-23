@@ -33,13 +33,16 @@ namespace DigLab
         private readonly Button btnQuitar;
         private readonly Button btnCodigos;
         private readonly Button btnHabilitar;
-        private readonly Button btnMemorias;
+        private readonly Button btnMantenimiento;
+        // Por laboratorio: computadoras encendidas y kiosco quitado (db/30); null sin ella o si no se pudo leer.
+        private Dictionary<int, ResumenDeEquipos> equipos;
 
         public AdministrarLaboratorios()
             // La responsable no instala equipos: a ella, que hay aqui (sin instrucciones de instalacion).
             : base("Laboratorios", Permisos.SoloConsulta
                 ? "Cuánto se usa cada laboratorio y cómo se entra a sus clases. Doble clic para ver su horario. F5 actualiza."
-                : "Cada equipo se instala con el nombre exacto de su laboratorio. Doble clic para cambiarlo. F5 actualiza.", new Size(Permisos.SoloConsulta ? 1100 : 1240, 600))
+                : "Doble clic en un laboratorio para el mantenimiento de sus computadoras. Cada equipo se instala con el nombre exacto de su laboratorio. F5 actualiza.",
+                  new Size(Permisos.SoloConsulta ? 1100 : 1240, 600))
         {
             if (!soloConsulta)
             {
@@ -47,45 +50,32 @@ namespace DigLab
             }
 
             // Con muchos laboratorios, el que se busca (por cualquier parte del nombre).
-            // Mas angosto con los cuatro botones de la derecha (con "Apagar equipos...").
-            txtBuscar = CrearBuscador(new Point(Margen, 112), soloConsulta ? 330 : 270);
+            txtBuscar = CrearBuscador(new Point(Margen, 112), 330);
             CrearLista(156);
+            int derecha = ClientSize.Width - Margen;
             if (!soloConsulta)
             {
                 // En la fila del buscador y no abajo: abajo ya no cabe sin tapar el resumen.
-                btnHabilitar = EstiloHorarios.CrearBoton("Habilitar o deshabilitar...", new Point(ClientSize.Width - Margen - 240, 108), new Size(240, 38));
+                btnHabilitar = EstiloHorarios.CrearBoton("Habilitar o deshabilitar...", new Point(derecha - 240, 108), new Size(240, 38));
                 btnHabilitar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 btnHabilitar.Click += (s, e) => HabilitarODeshabilitar();
                 ayuda.SetToolTip(btnHabilitar, "Para que un laboratorio no corra todavía, conservando su horario: sin código, sin registros y sin faltas.");
                 Controls.Add(btnHabilitar);
-
-                // Las llaves de "Acceso de emergencia" de todos los equipos (db/28): ya no se
-                // autorizan al instalar cada uno.
-                btnMemorias = EstiloHorarios.CrearBoton("Memorias de emergencia...", new Point(btnHabilitar.Left - 10 - 240, 108), new Size(240, 38));
-                btnMemorias.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-                btnMemorias.Click += (s, e) => DialogoMemoriasEmergencia.Mostrar(this);
-                ayuda.SetToolTip(btnMemorias, "Las memorias USB que abren cualquier equipo del laboratorio sin bitácora, con «Acceso de emergencia».");
-                Controls.Add(btnMemorias);
-
-                // Actualizar los equipos desde la base (db/29), sin llevar el instalador en una memoria.
-                Button btnVersion = EstiloHorarios.CrearBoton("Versión de DigLab...", new Point(btnMemorias.Left - 10 - 200, 108), new Size(200, 38));
-                btnVersion.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-                btnVersion.Click += (s, e) => DialogoVersionesDigLab.Mostrar(this);
-                ayuda.SetToolTip(btnVersion, "Publicar una versión nueva para que los equipos se actualicen solos.");
-                Controls.Add(btnVersion);
-
-                // Apagar los equipos de un laboratorio (o de todos) con una orden en la base
-                // que cumple el vigilante de cada equipo (pedido del 2026-11-13).
-                Button btnApagar = EstiloHorarios.CrearBoton("Apagar equipos...", new Point(btnVersion.Left - 10 - 180, 108), new Size(180, 38));
-                btnApagar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-                btnApagar.Click += (s, e) =>
-                {
-                    LaboratorioInfo elegido = Seleccionado<LaboratorioInfo>();
-                    DialogoApagarEquipos.Mostrar(this, elegido == null ? 0 : elegido.Id);
-                };
-                ayuda.SetToolTip(btnApagar, "Apagar desde aquí los equipos encendidos de un laboratorio o de todos; a quien esté usando uno, Windows le avisa 2 minutos antes.");
-                Controls.Add(btnApagar);
+                derecha = btnHabilitar.Left - 10;
             }
+
+            // Todo lo de las computadoras, en una sola ventana (pedido del 2026-11-16): cuales
+            // estan encendidas y con que version, el kiosco, actualizar y apagar, y para todos
+            // los laboratorios publicar una version y las memorias de emergencia. Antes eran
+            // cuatro botones aqui ("Apagar equipos...", "Version de DigLab...", "Memorias de
+            // emergencia..." y abajo "Sus equipos..."). Tambien con doble clic. La persona
+            // responsable solo mira.
+            btnMantenimiento = EstiloHorarios.CrearBoton("Mantenimiento...", new Point(derecha - 190, 108), new Size(190, 38));
+            btnMantenimiento.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnMantenimiento.Click += (s, e) => AbrirMantenimiento();
+            ayuda.SetToolTip(btnMantenimiento, "Las computadoras del laboratorio elegido: cuáles están encendidas y con qué versión de DigLab"
+                + (soloConsulta ? "." : "; quitar o poner el kiosco, actualizar y apagar. También publicar una versión y las memorias de emergencia."));
+            Controls.Add(btnMantenimiento);
 
             grid.Columns.Add("nombre", "Laboratorio");
             grid.Columns.Add("codigos", "Códigos");
@@ -93,14 +83,17 @@ namespace DigLab
             grid.Columns.Add("sesiones", "Sesiones");
             grid.Columns.Add("ultima", "Última sesión");
             grid.Columns.Add("equipos", "Equipos (30 días)");
+            grid.Columns.Add("encendidos", "Encendidos");
             grid.Columns.Add("estado", "Estado");
-            EstiloHorarios.Pesos(grid, 230, 170, 120, 80, 110, 120, 100);
-            foreach (string columna in new[] { "clases", "sesiones", "equipos" })
+            EstiloHorarios.Pesos(grid, 230, 170, 120, 80, 110, 120, 100, 130);
+            foreach (string columna in new[] { "clases", "sesiones", "equipos", "encendidos" })
             {
                 grid.Columns[columna].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
             }
 
-            ayuda.SetToolTip(grid, "Equipos (30 días): cuántas computadoras distintas registraron bitácoras en ese laboratorio el último mes.");
+            grid.CellFormatting += PintarEstado;
+            ayuda.SetToolTip(grid, "Equipos (30 días): cuántas computadoras distintas registraron bitácoras en ese laboratorio el último mes. "
+                + "Encendidos: de las que ya dejan su estado (DigLab 1.3.5 o más nueva), cuántas están encendidas ahora.");
 
             Button cerrar = BotonAbajo("Cerrar", 110);
             cerrar.Click += (s, e) => Close();
@@ -192,6 +185,17 @@ namespace DigLab
                 AvisoDeFalloAdmin.Mostrar(this, "Leer la lista de laboratorios", ex, "No se pudo leer la lista de laboratorios", Text);
             }
 
+            // La columna Encendidos: si no se puede leer, dice "—" y la lista sigue.
+            try
+            {
+                equipos = EquiposDatos.ResumenPorLaboratorio();
+            }
+            catch (Exception ex)
+            {
+                equipos = null;
+                Log.Aviso("No se pudo leer cuantos equipos estan encendidos: " + ex.Message);
+            }
+
             Aplicar(seleccionar);
         }
 
@@ -210,7 +214,8 @@ namespace DigLab
                     l.Sesiones,
                     EstiloAdmin.Fecha(l.UltimaSesion),
                     l.EquiposRecientes,
-                    l.Activo ? "En uso" : "Deshabilitado"
+                    Encendidos(l.Id),
+                    l.Activo ? (SinKiosco(l.Id) ? "Sin kiosco" : "En uso") : "Deshabilitado"
                 },
                 l => !l.Activo, l => l.Nombre, seleccionar);
 
@@ -241,6 +246,7 @@ namespace DigLab
 
             LaboratorioInfo laboratorio = Seleccionado<LaboratorioInfo>();
             btnHorario.Enabled = laboratorio != null && laboratorio.Activo;
+            btnMantenimiento.Enabled = laboratorio != null;
             if (btnRenombrar != null)
             {
                 btnRenombrar.Enabled = laboratorio != null;
@@ -265,14 +271,61 @@ namespace DigLab
 
         protected override void AlDobleClic()
         {
-            // En solo consulta no se cambia el nombre: el doble clic (y Enter) abre su horario.
+            // En solo consulta el doble clic (y Enter) abre su horario; a la administracion, el
+            // mantenimiento de sus computadoras (antes cambiaba el nombre: queda en su boton).
             if (soloConsulta)
             {
                 VerHorarioSeleccionado();
                 return;
             }
 
-            RenombrarSeleccionado();
+            AbrirMantenimiento();
+        }
+
+        /// <summary>
+        /// Mantenimiento con el laboratorio elegido; sus flechas pasan por todos (los
+        /// deshabilitados al final, como en la lista sin buscar). Al cerrarla, la columna
+        /// Encendidos y el Estado se vuelven a leer.
+        /// </summary>
+        private void AbrirMantenimiento()
+        {
+            LaboratorioInfo elegido = Seleccionado<LaboratorioInfo>();
+            if (elegido == null)
+            {
+                return;
+            }
+
+            DialogoMantenimiento.Mostrar(this, laboratorios.OrderBy(l => !l.Activo).ThenBy(l => l.Nombre).ToList(), elegido.Id);
+            Recargar(elegido.Nombre);
+        }
+
+        /// <summary>"9 de 12"; "—" si ninguno ha dejado su estado o la base no tiene db/30.</summary>
+        private string Encendidos(int idLaboratorio)
+        {
+            ResumenDeEquipos resumen;
+            if (equipos == null || !equipos.TryGetValue(idLaboratorio, out resumen) || resumen.Total == 0)
+            {
+                return "—";
+            }
+
+            return resumen.Encendidos + " de " + resumen.Total;
+        }
+
+        private bool SinKiosco(int idLaboratorio)
+        {
+            ResumenDeEquipos resumen;
+            return equipos != null && equipos.TryGetValue(idLaboratorio, out resumen) && resumen.SinKiosco;
+        }
+
+        /// <summary>"Sin kiosco" en naranja y negrita: sus equipos abren el escritorio sin bitacora.</summary>
+        private void PintarEstado(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || grid.Columns[e.ColumnIndex].Name != "estado" || !"Sin kiosco".Equals(e.Value))
+            {
+                return;
+            }
+
+            e.CellStyle.ForeColor = Color.FromArgb(190, 85, 0);
         }
 
         /// <summary>Los codigos del laboratorio elegido (en uso). La lista se recarga sola (ModosDeAcceso.Cambio).</summary>

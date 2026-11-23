@@ -320,6 +320,8 @@ namespace DigLab
             bool orden = false;
             // Si el servidor contesto: lo dice el indicador de internet de arriba a la derecha.
             bool respondio = false;
+            // La administracion le quito el kiosco a este laboratorio (db/30).
+            bool sinKiosco = false;
             Task.Run(() =>
             {
                 try
@@ -327,6 +329,7 @@ namespace DigLab
                     VersionPublicada nueva = Actualizador.BuscarNueva();
                     respondio = true;
                     orden = nueva != null && Actualizador.HayOrdenParaEsteEquipo();
+                    sinKiosco = LaboratorioEquipo.Resuelto && EquiposDatos.KioscoQuitado(LaboratorioEquipo.Id);
                     return nueva;
                 }
                 catch (Exception)
@@ -352,7 +355,10 @@ namespace DigLab
                         ActualizarIndicadorInternet();
                         // Si a los 10 minutos sigue sin instalarse (sin red, una descarga que fallo),
                         // se vuelve a ofrecer en lugar de quedarse en "Instalando...".
-                        if (instalacionPedida && DateTime.Now - pedidaEn > TimeSpan.FromMinutes(10))
+                        // Mientras el vigilante siga descargando, no: con la red lenta tarda mas.
+                        string avanceVigilante = Actualizador.LeerEstado();
+                        if (instalacionPedida && DateTime.Now - pedidaEn > TimeSpan.FromMinutes(10)
+                            && (avanceVigilante == null || !avanceVigilante.StartsWith("Descargando", StringComparison.Ordinal)))
                         {
                             instalacionPedida = false;
                         }
@@ -368,6 +374,10 @@ namespace DigLab
                         }
 
                         MostrarBotonActualizar();
+                        if (sinKiosco)
+                        {
+                            AbrirSinKiosco();
+                        }
                     }));
                 }
                 catch (InvalidOperationException)
@@ -375,6 +385,25 @@ namespace DigLab
                     revisandoVersion = false;
                 }
             });
+        }
+
+        /// <summary>
+        /// La administracion quito el kiosco de este laboratorio: con la pantalla de inicio de
+        /// sesion a la vista y libre (nadie escribiendo su NIP ni otro dialogo encima), se
+        /// abre el escritorio sin bitacora.
+        /// </summary>
+        private void AbrirSinKiosco()
+        {
+            if (IsDisposed || !Visible || entrando || enPasoNip || OwnedForms.Length > 0 || SesionEquipo.Activa)
+            {
+                return;
+            }
+
+            this.Hide();
+            if (!SesionEquipo.LiberarSinKiosco())
+            {
+                this.Show();
+            }
         }
 
         private void MostrarBotonActualizar()
@@ -391,11 +420,21 @@ namespace DigLab
             }
 
             string version = ActualizacionesDatos.Mostrar(versionNueva.Numero);
-            btnActualizar.Text = instalacionPedida ? "Instalando la " + version + "..." : "Actualizar a la " + version;
+            // Lo que va haciendo el vigilante ("Descargando la 1.3.5: 45 %."), en lugar de solo
+            // "Instalando..." (pedido del 2026-11-16: "se queda descargando pero no pasa nada").
+            string estado = Actualizador.LeerEstado();
+            string avance = null;
+            if (instalacionPedida && estado != null && estado.StartsWith("Descargando", StringComparison.Ordinal))
+            {
+                int dos = estado.LastIndexOf(':');
+                avance = dos > 0 ? "Descargando" + estado.Substring(dos + 1).TrimEnd('.') : "Descargando...";
+            }
+
+            btnActualizar.Text = !instalacionPedida ? "Actualizar a la " + version : avance ?? "Instalando la " + version + "...";
             btnActualizar.Enabled = !instalacionPedida;
             ayudaVersion.SetToolTip(btnActualizar, "Hay una versión nueva de DigLab (la " + version + "; este equipo tiene la "
                 + ActualizacionesDatos.Mostrar(ActualizacionesDatos.VersionInstalada) + "). Se instala sola cuando nadie usa el equipo; "
-                + "con este botón, ahora.");
+                + "con este botón, ahora." + (estado != null ? Environment.NewLine + estado : ""));
             btnActualizar.Visible = true;
             ColocarBotonActualizar();
         }

@@ -155,13 +155,24 @@ namespace DigLab
             }
         }
 
+        /// <summary>
+        /// La zona de DigLab y, de paso, cuanto espera el servidor a una conexion callada: 10
+        /// minutos y no los 8 horas que trae (wait_timeout = 28800 en la escuela). Un kiosco que
+        /// se reinicia o se apaga no cierra sus conexiones, y el servidor las guardaba 8 horas
+        /// ocupando lugar (151 en la escuela, compartidas con otros sistemas: el 2026-11-15 ya
+        /// habia llegado al tope). Las conexiones guardadas de MySql.Data se cierran solas a
+        /// los 3 minutos sin uso: nunca llegan a los 10. Una sola orden: un viaje al servidor.
+        /// </summary>
         private static void FijarZonaHoraria(MySqlConnection conexion)
         {
-            using (MySqlCommand comando = new MySqlCommand("SET time_zone = '" + ZonaHoraria + "'", conexion))
+            using (MySqlCommand comando = new MySqlCommand("SET time_zone = '" + ZonaHoraria + "', SESSION wait_timeout = " + SegundosSinUso, conexion))
             {
                 comando.ExecuteNonQuery();
             }
         }
+
+        /// <summary>Lo que espera el servidor a una conexion de DigLab callada antes de cerrarla.</summary>
+        private const int SegundosSinUso = 600;
 
         /// <summary>
         /// Abre y cierra una conexion de prueba. Si algo falla (configuracion,

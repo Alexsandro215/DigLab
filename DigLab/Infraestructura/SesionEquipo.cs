@@ -168,6 +168,35 @@ namespace DigLab.Infraestructura
                 return false;
             }
 
+            SesionActiva.MarcarEscritorioLibre(SesionActiva.MotivoEmergencia);
+            AbrirEscritorioOAvisar();
+            return true;
+        }
+
+        /// <summary>
+        /// La administracion quito el kiosco de este laboratorio (db/30, pedido del
+        /// 2026-11-16): el escritorio se abre sin bitacora y sin hora de salida, como el de
+        /// emergencia. Cuando se vuelve a poner el kiosco, el vigilante reinicia el equipo
+        /// (con aviso) si nadie lo esta usando con una bitacora, y vuelve al inicio de sesion.
+        /// </summary>
+        public static bool LiberarSinKiosco()
+        {
+            if (sesion != null)
+            {
+                // Quien registro su bitacora sigue con su sesion: se queda como esta.
+                return false;
+            }
+
+            SesionActiva.Borrar();
+            Log.Aviso("KIOSCO QUITADO por la administracion para este laboratorio: se abre el escritorio SIN bitacora;"
+                + " vuelve al kiosco cuando la administracion lo vuelva a poner.");
+            if (!Kiosco.Activo)
+            {
+                Log.Aviso("Modo escritorio: aqui se abriria el escritorio. No se abre nada.");
+                return false;
+            }
+
+            SesionActiva.MarcarEscritorioLibre(SesionActiva.MotivoSinKiosco);
             AbrirEscritorioOAvisar();
             return true;
         }

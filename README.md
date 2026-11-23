@@ -1,7 +1,7 @@
 # DigLab 2.0
 
 > **Base de la escuela:** `db/29_actualizaciones.sql` ya está aplicada (13/11/2026), y las
-> versiones nuevas se publican desde Laboratorios › «Versión de DigLab...». Ver [CLAUDE.md](CLAUDE.md).
+> versiones nuevas se publican desde Laboratorios › Mantenimiento › «Versión de DigLab...». Ver [CLAUDE.md](CLAUDE.md).
 
 Sistema de registro de bitácoras para los laboratorios de cómputo del TESCHI.
 Aplicación de escritorio **WinForms sobre .NET Framework 4.7.2** con base de
@@ -1592,6 +1592,7 @@ docs/
   fase4-sin-conexion.md        Diseño del modo sin conexión (copia local y cola de bitácoras)
   fase7-contrasenas.md         Diseño del paso de MD5 a PBKDF2 y de la migración perezosa
   fase8-deepfreeze.md          Deep Freeze, la carpeta de datos persistente y el reinicio semestral
+  copia-de-pruebas.md          Para el profe con root: copia de la base de la escuela (teschi_pruebas) y usuario observador
 DigLab/
   Program.cs                   Punto de entrada: instancia única, excepciones, AppContexto
   App.config                   Enlaces de ensamblado y ModoKiosco; conexión delegada a connections.config

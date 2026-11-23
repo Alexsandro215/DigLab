@@ -188,6 +188,7 @@
     <Compile Include="conexion\MemoriasEmergenciaDatos.cs" />
     <Compile Include="conexion\ActualizacionesDatos.cs" />
     <Compile Include="conexion\OrdenesEquiposDatos.cs" />
+    <Compile Include="conexion\EquiposDatos.cs" />
     <Compile Include="conexion\ReportesProfesorDatos.cs" />
     <Compile Include="conexion\SesionDeHoy.cs" />
     <Compile Include="conexion\AsistenciaDatos.cs" />
@@ -338,6 +339,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="DialogoApagarEquipos.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="DialogoMantenimiento.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="DialogoVersionNueva.cs">

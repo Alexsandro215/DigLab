@@ -90,6 +90,13 @@ namespace DigLab
             return codigo;
         }
 
+        /// <summary>El valor que sigue a esa opcion en la linea de ordenes ("--estado en_uso"), o null.</summary>
+        private static string ValorDe(string[] argumentos, string opcion)
+        {
+            int i = Array.IndexOf(argumentos, opcion);
+            return i > 0 && i + 1 < argumentos.Length && !argumentos[i + 1].StartsWith("--", StringComparison.Ordinal) ? argumentos[i + 1] : null;
+        }
+
         /// <summary>Una linea para quien lanzo DigLab sin ventana, en UTF-8 (como lo lee el vigilante).</summary>
         private static void Decir(string linea)
         {
@@ -137,7 +144,18 @@ namespace DigLab
                 int codigo;
                 try
                 {
-                    codigo = OrdenesEquiposDatos.RevisarParaElEquipo(out detalle);
+                    // Lo que sabe el vigilante (--estado, --en-uso, --cumplida) y como va la actualizacion.
+                    string[] argumentos = Environment.GetCommandLineArgs();
+                    int segundos;
+                    int orden;
+                    ReporteDeEquipo reporte = new ReporteDeEquipo
+                    {
+                        Estado = ValorDe(argumentos, "--estado") ?? EquiposDatos.Libre,
+                        SegundosEnUso = int.TryParse(ValorDe(argumentos, "--en-uso"), NumberStyles.Integer, CultureInfo.InvariantCulture, out segundos) ? segundos : (int?)null,
+                        OrdenCumplida = int.TryParse(ValorDe(argumentos, "--cumplida"), NumberStyles.Integer, CultureInfo.InvariantCulture, out orden) ? orden : (int?)null,
+                        Actualizacion = Actualizador.LeerEstado()
+                    };
+                    codigo = OrdenesEquiposDatos.RevisarParaElEquipo(reporte, out detalle);
                 }
                 catch (Exception ex)
                 {
