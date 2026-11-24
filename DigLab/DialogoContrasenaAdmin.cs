@@ -134,6 +134,7 @@ namespace DigLab
             Controls.Add(pedir);
             txtContrasena = EstiloHorarios.CrearTexto(new Point(24, y + 24), 300);
             txtContrasena.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtContrasena);
             txtContrasena.MaxLength = 200;
             Controls.Add(txtContrasena);
             if (conNip)

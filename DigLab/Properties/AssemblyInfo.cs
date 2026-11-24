@@ -58,5 +58,9 @@ using System.Runtime.InteropServices;
 // 1.3.5: Mantenimiento en Laboratorios (doble clic: cada equipo deja su version y estado en la base, db/30),
 // quitar o volver a poner el kiosco por laboratorio, la descarga de una version sigue desde donde se
 // quedo y se reintenta, y las conexiones calladas se cierran a los 10 minutos.
-[assembly: AssemblyVersion("1.3.5.0")]
-[assembly: AssemblyFileVersion("1.3.5.0")]
+// 1.4.0: grupos de laboratorios con sus administradores y el panel del master (db/31), Proximo ciclo por
+// grupo, "Equipos y versiones" (versiones de DigLab solo desde el master), suspender en lugar de reiniciar
+// al terminar la clase (al_terminar en db/30), conexiones que se sueltan a los 10 s, bitacora en PDF nueva,
+// contrasenas que otro programa no puede leer, animaciones y lo que encontro la auditoria del 2026-11-23.
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]

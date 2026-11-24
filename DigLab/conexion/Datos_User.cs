@@ -72,6 +72,8 @@ namespace DigLab.conexion
             ContrasenaDelSiia = false;
             // La del encargado era de solo consulta: el siguiente vuelve a la del equipo.
             Conexion.UsarCuentaDelEquipo();
+            // Y el grupo de laboratorios de quien salio (db/31).
+            Infraestructura.AlcanceDeSesion.Limpiar();
         }
     }
 }

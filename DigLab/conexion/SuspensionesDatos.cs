@@ -40,6 +40,50 @@ namespace DigLab.conexion
             WHERE s_vigente.usuarios_idusuarios = u.idusuarios AND s_vigente.levantada_en IS NULL AND s_vigente.hasta > NOW())";
 
         /// <summary>
+        /// El grupo del laboratorio de este equipo, para un SELECT con el parametro @LabDelEquipo
+        /// (LaboratorioEquipo.NombreConfigurado): NULL si no tiene grupo (db/31).
+        /// </summary>
+        private const string GrupoDelEquipo = @"(SELECT lg.grupos_idgrupos FROM laboratorios_grupo lg
+            INNER JOIN laboratorios l ON l.idlaboratorios = lg.laboratorios_idlaboratorios
+            WHERE l.nombre_laboratorio = @LabDelEquipo LIMIT 1)";
+
+        /// <summary>
+        /// En el equipo del laboratorio (el inicio de sesion del kiosco y su copia sin conexion):
+        /// una suspension vale si la puso la administracion general (sin grupo) o el grupo de su
+        /// laboratorio (db/31). Lleva el parametro @LabDelEquipo. Sin db/31, todas valen.
+        /// </summary>
+        public static string CondicionSuspendidoEnEsteEquipo(bool porGrupo)
+        {
+            return !porGrupo ? CondicionSuspendido : @"EXISTS (SELECT 1 FROM suspensiones s_vigente
+            WHERE s_vigente.usuarios_idusuarios = u.idusuarios AND s_vigente.levantada_en IS NULL AND s_vigente.hasta > NOW()
+              AND (s_vigente.grupos_idgrupos IS NULL OR s_vigente.grupos_idgrupos = " + GrupoDelEquipo + "))";
+        }
+
+        /// <summary>
+        /// En la administracion, de que suspensiones se habla (alias.grupos_idgrupos): dentro de un
+        /// grupo, las de toda la escuela y las suyas; el master fuera de los grupos, todas. Con el
+        /// parametro @GrupoDeLaSesion (ParametroDeGrupo). "" sin db/31.
+        /// </summary>
+        public static string CondicionQueVe(string alias, bool porGrupo)
+        {
+            return !porGrupo || AlcanceDeSesion.VeTodos ? ""
+                : " AND (" + alias + ".grupos_idgrupos IS NULL OR " + alias + ".grupos_idgrupos = @GrupoDeLaSesion)";
+        }
+
+        /// <summary>Lee la consulta de CondicionSuspendidoEnEsteEquipo, con el laboratorio de este equipo (@LabDelEquipo).</summary>
+        public static MySqlDataReader LeerConLaboratorio(MySqlCommand comando)
+        {
+            comando.Parameters.AddWithValue("@LabDelEquipo", LaboratorioEquipo.NombreConfigurado ?? "");
+            return comando.ExecuteReader();
+        }
+
+        /// <summary>@GrupoDeLaSesion: el grupo de la sesion (o en el que entro el master), o NULL.</summary>
+        public static void ParametroDeGrupo(MySqlCommand comando)
+        {
+            comando.Parameters.AddWithValue("@GrupoDeLaSesion", AlcanceDeSesion.Grupo.HasValue ? (object)AlcanceDeSesion.Grupo.Value : DBNull.Value);
+        }
+
+        /// <summary>
         /// La suspension vigente de la cuenta con ese identificador, o null: lo que
         /// mira el inicio de sesion, despues de comprobar quien es. Sin db/27 (o sin
         /// permiso para leerla: lo avisa Esquema en el log) no hay ninguna.
@@ -51,14 +95,19 @@ namespace DigLab.conexion
                 return null;
             }
 
+            // Solo las que valen en el laboratorio de este equipo (db/31): las de toda la escuela y
+            // las del grupo de su laboratorio.
+            bool porGrupo = Esquema.SuspensionesPorGrupo(conexion) && Esquema.Grupos(conexion);
             using (MySqlCommand comando = new MySqlCommand(@"
                 SELECT s.desde, s.hasta, s.razon
                 FROM suspensiones s
                 INNER JOIN usuarios u ON u.idusuarios = s.usuarios_idusuarios
-                WHERE u.numero_identificador = @Numero AND s.levantada_en IS NULL AND s.hasta > NOW()
+                WHERE u.numero_identificador = @Numero AND s.levantada_en IS NULL AND s.hasta > NOW()"
+                + (porGrupo ? " AND (s.grupos_idgrupos IS NULL OR s.grupos_idgrupos = " + GrupoDelEquipo + ")" : "") + @"
                 ORDER BY s.hasta DESC LIMIT 1", conexion))
             {
                 comando.Parameters.AddWithValue("@Numero", numero ?? "");
+                comando.Parameters.AddWithValue("@LabDelEquipo", LaboratorioEquipo.NombreConfigurado ?? "");
                 using (MySqlDataReader lector = comando.ExecuteReader())
                 {
                     return lector.Read() ? Leer(lector) : null;
@@ -136,11 +185,16 @@ namespace DigLab.conexion
                 using (MySqlTransaction transaccion = conexion.BeginTransaction())
                 {
                     string matricula = LeerEstudianteQueSePuedeSuspender(conexion, transaccion, idAlumno);
+                    // Con grupos (db/31), la de un administrador de grupo vale solo en sus
+                    // laboratorios; la del master fuera de los grupos, en todos.
+                    bool porGrupo = Esquema.SuspensionesPorGrupo(conexion, transaccion);
                     using (MySqlCommand contar = new MySqlCommand(@"
                         SELECT COUNT(*) FROM suspensiones
-                        WHERE usuarios_idusuarios = @Id AND levantada_en IS NULL AND hasta > NOW()", conexion, transaccion))
+                        WHERE usuarios_idusuarios = @Id AND levantada_en IS NULL AND hasta > NOW()"
+                        + (porGrupo ? " AND grupos_idgrupos <=> @GrupoDeLaSesion" : ""), conexion, transaccion))
                     {
                         contar.Parameters.AddWithValue("@Id", idAlumno);
+                        ParametroDeGrupo(contar);
                         if (Convert.ToInt32(contar.ExecuteScalar(), CultureInfo.InvariantCulture) > 0)
                         {
                             throw new ErrorDeDatos("Ya tiene el acceso suspendido. Para cambiar el plazo, quita la suspensión y vuelve a suspenderlo.");
@@ -151,9 +205,12 @@ namespace DigLab.conexion
                     // (pedido del 2026-11-13): 3 dias puestos el lunes a las 15:00 vencen el
                     // jueves a las 00:00. CURDATE() con la zona de la sesion (-06:00, Conexion).
                     using (MySqlCommand comando = new MySqlCommand(@"
-                        INSERT INTO suspensiones (usuarios_idusuarios, desde, hasta, razon, creada_por)
-                        VALUES (@Id, NOW(), DATE_ADD(CURDATE(), INTERVAL @Dias DAY), @Razon, @Por)", conexion, transaccion))
+                        INSERT INTO suspensiones (usuarios_idusuarios, desde, hasta, razon, creada_por"
+                        + (porGrupo ? ", grupos_idgrupos" : "") + @")
+                        VALUES (@Id, NOW(), DATE_ADD(CURDATE(), INTERVAL @Dias DAY), @Razon, @Por"
+                        + (porGrupo ? ", @GrupoDeLaSesion" : "") + ")", conexion, transaccion))
                     {
+                        ParametroDeGrupo(comando);
                         comando.Parameters.AddWithValue("@Id", idAlumno);
                         comando.Parameters.AddWithValue("@Dias", dias);
                         comando.Parameters.AddWithValue("@Razon", limpia);
@@ -175,7 +232,8 @@ namespace DigLab.conexion
                         Tabla = "usuarios",
                         RegistroId = idAlumno,
                         // Sin la razon ni su nombre: ver el resumen de arriba.
-                        Descripcion = "Acceso suspendido a la matrícula " + matricula + " por " + plazo + "; vuelve a entrar desde el " + Regreso(hasta) + ".",
+                        Descripcion = "Acceso suspendido a la matrícula " + matricula + " por " + plazo + "; vuelve a entrar desde el " + Regreso(hasta)
+                            + (porGrupo && AlcanceDeSesion.Grupo.HasValue ? " (solo en los laboratorios de «" + AlcanceDeSesion.NombreGrupo + "»)." : "."),
                         Antes = HistorialCambios.Datos("Acceso", "Normal"),
                         Despues = HistorialCambios.Datos("Acceso", "Suspendido", "Vuelve a entrar", Regreso(hasta))
                     });
@@ -204,18 +262,23 @@ namespace DigLab.conexion
                     }
 
                     int quitadas;
+                    bool porGrupo = Esquema.SuspensionesPorGrupo(conexion, transaccion) && !AlcanceDeSesion.VeTodos;
                     using (MySqlCommand comando = new MySqlCommand(@"
                         UPDATE suspensiones SET levantada_en = NOW(), levantada_por = @Por
-                        WHERE usuarios_idusuarios = @Id AND levantada_en IS NULL AND hasta > NOW()", conexion, transaccion))
+                        WHERE usuarios_idusuarios = @Id AND levantada_en IS NULL AND hasta > NOW()"
+                        + (porGrupo ? " AND grupos_idgrupos <=> @GrupoDeLaSesion" : ""), conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Id", idAlumno);
+                        ParametroDeGrupo(comando);
                         comando.Parameters.AddWithValue("@Por", IdDeLaSesion(conexion, transaccion));
                         quitadas = comando.ExecuteNonQuery();
                     }
 
                     if (quitadas == 0)
                     {
-                        throw new ErrorDeDatos("Ya no tiene el acceso suspendido: el plazo terminó o alguien más le quitó la suspensión.");
+                        throw new ErrorDeDatos(porGrupo
+                            ? "No tiene una suspensión de este grupo: o ya terminó, o la puso la administración general (solo ella la quita)."
+                            : "Ya no tiene el acceso suspendido: el plazo terminó o alguien más le quitó la suspensión.");
                     }
 
                     HistorialCambios.Anotar(conexion, transaccion, new CambioPorAnotar

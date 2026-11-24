@@ -202,6 +202,7 @@ namespace DigLab
             txtContrasena.SetBounds(24, 172, 392, 28);
             txtContrasena.Font = new DrawingFont("Century Gothic", 11F);
             txtContrasena.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtContrasena);
             Controls.Add(txtContrasena);
 
             lblError.SetBounds(24, 206, 392, 36);

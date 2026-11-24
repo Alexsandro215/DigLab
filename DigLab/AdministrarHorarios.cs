@@ -358,6 +358,12 @@ namespace DigLab
             Icon = (Icon)new System.ComponentModel.ComponentResourceManager(typeof(PrincipalAdministrador)).GetObject("$this.Icon");
             // En solo consulta lo dice la barra de titulo (el titulo grande no cambia).
             Text = soloConsulta ? "Horarios por laboratorio (solo consulta)" : "Horarios por laboratorio";
+            // En un grupo de laboratorios (db/31), tambien de cual, como las demas secciones.
+            string delGrupo = EstiloAdmin.NombreDelGrupo();
+            if (delGrupo.Length > 0)
+            {
+                Text += " · " + delGrupo;
+            }
 
             lblTitulo = new Label
             {
@@ -415,6 +421,7 @@ namespace DigLab
                 fuentePastilla.Dispose();
             };
             tabs.SelectedIndexChanged += tabs_SelectedIndexChanged;
+            Infraestructura.Animaciones.DeslizarPestanas(tabs);
 
             // En este orden: lo de todos los dias (la semana), de que esta hecho el
             // horario (las clases), lo que cambia un solo dia, lo que ya paso (Faltas)
@@ -457,6 +464,13 @@ namespace DigLab
 
             Controls.Add(lblTitulo);
             Controls.Add(lblSoloConsulta);
+            // Dentro de un grupo de laboratorios (db/31), de cual, en su color, junto al titulo.
+            Label grupoDeLaVentana = EstiloAdmin.EtiquetaDeGrupo();
+            if (grupoDeLaVentana != null)
+            {
+                grupoDeLaVentana.Location = new Point((soloConsulta ? lblSoloConsulta.Right : lblSoloConsulta.Left - 8) + 8, 24);
+                Controls.Add(grupoDeLaVentana);
+            }
             Controls.Add(lblSubtitulo);
             Controls.Add(btnCerrar);
             Controls.Add(tabs);
@@ -1634,7 +1648,8 @@ namespace DigLab
             RepartirColores();
             try
             {
-                clasesLeidas = datos.ObtenerClases(false);
+                // En un grupo de laboratorios (db/31), las suyas.
+                clasesLeidas = datos.ObtenerClases(false, true);
             }
             catch (Exception ex)
             {
@@ -4681,6 +4696,8 @@ namespace DigLab
             dialogo.ShowInTaskbar = false;
             dialogo.StartPosition = FormStartPosition.CenterParent;
             dialogo.Text = titulo;
+            // Aparece con un desvanecido corto, como todas las ventanas (Animaciones).
+            Infraestructura.Animaciones.Aparecer(dialogo);
         }
 
         /// <summary>

@@ -39,6 +39,8 @@ namespace DigLab
 
         protected PantallaAdmin(string titulo, string subtitulo, Size tamano)
         {
+            // Aparece con un desvanecido corto, como todas las ventanas (Animaciones).
+            Infraestructura.Animaciones.Aparecer(this);
             BackColor = Color.White;
             FormBorderStyle = FormBorderStyle.Sizable;
             // Sin pasarse del area de trabajo de la pantalla (sin la barra de tareas):
@@ -54,8 +56,10 @@ namespace DigLab
             // El icono de DigLab en la barra de todas (Estadisticas, Alertas, Bitacoras,
             // Estudiantes...): el del panel del administrador, como Mi horario y Mis grupos.
             Icon = (Icon)new System.ComponentModel.ComponentResourceManager(typeof(PrincipalAdministrador)).GetObject("$this.Icon");
-            // Solo la barra de titulo ("Alumnos (solo consulta)"); el titulo grande no cambia.
-            Text = titulo + (Permisos.SoloConsulta ? " (solo consulta)" : "");
+            // Solo la barra de titulo ("Alumnos (solo consulta)"); el titulo grande no cambia. En
+            // un grupo de laboratorios, tambien de cual (la barra de tareas lo ensena).
+            string delGrupo = EstiloAdmin.NombreDelGrupo();
+            Text = titulo + (Permisos.SoloConsulta ? " (solo consulta)" : "") + (delGrupo.Length > 0 ? " · " + delGrupo : "");
 
             // Titulo en el verde del TESCHI y, debajo, el subtitulo en gris (como el
             // inicio de sesion): se distingue de un vistazo que es cada cosa.
@@ -80,14 +84,35 @@ namespace DigLab
             // Solo consulta: tambien junto al titulo grande, como en Horarios (la barra de
             // titulo maximizada casi no se lee). Al pulsarla, que puede hacer aqui. Despues
             // del titulo y el subtitulo: FichaDocente y Estadisticas los buscan en ese orden.
+            Label soloConsulta = null;
             if (Permisos.SoloConsulta)
             {
-                Label soloConsulta = EstiloAdmin.EtiquetaSoloConsulta(ayuda);
-                Action seguir = () => soloConsulta.Location = new Point(lblTituloGrande.Right + 8, lblTituloGrande.Top + 10);
+                soloConsulta = EstiloAdmin.EtiquetaSoloConsulta(ayuda);
+                Label etiqueta = soloConsulta;
+                Action seguir = () => etiqueta.Location = new Point(lblTituloGrande.Right + 8, lblTituloGrande.Top + 10);
                 lblTituloGrande.LocationChanged += (s, e) => seguir();
                 lblTituloGrande.SizeChanged += (s, e) => seguir();
                 seguir();
                 Controls.Add(soloConsulta);
+            }
+
+            // Dentro de un grupo de laboratorios (db/31), de cual, en su color: cada ventana lo
+            // dice, como la cabecera del panel. Despues de "Solo consulta", si esta.
+            Label grupoDeLaVentana = EstiloAdmin.EtiquetaDeGrupo();
+            if (grupoDeLaVentana != null)
+            {
+                Action ponerGrupo = () => grupoDeLaVentana.Location = new Point(
+                    (soloConsulta != null ? soloConsulta.Right : lblTituloGrande.Right) + 8, lblTituloGrande.Top + 10);
+                lblTituloGrande.LocationChanged += (s, e) => ponerGrupo();
+                lblTituloGrande.SizeChanged += (s, e) => ponerGrupo();
+                if (soloConsulta != null)
+                {
+                    soloConsulta.LocationChanged += (s, e) => ponerGrupo();
+                    soloConsulta.SizeChanged += (s, e) => ponerGrupo();
+                }
+
+                Controls.Add(grupoDeLaVentana);
+                ponerGrupo();
             }
 
             lblResumen = LineaDeEstado(ClientSize.Height - 62, new DrawingFont("Century Gothic", 10F, FontStyle.Bold));
@@ -436,6 +461,43 @@ namespace DigLab
 
             etiqueta.Click += (s, e) => Permisos.ExplicarSoloConsulta(etiqueta.FindForm());
             return etiqueta;
+        }
+
+        /// <summary>
+        /// Dentro de un grupo de laboratorios (db/31): "Grupo «Edificio A»" en el color del grupo,
+        /// para poner junto al titulo de cada ventana, como en la cabecera del panel (pedido del
+        /// 2026-11-23: "¿en donde me quede?"). Null si se ve toda la escuela.
+        /// </summary>
+        public static Label EtiquetaDeGrupo()
+        {
+            if (AlcanceDeSesion.VeTodos)
+            {
+                return null;
+            }
+
+            Color color = ColoresDeGrupo.De(AlcanceDeSesion.Grupo);
+            return new Label
+            {
+                AutoSize = true,
+                BackColor = color,
+                Font = new DrawingFont("Century Gothic", 9F, FontStyle.Bold),
+                ForeColor = Color.White,
+                Padding = new Padding(8, 3, 8, 3),
+                Text = NombreDelGrupo(),
+                AccessibleName = NombreDelGrupo()
+            };
+        }
+
+        /// <summary>"Grupo «Edificio A»" o "Laboratorios sin grupo"; "" si se ve toda la escuela.</summary>
+        public static string NombreDelGrupo()
+        {
+            if (AlcanceDeSesion.VeTodos)
+            {
+                return "";
+            }
+
+            string nombre = AlcanceDeSesion.NombreGrupo;
+            return AlcanceDeSesion.Grupo.HasValue && nombre.Length > 0 ? "Grupo «" + nombre + "»" : "Laboratorios sin grupo";
         }
 
         /// <summary>Titulo grande dentro de un dialogo.</summary>
@@ -1043,8 +1105,10 @@ namespace DigLab
             // Al dar de alta, obligatoria; al editar, opcional: en blanco no se cambia.
             txtContrasena = Campo(EsNuevo ? "Contraseña *" : "Contraseña nueva", 24, y, 186);
             txtContrasena.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtContrasena);
             txtConfirmar = Campo(EsNuevo ? "Repite la contraseña *" : "Repítela", 227, y, 186);
             txtConfirmar.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtConfirmar);
             CheckBox mostrar = new CheckBox
             {
                 AutoSize = true,
@@ -1622,11 +1686,13 @@ namespace DigLab
             Controls.Add(EstiloHorarios.CrearEtiqueta("Contraseña nueva", new Point(24, 68)));
             txtContrasena = EstiloHorarios.CrearTexto(new Point(24, 94), 200);
             txtContrasena.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtContrasena);
             Controls.Add(txtContrasena);
 
             Controls.Add(EstiloHorarios.CrearEtiqueta("Repítela", new Point(236, 68)));
             txtConfirmar = EstiloHorarios.CrearTexto(new Point(236, 94), 200);
             txtConfirmar.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtConfirmar);
             Controls.Add(txtConfirmar);
 
             // La regla antes del error, debajo de la contrasena; "Mostrar", debajo de la otra.

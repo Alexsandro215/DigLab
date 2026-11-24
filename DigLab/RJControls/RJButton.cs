@@ -124,7 +124,7 @@ namespace DigLab.RJControls
                 using (Pen penBorder = new Pen (borderColor, borderSize))
                 {
                     penBorder.Alignment = PenAlignment.Inset;
-                    this.Region = new Region(pathSurface);
+                    PonerRegion(() => new Region(pathSurface));
                     pevent.Graphics.DrawPath(penSurface, pathSurface);
 
                     if(borderSize >= 1)
@@ -137,7 +137,7 @@ namespace DigLab.RJControls
             }
             else
             {
-                this.Region = new Region (rectSurface);
+                PonerRegion(() => new Region(rectSurface));
                 if (borderSize >= 1)
                 {
                     using (Pen penBorder = new Pen(borderColor, borderSize))
@@ -151,10 +151,33 @@ namespace DigLab.RJControls
 
             
     }
+        // La forma de la ventana solo cambia con el tamano o el redondeo. Ponerla en cada OnPaint
+        // (como venia) la volvia a mandar a Windows, que la repintaba otra vez: el boton del
+        // inicio de sesion se repintaba sin parar.
+        private Size tamanoDeLaRegion;
+        private float radioDeLaRegion = -1;
+
+        private void PonerRegion(Func<Region> crear)
+        {
+            if (Size == tamanoDeLaRegion && borderRadius == radioDeLaRegion && Region != null)
+            {
+                return;
+            }
+
+            tamanoDeLaRegion = Size;
+            radioDeLaRegion = borderRadius;
+            Region = crear();
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            this.Parent.BackColorChanged += new EventHandler(Container_BackColorChanged);
+            // Una sola vez aunque se vuelva a crear la ventana, y sin fallar si aun no tiene padre.
+            if (this.Parent != null)
+            {
+                this.Parent.BackColorChanged -= Container_BackColorChanged;
+                this.Parent.BackColorChanged += Container_BackColorChanged;
+            }
 
         }
 

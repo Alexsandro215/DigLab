@@ -98,6 +98,12 @@ namespace DigLab.conexion
                     {
                         while (reader.Read())
                         {
+                            // Un administrador de un grupo solo ve los de su grupo (db/31).
+                            if (!AlcanceDeSesion.Ve(Convert.ToInt32(reader["idlaboratorios"])))
+                            {
+                                continue;
+                            }
+
                             lista.Add(new LaboratorioInfo
                             {
                                 Id = Convert.ToInt32(reader["idlaboratorios"]),
@@ -144,6 +150,18 @@ namespace DigLab.conexion
                     id = Convert.ToInt32(comando.ExecuteScalar());
                 }
 
+                // El de un administrador de grupo va a su grupo (db/31); el del master, a ninguno.
+                if (AlcanceDeSesion.Grupo.HasValue)
+                {
+                    using (MySqlCommand comando = new MySqlCommand(
+                        "INSERT INTO laboratorios_grupo (laboratorios_idlaboratorios, grupos_idgrupos) VALUES (@Lab, @Grupo)", conexion, transaccion))
+                    {
+                        comando.Parameters.AddWithValue("@Lab", id);
+                        comando.Parameters.AddWithValue("@Grupo", AlcanceDeSesion.Grupo.Value);
+                        comando.ExecuteNonQuery();
+                    }
+                }
+
                 HistorialCambios.Anotar(conexion, transaccion, new CambioPorAnotar
                 {
                     Tipo = TipoDeCambio.Laboratorio,
@@ -155,6 +173,7 @@ namespace DigLab.conexion
                     Despues = HistorialCambios.Datos("Nombre", nombre, "Forma de entrar", conModo ? ModosDeAcceso.Nombre(modo) : null)
                 });
                 transaccion.Commit();
+                AlcanceDeSesion.Agregar(id);
             }
 
             Log.Info("Laboratorio nuevo '" + nombre + "' (" + ModosDeAcceso.Valor(modo) + ") por " + Quien() + ".");
@@ -472,7 +491,7 @@ namespace DigLab.conexion
 
         public void Renombrar(int id, string anterior, string nuevo)
         {
-            Permisos.Exigir("Cambiar el nombre de un laboratorio");
+            Permisos.ExigirLaboratorio(id, "Cambiar el nombre de un laboratorio");
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlTransaction transaccion = conexion.BeginTransaction())
             {
@@ -513,7 +532,7 @@ namespace DigLab.conexion
         /// <summary>Borra un laboratorio que nunca se uso. Lo vuelve a comprobar en la base antes de borrar.</summary>
         public void Borrar(int id)
         {
-            Permisos.Exigir("Borrar un laboratorio");
+            Permisos.ExigirLaboratorio(id, "Borrar un laboratorio");
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlTransaction transaccion = conexion.BeginTransaction())
             {
@@ -551,7 +570,7 @@ namespace DigLab.conexion
         /// <summary>Quitar un laboratorio con historial y sin clases vigentes: queda deshabilitado.</summary>
         public void Desactivar(int id)
         {
-            Permisos.Exigir("Deshabilitar un laboratorio");
+            Permisos.ExigirLaboratorio(id, "Deshabilitar un laboratorio");
             EnUnaTransaccion((conexion, transaccion) => EnEstado(conexion, transaccion, id, false, true));
             Log.Info("Deshabilitado el laboratorio id " + id + " por " + Quien() + ".");
         }
@@ -568,6 +587,11 @@ namespace DigLab.conexion
         public void CambiarHabilitados(ICollection<int> deshabilitar, ICollection<int> habilitar)
         {
             Permisos.Exigir("Habilitar o deshabilitar laboratorios");
+            foreach (int id in deshabilitar.Concat(habilitar))
+            {
+                Permisos.ExigirLaboratorio(id, "Habilitar o deshabilitar laboratorios");
+            }
+
             EnUnaTransaccion((conexion, transaccion) =>
             {
                 foreach (int id in deshabilitar)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using DigLab.Infraestructura;
 using MySql.Data.MySqlClient;
 
 namespace DigLab.conexion
@@ -33,9 +34,11 @@ namespace DigLab.conexion
         public const string MemoriaEmergencia = "memoria_emergencia";
         /// <summary>Una version de DigLab que se publico en la base para que los equipos se actualicen, o se retiro (db/29).</summary>
         public const string VersionDigLab = "version_diglab";
+        /// <summary>Los grupos de laboratorios y quien esta en cada uno (db/31).</summary>
+        public const string Grupo = "grupo_labs";
 
         /// <summary>Todos, en el orden del filtro Tipo del historial.</summary>
-        public static readonly string[] Todos = { Franja, Clase, Cancelacion, Extra, Horario, PorAsignar, Bitacora, Laboratorio, FormaDeEntrar, Cuenta, MemoriaEmergencia, VersionDigLab };
+        public static readonly string[] Todos = { Franja, Clase, Cancelacion, Extra, Horario, PorAsignar, Bitacora, Laboratorio, FormaDeEntrar, Cuenta, MemoriaEmergencia, VersionDigLab, Grupo };
 
         /// <summary>Los que avisan como alerta "Cambio de horario": el horario de las clases (tambien uno entero que se aplico).</summary>
         public static bool EsDeHorario(string tipo)
@@ -72,6 +75,8 @@ namespace DigLab.conexion
                     return "Memorias de emergencia";
                 case VersionDigLab:
                     return "Versiones de DigLab";
+                case Grupo:
+                    return "Grupos de laboratorios";
                 default:
                     return tipo ?? "";
             }
@@ -86,6 +91,8 @@ namespace DigLab.conexion
         /// <summary>Se le puso fin en una fecha: lo que ya paso queda como fue.</summary>
         public const string Fin = "fin";
         public const string Quitar = "quitar";
+        /// <summary>Un laboratorio o una cuenta pasa a otro grupo de laboratorios (TipoDeCambio.Grupo, db/31).</summary>
+        public const string Mover = "mover";
         /// <summary>Una clase que ese dia se da solo en parte (una excepcion le quita lo que se cruza).</summary>
         public const string Recorte = "recorte";
         public const string Activar = "activar";
@@ -132,6 +139,10 @@ namespace DigLab.conexion
         public const string QuitarKiosco = "quitar_kiosco";
         /// <summary>Se vuelve a poner el kiosco en un laboratorio (TipoDeCambio.Laboratorio, db/30).</summary>
         public const string PonerKiosco = "poner_kiosco";
+        /// <summary>Al terminar cada clase, los equipos de un laboratorio se suspenden (TipoDeCambio.Laboratorio, db/30). accion cabe en 20 letras.</summary>
+        public const string SuspenderAlTerminar = "suspender_al_fin";
+        /// <summary>Al terminar cada clase, los equipos de un laboratorio vuelven a reiniciarse (TipoDeCambio.Laboratorio, db/30).</summary>
+        public const string ReiniciarAlTerminar = "reiniciar_al_fin";
     }
 
     /// <summary>Un cambio por anotar (HistorialCambios.Anotar), en la misma transaccion que el cambio.</summary>
@@ -332,6 +343,11 @@ namespace DigLab.conexion
         private static List<CambioRegistrado> LeerEn(MySqlConnection conexion, string condicion, Action<MySqlCommand> parametros, int maximo)
         {
             List<CambioRegistrado> cambios = new List<CambioRegistrado>();
+            // Dentro de un grupo de laboratorios (db/31): los cambios de sus laboratorios y los
+            // que no son de ninguno pero hizo quien tiene la sesion (sus suspensiones, por ejemplo).
+            string delGrupo = AlcanceDeSesion.VeTodos ? ""
+                : " AND ((hc.laboratorio_id IS NOT NULL" + AlcanceDeSesion.CondicionSql("hc.laboratorio_id")
+                  + ") OR (hc.laboratorio_id IS NULL AND hc.usuario = @YoDelGrupo))";
             using (MySqlCommand comando = new MySqlCommand(@"
                 SELECT hc.idhistorial_cambios, DATE_FORMAT(hc.cuando, '%Y-%m-%d %H:%i:%s') AS cuando, hc.usuario,
                        CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS nombre,
@@ -340,11 +356,16 @@ namespace DigLab.conexion
                 FROM historial_cambios hc
                 LEFT JOIN usuarios u ON u.idusuarios = hc.usuario_id
                 LEFT JOIN laboratorios l ON l.idlaboratorios = hc.laboratorio_id
-                WHERE " + condicion + @"
+                WHERE (" + condicion + ")" + delGrupo + @"
                 ORDER BY hc.cuando DESC, hc.idhistorial_cambios DESC
                 LIMIT " + maximo.ToString(CultureInfo.InvariantCulture), conexion))
             {
                 parametros(comando);
+                if (delGrupo.Length > 0)
+                {
+                    comando.Parameters.AddWithValue("@YoDelGrupo", Datos_User.getUser() ?? "");
+                }
+
                 using (MySqlDataReader reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
@@ -457,6 +478,10 @@ namespace DigLab.conexion
                             return "Se quitó el kiosco";
                         case AccionDeCambio.PonerKiosco:
                             return "Se volvió a poner el kiosco";
+                        case AccionDeCambio.SuspenderAlTerminar:
+                            return "Al terminar la clase: suspender";
+                        case AccionDeCambio.ReiniciarAlTerminar:
+                            return "Al terminar la clase: reiniciar";
                         default:
                             return "Laboratorio renombrado";
                     }
@@ -476,6 +501,10 @@ namespace DigLab.conexion
                 case TipoDeCambio.VersionDigLab:
                     return accion == AccionDeCambio.Quitar ? "Versión de DigLab retirada"
                         : accion == AccionDeCambio.Cambio ? "Se mandó actualizar ya" : "Versión de DigLab publicada";
+                case TipoDeCambio.Grupo:
+                    return accion == AccionDeCambio.Alta ? "Grupo de laboratorios nuevo"
+                        : accion == AccionDeCambio.Quitar ? "Grupo de laboratorios borrado"
+                        : accion == AccionDeCambio.Mover ? "Cambio de grupo" : "Grupo renombrado";
                 default:
                     return ((tipo ?? "") + " " + (accion ?? "")).Trim();
             }

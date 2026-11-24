@@ -81,6 +81,7 @@ namespace DigLab
 
         public Profesor_Principal()
         {
+            Infraestructura.Animaciones.Aparecer(this);
             numeroEmpleado = Datos_User.getUser() ?? "";
             InicializarComponentes();
 

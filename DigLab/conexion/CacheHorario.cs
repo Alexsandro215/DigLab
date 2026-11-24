@@ -372,12 +372,15 @@ namespace DigLab.conexion
                 // sin servidor tampoco pasan. Los suspendidos (db/27) tampoco: la carpeta
                 // de la copia la puede leer cualquiera, asi que ni su plazo ni su razon se
                 // guardan ahi. Vuelven a la copia cuando se refresca despues del plazo.
+                // Las suspensiones que valen en el laboratorio de este equipo (db/31: las de toda la
+                // escuela y las del grupo de su laboratorio).
+                bool suspensionesPorGrupo = Esquema.Suspensiones(conexion) && Esquema.SuspensionesPorGrupo(conexion) && Esquema.Grupos(conexion);
                 using (MySqlCommand comando = new MySqlCommand(@"
                     SELECT u.idusuarios, u.numero_identificador
                     FROM usuarios u
                     WHERE u.fk_tipo_usuario = 1" + (Esquema.TieneBajas(conexion) ? " AND u.activo = 1" : "")
-                    + (Esquema.Suspensiones(conexion) ? " AND NOT " + SuspensionesDatos.CondicionSuspendido : ""), conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                    + (Esquema.Suspensiones(conexion) ? " AND NOT " + SuspensionesDatos.CondicionSuspendidoEnEsteEquipo(suspensionesPorGrupo) : ""), conexion))
+                using (MySqlDataReader reader = SuspensionesDatos.LeerConLaboratorio(comando))
                 {
                     while (reader.Read())
                     {

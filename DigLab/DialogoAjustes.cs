@@ -552,6 +552,7 @@ namespace DigLab
             txtClave = EstiloHorarios.CrearTexto(new Point(24, 242), 300);
             txtClave.MaxLength = 500;
             txtClave.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtClave);
             txtClave.Text = claveAntes;
             Controls.Add(txtClave);
             const string AyudaClave = "La clave que el servicio espera de DigLab: clave_api, en el config.php del servicio.";

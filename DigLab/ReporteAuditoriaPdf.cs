@@ -111,7 +111,7 @@ namespace DigLab
                 documento.Add(Ficha(datos));
                 if (datos.Generales != null)
                 {
-                    documento.Add(new iText.Paragraph("Cifras generales del periodo en todo el TESCHI, sin los filtros de la ficha; las secciones van con los filtros.",
+                    documento.Add(new iText.Paragraph("Cifras generales del periodo en " + Infraestructura.AlcanceDeSesion.DondeSeCuenta + ", sin los filtros de la ficha; las secciones van con los filtros.",
                         Letra(iText.FontFactory.HELVETICA, 8.5f, Gris)) { SpacingAfter = 3f });
                 }
 
@@ -517,8 +517,8 @@ namespace DigLab
             return new iText.BaseColor(color.R, color.G, color.B);
         }
 
-        /// <summary>El pie de cada hoja: de que es el reporte y "Pagina X de Y" (Y se escribe al cerrar).</summary>
-        private sealed class PieDePagina : iTextPdf.PdfPageEventHelper
+        /// <summary>El pie de cada hoja: de que es el reporte y "Pagina X de Y" (Y se escribe al cerrar). Tambien lo usa la bitacora (PdfBitacora).</summary>
+        internal sealed class PieDePagina : iTextPdf.PdfPageEventHelper
         {
             private const float Tamano = 7.5f;
             private readonly string texto;

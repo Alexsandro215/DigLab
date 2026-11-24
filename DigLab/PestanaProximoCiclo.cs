@@ -1373,6 +1373,21 @@ namespace DigLab
         /// <summary>Ensena ese panel y le pasa la barra de pasos (salvo "Falta preparar la base" y en solo consulta).</summary>
         private void Mostrar(Panel panel)
         {
+            Panel antes = panelVisible;
+            Panel[] orden = { panelSinBase, panelLista, panelVacio, panelAbierta, panelAplicar };
+            if (antes != null && antes != panel && Visible)
+            {
+                // Al cambiar de paso, lo nuevo llega desde el lado al que se avanza (Animaciones).
+                bool adelante = Array.IndexOf(orden, panel) > Array.IndexOf(orden, antes);
+                Infraestructura.Animaciones.Deslizar(this, ClientRectangle, adelante, () => MostrarSinAnimar(panel));
+                return;
+            }
+
+            MostrarSinAnimar(panel);
+        }
+
+        private void MostrarSinAnimar(Panel panel)
+        {
             SuspendLayout();
             panelVisible = panel;
             bool conBarra = !soloConsulta && !enVentana && panel != panelSinBase;

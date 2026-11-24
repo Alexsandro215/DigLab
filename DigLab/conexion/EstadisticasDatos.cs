@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
@@ -428,7 +428,7 @@ namespace DigLab.conexion
     /// </summary>
     internal sealed class LecturaEstadisticas
     {
-        /// <summary>Esquema.CuentaDe(conexion): la cache no se reutiliza con otra cuenta.</summary>
+        /// <summary>Esquema.CuentaDe(conexion) + AlcanceDeSesion.Firma: la cache no se reutiliza con otra cuenta.</summary>
         public string Cuenta = "";
         /// <summary>La misma cuenta vista sin abrir la conexion (EstadisticasDatos.Leer: reutilizarla sin ir a la base); null si no se supo.</summary>
         internal string CuentaSinConexion;
@@ -1311,7 +1311,7 @@ namespace DigLab.conexion
 
             using (MySqlConnection conexion = new Conexion().GetConexion())
             {
-                string cuenta = Esquema.CuentaDe(conexion);
+                string cuenta = Esquema.CuentaDe(conexion) + AlcanceDeSesion.Firma;
                 foreach (LecturaEstadisticas previa in previas)
                 {
                     if (previa != null && previa.Cuenta == cuenta && Vigente(previa) && Cubre(previa, periodo))
@@ -1355,7 +1355,7 @@ namespace DigLab.conexion
             {
                 using (MySqlConnection sinAbrir = new MySqlConnection(Conexion.CadenaDelEquipo()))
                 {
-                    return (Conexion.ConCuentaDeSesion ? "solo consulta|" : "equipo|") + Esquema.CuentaDe(sinAbrir);
+                    return (Conexion.ConCuentaDeSesion ? "solo consulta|" : "equipo|") + Esquema.CuentaDe(sinAbrir) + AlcanceDeSesion.Firma;
                 }
             }
             catch (Exception)
@@ -1477,6 +1477,8 @@ namespace DigLab.conexion
                 DateTime desdeLectura = AsistenciaDatos.DesdeLecturaDe(lectura.Asistencia.Clases, desdeClases, p.Hasta, p.EsCiclo, p.SoloEstas);
                 DateTime hastaLectura = AsistenciaDatos.HastaLecturaDe(lectura.Asistencia.Clases, desdeClases, p.Hasta, p.EsCiclo, p.SoloEstas, hoy);
                 AsistenciaDatos.LeerElRestoEnLote(conexion, lectura.Asistencia, desdeLectura, hastaLectura);
+                // Un administrador de un grupo (o el master dentro de uno) solo cuenta sus laboratorios (db/31).
+                SoloDelGrupo(lectura.Asistencia);
 
                 // El calendario: los dias que cuentan (400 como mucho, desde el ultimo) y, si
                 // cabe, hasta HastaLectura (con los periodos de hoy, de max(DesdeLectura, hoy - 399) a hoy).
@@ -1557,7 +1559,7 @@ namespace DigLab.conexion
                     SELECT cp.idciclo, cp.nombre, DATE_FORMAT(cp.desde, '%Y-%m-%d') AS desde, DATE_FORMAT(cp.hasta, '%Y-%m-%d') AS hasta,
                            DATE_FORMAT(cp.fin_anterior, '%Y-%m-%d') AS fin_anterior
                     FROM ciclos_preliminares cp
-                    WHERE cp.estado = 'publicado' AND cp.desde IS NOT NULL
+                    WHERE cp.estado = 'publicado' AND cp.desde IS NOT NULL" + AlcanceDeSesion.PlantillasSql("cp") + @"
                     ORDER BY cp.publicado_en, cp.idciclo", conexion))
                 using (MySqlDataReader reader = comando.ExecuteReader())
                 {
@@ -1704,9 +1706,56 @@ namespace DigLab.conexion
                         laboratorio.EmpezoEl = empezo;
                     }
 
-                    lectura.Laboratorios[laboratorio.Id] = laboratorio;
+                    // Solo los de su grupo (db/31): el selector y los totales.
+                    if (AlcanceDeSesion.Ve(laboratorio.Id))
+                    {
+                        lectura.Laboratorios[laboratorio.Id] = laboratorio;
+                    }
                 }
             }
+        }
+
+        /// <summary>
+        /// Dentro de un grupo de laboratorios (db/31): de lo leido para la asistencia, solo las
+        /// sesiones, franjas y excepciones de sus laboratorios, y las clases que tienen alguna
+        /// franja o excepcion ahi. Las clases de un docente en otro grupo no cuentan aqui.
+        /// </summary>
+        private static void SoloDelGrupo(LecturaDeAsistencia asistencia)
+        {
+            if (AlcanceDeSesion.VeTodos)
+            {
+                return;
+            }
+
+            foreach (int docente in asistencia.SesionesPorDocente.Keys.ToList())
+            {
+                asistencia.SesionesPorDocente[docente] = asistencia.SesionesPorDocente[docente]
+                    .Where(s => s.LaboratorioId.HasValue && AlcanceDeSesion.Ve(s.LaboratorioId.Value)).ToList();
+            }
+
+            foreach (int sesion in asistencia.SesionPorId.Where(s => !s.Value.LaboratorioId.HasValue || !AlcanceDeSesion.Ve(s.Value.LaboratorioId.Value))
+                .Select(s => s.Key).ToList())
+            {
+                asistencia.SesionPorId.Remove(sesion);
+                asistencia.BitacorasPorSesion.Remove(sesion);
+            }
+
+            foreach (int docente in asistencia.FranjasPorDocente.Keys.ToList())
+            {
+                asistencia.FranjasPorDocente[docente] = AlcanceDeSesion.Filtrar(asistencia.FranjasPorDocente[docente], f => f.LaboratorioId);
+            }
+
+            HashSet<int> franjasQueQuedan = new HashSet<int>(asistencia.FranjasPorDocente.Values.SelectMany(f => f).Select(f => f.Id));
+            foreach (int docente in asistencia.ExcepcionesPorDocente.Keys.ToList())
+            {
+                asistencia.ExcepcionesPorDocente[docente] = asistencia.ExcepcionesPorDocente[docente]
+                    .Where(x => x.LaboratorioId.HasValue ? AlcanceDeSesion.Ve(x.LaboratorioId.Value) : x.FranjaId.HasValue && franjasQueQuedan.Contains(x.FranjaId.Value))
+                    .ToList();
+            }
+
+            HashSet<int> clasesDelGrupo = new HashSet<int>(asistencia.FranjasPorDocente.Values.SelectMany(f => f).Select(f => f.ClaseId)
+                .Concat(asistencia.ExcepcionesPorDocente.Values.SelectMany(x => x).Select(x => x.ClaseId)));
+            asistencia.Clases = asistencia.Clases.Where(c => clasesDelGrupo.Contains(c.Id)).ToList();
         }
 
         /// <summary>E8: los reportes de docentes de [DesdeLectura, HastaLectura] (db/15).</summary>
@@ -1722,7 +1771,8 @@ namespace DigLab.conexion
                 FROM reportes_profesor rp
                 INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rp.fk_codigo_accesos "
                 + (lectura.ConResueltas ? "LEFT JOIN fallas_resueltas fr ON fr.origen = 'docente' AND fr.registro_id = rp.idreportes_profesor " : "") + @"
-                WHERE " + VigenciaFranjas.DiaDeSesion("ca") + " BETWEEN @Desde AND @Hasta", conexion))
+                WHERE " + VigenciaFranjas.DiaDeSesion("ca") + " BETWEEN @Desde AND @Hasta"
+                + AlcanceDeSesion.CondicionSql("ca.laboratorios_idlaboratorios"), conexion))
             {
                 comando.CommandTimeout = 60;
                 comando.Parameters.AddWithValue("@Desde", lectura.DesdeLectura.Date);
@@ -1774,7 +1824,8 @@ namespace DigLab.conexion
                 + "INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos "
                 + (lectura.ConResueltas ? "LEFT JOIN fallas_resueltas fr ON fr.origen = 'bitacora' AND fr.registro_id = rb.idregistros_bitacoras " : "")
                 + "WHERE " + VigenciaFranjas.DiaDeSesion("ca") + " BETWEEN @Desde AND @Hasta "
-                + "AND (" + falla + (lectura.ConAvisos ? " OR TRIM(COALESCE(rb.equipos_sin_internet, '')) <> ''" : "") + ")", conexion))
+                + "AND (" + falla + (lectura.ConAvisos ? " OR TRIM(COALESCE(rb.equipos_sin_internet, '')) <> ''" : "") + ")"
+                + AlcanceDeSesion.CondicionSql("ca.laboratorios_idlaboratorios"), conexion))
             {
                 comando.CommandTimeout = 60;
                 comando.Parameters.AddWithValue("@Desde", lectura.DesdeLectura.Date);

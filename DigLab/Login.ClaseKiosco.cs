@@ -69,7 +69,8 @@ namespace DigLab
         /// <summary>Cada minuto, sin congelar la pantalla: la clase de ahora en este laboratorio.</summary>
         private void LeerClaseKiosco()
         {
-            if (leyendoClase || lblClaseEstado == null || IsDisposed)
+            // Oculto (hay una sesion abierta encima), nadie la ve: no se consulta al servidor.
+            if (leyendoClase || lblClaseEstado == null || IsDisposed || !Visible)
             {
                 return;
             }

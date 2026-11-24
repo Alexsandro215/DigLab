@@ -292,7 +292,120 @@ Lo que se pensó antes y queda para después: reiniciar en vez de apagar, solo l
 - **Instalaciones que no se cancelan (visto en la VM el 2026-11-16):** el vigilante 1.3.0 bajó la 1.3.5 y lanzó el Setup, pero este se canceló con «DeleteFile falló; código 5» en `C:\DigLab\DigLab.exe`: «preparar» cierra la sesión del kiosco, Windows vuelve a entrar solo con la cuenta del laboratorio y DigLab se abre otra vez antes de copiarlo. El Setup deshizo todo, el equipo siguió en 1.3.0 y el vigilante quedó DETENIDO (sin actualizaciones ni órdenes hasta reiniciar). Además, al reiniciar, Windows esperó 45 s al vigilante (error 7009) y no lo volvió a intentar. Corregido en el Setup y el configurador de la 1.3.5: los archivos en uso se reemplazan al reiniciar (`restartreplace`) en vez de cancelar; si la instalación se cancela después de «preparar», el Setup vuelve a arrancar el vigilante (`DeinitializeSetup`); y el servicio se crea con inicio retrasado (`delayed-auto`) y con reintentos también cuando se detiene con error (`failureflag`). Lo corrige el Setup nuevo, así que sirve ya en la primera actualización desde 1.3.0 o 1.3.4. El vigilante 1.3.0 no reintenta la misma versión en 6 horas: para no esperar, «Actualizar ya» o el botón naranja del kiosco. Al actualizar encima, el configurador también le pone al servicio que ya existe el inicio retrasado y los reintentos (`AjustarArranque`). Comprobado en la VM con una 1.3.5.1 de prueba: «AUTO_START (DELAYED)», reintentos a los 5, 30 y 60 s también con errores de no bloqueo, y en dos reinicios el vigilante arrancó 2 min 20 s después de Windows, sin errores 7000/7009. La prueba completa de la 1.3.5 en la VM pasó: «Actualizar ya» desde 1.3.0 (unos 3 min), quitar el kiosco (escritorio en unos 20 s), volver a ponerlo (aviso y reinicio al kiosco) y apagar (unos 20 s, con la orden cumplida en la base).
 - **Conexiones:** cada conexión de DigLab pide `wait_timeout = 600`: una conexión abandonada (un kiosco que se reinicia sin cerrarla) se libera a los 10 minutos y no a las 8 horas. En la escuela el servidor (MariaDB 5.5, `max_connections` 151, `thread_cache_size` 0) ya llegó al tope y lo comparte otro sistema que abre unas 136 conexiones por minuto; subir `thread_cache_size` y el límite le toca a quien lo administra.
 - **Copia de pruebas en el servidor de la escuela (2026-11-23, a pedido):** `docs/copia-de-pruebas.md` explica cómo el profe, con root, copia `teschi_otru` a `teschi_pruebas` en el mismo servidor y crea el usuario `teschi_observa`. Ese usuario solo lee la base real y en la copia puede todo, para ensayar migraciones como la db/30 y probar DigLab con datos reales sin tocarlos. Para que DigLab funcione con una base de otro nombre, las dos consultas de `Consultas.cs` que tenían `teschi_otru.` escrito (los datos del usuario y el nombre del profesor) ya usan la base de la conexión.
-- **Queda:** grupos de laboratorios por administrador o secciones (el usuario quiere platicarlo al final).
+- **Grupos de laboratorios por administrador:** se platicó y se hizo el 2026-11-23 (ver 1r).
+
+### 1r. Lo que pidió el profe el 2026-11-23 (sin commit)
+
+- **Bitácora mejor presentada (aprobada por el usuario con un ejemplo de datos inventados):**
+  - Arriba van cuatro recuadros: cuántos registraron, cuántos sin novedad, fallas por resolver y equipos sin internet.
+  - El encabezado de las tablas va en verde y se repite en cada hoja; las rayas son finas, los renglones alternan color y «Sin novedad» sale en gris.
+  - Los equipos sin internet van en una tabla en lugar del párrafo.
+  - Al pie de cada hoja: el laboratorio, la fecha y «Página X de Y».
+  - La nota final separa las fallas de los avisos.
+  - Está en `TablaAlumnosPdf.cs`. El pie de página es el de la auditoría, ahora `internal`.
+- **Conexiones intermitentes** («no deben de estar sujetas a la base de datos»):
+  - Causa: MySql.Data guardaba cada conexión cerrada 3 minutos y los paneles consultan cada 30 a 60 s, así que cada DigLab abierto ocupaba una conexión todo el día.
+  - Arreglo: `Conexion.cs` vacía el pool a los 10 s sin usar ninguna.
+  - Medido con la base local: antes, 2 conexiones abiertas siempre; ahora, 0, o 1 durante unos segundos tras cada consulta.
+- **Suspender en lugar de reiniciar al terminar la clase, por laboratorio:**
+  - En la base: columna `al_terminar` de `laboratorios_kiosco` (db/30; se aplica otra vez donde ya estaba).
+  - En Mantenimiento: una franja nueva para elegir, que queda en el historial.
+  - El vigilante la recibe con las órdenes (`AL_TERMINAR`) y la deja en `C:\DigLab\al_terminar_la_clase.txt` para DigLab.
+  - Con «suspender», al terminar la clase se cierra la sesión del estudiante y, a los 45 s, el equipo se suspende con `SetSuspendState`, salvo que alguien registre su bitácora antes.
+  - Probado con la base local (migración repetible, `--revisar-ordenes`, la ventana). Falta probar la suspensión real en un equipo; VirtualBox quizá no suspende.
+  - Con Deep Freeze, lo que el estudiante guardó se queda hasta reiniciar.
+- **SQL Server «modo desarrollador»:** el usuario dice que el servidor lo maneja así. Hoy `sql.teschi.edu.mx` es MariaDB 5.5. Antes de decidir hay que preguntar al profe versión, edición y fecha, y si se pasan los datos.
+  - El cambio es grande: 64 archivos con 539 consultas (unas 400 propias de MySQL), las 30 migraciones, la API PHP y los respaldos.
+  - La edición Developer no se puede usar en producción; la gratuita para producción es Express.
+  - El profe eligió SQL Server 2019. Falta mandarle el esquema en T-SQL y las preguntas: dónde se instala y qué edición, una base vacía con un login dueño, el puerto 1433, si se pasan los datos y para cuándo.
+- **Grupos de laboratorios (master → administradores → laboratorios; db/31):** fases 1 y 2 hechas y probadas en la copia local.
+  - **Decisiones del usuario:**
+    - Varios administradores pueden compartir un grupo, y entre ellos comparten todo. Los otros grupos no los ven.
+    - Con estudiantes solo suspenden, y la suspensión vale solo en los laboratorios de su grupo. Con docentes solo los enlazan con el SIIA. Registrar, editar y dar de baja le toca a la administración general.
+    - Los responsables también pertenecen a un grupo y solo ven ese.
+  - **En la base:** `grupos_laboratorios`, `laboratorios_grupo`, `usuarios_grupo` y la columna `suspensiones.grupos_idgrupos`. El administrador sin grupo es el master.
+  - **Ventana «Grupos y administradores»:**
+    - El master crea, renombra y borra grupos, marca sus laboratorios y agrega o registra a sus administradores.
+    - Al terminar cada cambio sale un mensaje verde. Antes de borrar o de pasar un laboratorio de un grupo a otro, pregunta. Agregar o quitar a alguien pide la contraseña.
+  - **Panel del master:**
+    - Sin la cuadrícula de laboratorios. Cuatro tarjetas: Grupos y administradores, Docentes, Estudiantes y Estadísticas.
+    - Una columna por grupo con sus administradores, laboratorios, computadoras, cuántas están en línea (punto que parpadea), bitácoras del ciclo, docentes enlazados, clases de ahora y alertas. Cada grupo tiene su color.
+    - «Entrar al grupo» abre las secciones de siempre, solo con sus laboratorios: una tabla con la clase de ahora (hora, docente, materia y grupo), la cabecera «Grupo «X»» en su color, «Códigos del grupo» y «Alertas del grupo».
+    - Al entrar y al volver, la vista se desliza.
+  - **Lo filtra `AlcanceDeSesion`:** bitácoras, estadísticas (su caché va por grupo), horarios, alertas, historial, laboratorios y suspensiones.
+  - **Animaciones en todo el programa** (`Infraestructura/Animaciones.cs`):
+    - Las ventanas y diálogos aparecen con un desvanecido de 160 ms.
+    - Las pestañas de Horarios, Estadísticas y la ficha del docente se deslizan, igual que los pasos de Próximo ciclo.
+    - No se anima en el kiosco, ni con los efectos de Windows apagados, ni por escritorio remoto.
+  - **Fase 3, Próximo ciclo por grupo (hecha y probada en la copia local):**
+    - Cada plantilla de horario es de un grupo: columna `ciclos_preliminares.grupo_labs` en db/31. NULL quiere decir «laboratorios sin grupo», y ahí quedan las de antes de los grupos, con el master.
+    - Cada grupo tiene sus plantillas, su horario en preparación y sus aplicadas, y no ve los de otro.
+    - Al copiar el horario de hoy, una plantilla o un Excel, solo entra lo de sus laboratorios. Al editar, solo se ponen horas en ellos.
+    - Al aplicar (con fechas o «Ahora mismo») solo se terminan las clases del grupo. «Deshacer» las devuelve.
+    - Las clases de otros grupos cuentan para los choques y para la regla de no repetir la misma clase.
+    - **No dejan aplicar (en rojo):**
+      - Una clase que se terminaría y también tiene horas en otro grupo. No se puede partir; decisión del usuario: «No aplicar y avisar». Él espera dos grupos, el de siempre y uno prestado sin maestros, así que no debería pasar.
+      - Una plantilla con horas en laboratorios que no son del grupo.
+    - La pestaña Clases muestra solo las clases del grupo. Para dar una sesión extra se puede elegir cualquier clase, porque un laboratorio prestado recibe clases de otro grupo.
+    - Borrar un grupo pasa sus plantillas a «sin grupo». Si tiene un horario en preparación o uno aplicado que no empieza, no se borra.
+    - Probado con la base local: el grupo copió solo sus 3 laboratorios y aplicó terminando sus 13 clases (en toda la escuela serían 27). Las clases de los otros grupos quedaron igual, «Deshacer» dejó todo como antes, y salieron los avisos de la clase compartida y de los laboratorios de otro grupo.
+  - **Falta:**
+    - Aplicar db/31 en la escuela, igual que la db/30. Ahora también agrega la columna a `ciclos_preliminares`.
+    - En el editor de una clase de Horario semanal, una clase con horas en dos grupos deja cambiar las del otro. Por ahora no hay clases así.
+
+### 1s. Auditoría y lo que pidió el usuario el 2026-11-23 (sin commit)
+
+Pedido: «las actualizaciones ya no serán desde ADMIN, será desde el master; el master ya puede crear los administradores y establecerlo; audita la aplicación sin agentes; cambios de UX/UI; busca bugs, deslices y fugas». Lo de SQL Server espera indicaciones del usuario.
+
+- **Versiones desde el master:**
+  - El problema: con grupos, nadie podía publicar versiones. El renglón «Todos los laboratorios» de Mantenimiento solo salía con `EsMaster`, y el master ya no entra a Laboratorios fuera de un grupo; dentro de uno, `EsMaster` es falso.
+  - Ahora el panel del master tiene la tarjeta «Equipos y versiones» (`DialogoEquiposEscuela`): Versión de DigLab, memorias de emergencia y apagar equipos de toda la escuela.
+  - Los administradores de un grupo conservan, para sus laboratorios, el kiosco, «Actualizar ya» y apagar.
+- **Administradores:** el master ya los crea y los pone en un grupo («Grupos», «Registrar administrador...»). Quitarlo de su grupo lo vuelve administración general. Un administrador de grupo no tiene ninguna forma de crear cuentas.
+- **Permisos en la capa de datos** (`Permisos.ExigirMaster` y `Permisos.ExigirLaboratorio`). Antes bastaba con no ser de solo consulta; por ejemplo, `MandarApagar(null)` apagaba toda la escuela.
+  - Solo el master: publicar o retirar versiones, mandar actualizar o apagar todos, y las memorias de emergencia.
+  - Solo en los laboratorios del grupo: el kiosco, qué pasa al terminar la clase, «Actualizar ya», apagar, cambiar el nombre, borrar, y habilitar o deshabilitar.
+- **Fugas corregidas:**
+  - El Login nunca detenía su temporizador de versión. Como `AppContexto` abre un Login nuevo en cada cierre de sesión, cada Login viejo quedaba en memoria consultando la base cada minuto.
+  - Oculto (con una sesión abierta encima), el Login seguía preguntando por la versión, la orden de actualizar, el kiosco y la clase de ahora. Ahora solo pregunta si se ve.
+  - `RJButton`, el botón del inicio de sesión, cambiaba su región en cada repintado: así se volvía a repintar sin parar. Ahora solo la cambia cuando cambia el tamaño. Además se suscribía al padre otra vez cada vez que se creaba su ventana.
+  - En la tabla del grupo se creaba una fuente nueva por cada celda en cada repintado.
+- **Errores corregidos:**
+  - `AlcanceDeSesion` era un conjunto de campos sueltos que se leían desde hilos en segundo plano. Al entrar o salir de un grupo, una lectura podía mezclar dos grupos. Ahora es una sola foto que no cambia y se reemplaza entera.
+  - La fecha del PDF de una sesión se convertía a texto y se volvía a leer: dependía de cómo escribe Windows la hora y fallaba con la columna vacía.
+  - El botón «Grupos y administradores...» de Laboratorios salía sin db/31, y solo para decir que faltaba.
+- **UX/UI:**
+  - Cada ventana de la administración dice, junto al título y en la barra de título, de qué grupo es («Grupo «Edificio A»», en el color del grupo).
+  - En el panel del master, la tarjeta «Grupos» se llamaba «Grupos y administradores» y no cabía a 1366. La tarjeta «Estudiantes» del master ahora dice que también registra y edita.
+  - En un grupo, «Crear horario nuevo» dice «El horario de hoy en «Edificio A»».
+  - Panel del docente con «solo responsables ven los códigos»: sin ninguna clase de la que hablar ya no le dice «Pídele el código...», sino «Cuando tengas clase, el código te lo da la persona responsable del laboratorio».
+  - Los paneles del docente y del estudiante se revisaron entrando con el SIIA simulado (127.0.0.1:18443, cuentas falsas).
+- **Revisado sin hallazgos:**
+  - No hay inyección SQL: los datos van como parámetros, y lo que se concatena son piezas del código o ids enteros.
+  - Toda conexión, comando y lector se cierra, y los eventos estáticos se sueltan.
+  - No hay controles tocados desde otro hilo, y solo hay 7 `catch` vacíos, todos de limpieza.
+  - En los registros no salen contraseñas, y los temporizadores del vigilante atrapan sus errores.
+  - `C:\DigLab` solo la escribe SYSTEM o un administrador, y las cachés tienen tope.
+- **Quedan, para decidir:**
+  - La copia sin conexión del kiosco (`%LOCALAPPDATA%\DigLab\horario_local.xml`) tiene en texto plano el código fijo de cada clase y las matrículas. Tras su bitácora, un estudiante puede leerla. Riesgo bajo: el código fijo lo dicta el docente y dura el semestre. Lo que de verdad lo cierra es la generación de códigos semanales, que no deja secretos en el equipo.
+  - Sin conexión se entra solo con la matrícula y el código (decisión de diseño de la fase 4).
+  - La pastilla «Alertas» del master cuenta las nuevas; las tarjetas de los grupos, todas.
+- **Contraseñas que otro programa podía leer (corregido):** en el inicio de sesión, la accesibilidad de Windows (UI Automation) leía en claro lo que se escribía en la caja de contraseña, aunque tuviera los puntos. Lo comprobé escribiendo `Prueba2026` con teclas simuladas. Un lector de pantalla la habría dicho en voz alta. Ahora `ProtectorDeContrasena` contesta vacío cuando el texto lo pide otro hilo u otro programa. Está en las 12 cajas de contraseña (inicio de sesión, NIP, Mi perfil, recuperar, confirmar como administración, Ajustes, emergencia). Después se volvió a probar: ya no sale, y la persona responsable sigue entrando con su contraseña.
+- **Prueba en las VM (2026-11-23 noche; servidor MariaDB 5.5 como la escuela; nunca la base de la escuela):**
+  - db/30 y db/31 se aplicaron con la cuenta `teschi_otru` sin errores. Salió el AVISO de permisos de siempre.
+  - Actualizar encima:
+    - El laboratorio pasó solo de 1.3.5.1 a 1.3.6.1 en unos 10 minutos.
+    - La administración pasó de **1.3.0** a 1.3.6.1 con el aviso al abrir y el permiso de Windows, y DigLab se volvió a abrir solo.
+  - El master (9999000002) entró a su panel, publicó la 1.3.6.2 desde «Equipos y versiones» y mandó «Actualizar ya». El laboratorio ya la estaba instalando, porque la encontró a los 24 segundos de publicada.
+  - **Suspender al terminar la clase:**
+    - El vigilante recibió `AL_TERMINAR SUSPENDER` y lo dejó en `C:\DigLab\al_terminar_la_clase.txt`.
+    - Un estudiante registró su bitácora, y a la hora de salida se cerró su sesión.
+    - A los 45 s se pidió suspender. VirtualBox contesta «error 50, no se admite» (no tiene suspensión), así que el equipo se quedó en el inicio de sesión, como está previsto.
+    - En un equipo real con suspensión, ahí se suspende. **Comprobado en la PC del usuario (S3), a su pedido:** con las mismas declaraciones del vigilante (`HabilitarApagado` y `SetSuspendState(false, false, false)`), Windows la suspendió a las 23:58:36 y la despertó a las 23:59:58 (`Kernel-Power` 1 y 107, S3 de firmware). La llamada devolvió true y las VM siguieron corriendo. Falta solo el recorrido completo en un equipo de la escuela (cerrar la sesión, esperar 45 s y suspender). `powercfg /a` en un equipo de allá dice si tiene «Modo de espera (S3)».
+    - **Cuidado al suspender esta PC:** al despertar, `docs/pendientes.md` (disco A:, NVMe) estaba lleno de ceros: lo último escrito no llegó al disco antes de suspender. Se recuperó de la copia de Claude Code (`file-history`, v17). Ningún otro archivo del proyecto se dañó. Antes de suspender, guardar y esperar unos segundos.
+  - La fase 3 contra MariaDB 5.5 (`prueba_fase3_vm.ps1`): todo el SQL nuevo funciona (grupos, panel del master, preparar, revisar, «Ahora mismo», borrar el grupo).
+  - **Con datos reales, 15 de las 29 clases de DESARROLLO DE SOFTWARE también tienen horas en otros laboratorios**, así que ese laboratorio solo en un grupo no puede aplicar. Con el plan del usuario no pasa: un grupo con todos los laboratorios actuales y otro prestado sin maestros. Si un día se parten, cada grupo debe juntar los laboratorios entre los que rotan las clases. **Decisión del usuario (2026-11-23): se deja así (no aplicar y avisar); si llega a pasar, los administradores lo resuelven entre ellos.** No cree que suceda.
+  - Una vez, recién actualizada la VM de la administración (un CPU), el primer inicio de sesión dijo «Sin conexión», porque la red de la VM tardó más de 4 s. El segundo intento entró.
 
 ### 1k. Aviso del SIIA en el inicio de sesión (pedido del usuario, 2026-11-07)
 

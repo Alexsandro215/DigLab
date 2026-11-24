@@ -176,6 +176,13 @@ namespace DigLab.conexion
                 {
                     while (reader.Read())
                     {
+                        // En un grupo de laboratorios (db/31), solo los suyos: un Excel con otro
+                        // laboratorio avisa que no lo conoce y no se carga.
+                        if (!AlcanceDeSesion.Ve(Convert.ToInt32(reader["idlaboratorios"])))
+                        {
+                            continue;
+                        }
+
                         catalogos.Laboratorios.Add(new CatalogosDeHorario.Laboratorio
                         {
                             Id = Convert.ToInt32(reader["idlaboratorios"]),
@@ -204,6 +211,13 @@ namespace DigLab.conexion
             if (laboratorios == null || laboratorios.Count == 0)
             {
                 throw new ErrorDeDatos("El Excel no tiene ningún laboratorio.");
+            }
+
+            // En un grupo de laboratorios (db/31), solo los suyos: reemplazar un laboratorio de
+            // otro grupo seria tocar su horario.
+            if (laboratorios.Any(l => !AlcanceDeSesion.Ve(l)))
+            {
+                throw new ErrorDeDatos("El Excel tiene un laboratorio que no es de este grupo: aquí solo se cargan sus laboratorios.");
             }
 
             clases = clases ?? new List<ClaseDelExcel>();

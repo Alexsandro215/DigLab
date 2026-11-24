@@ -164,6 +164,23 @@ namespace DigLab.conexion
                         + "): se guardan, pero no corren hasta habilitarlo.", FiltroClases.LaboratorioDesactivado));
             }
 
+            // 3b. En un grupo de laboratorios (db/31): sus horas solo en sus laboratorios, y
+            // ninguna clase que se termine puede tener horas tambien en otro grupo (no se
+            // puede partir: la misma terna no puede estar dos veces a la vez). Solo si hace falta.
+            if (datos.LaboratoriosDeOtroGrupo.Count > 0)
+            {
+                renglones.Add(Rojo((datos.LaboratoriosDeOtroGrupo.Count == 1 ? "Tiene horas en un laboratorio que no es de «" : "Tiene horas en laboratorios que no son de «")
+                    + datos.DelGrupo + "» (" + RevisionCiclo.Enumerar(datos.LaboratoriosDeOtroGrupo) + "): quítaselas para aplicarlo."));
+            }
+
+            if (datos.ClasesCompartidas.Count > 0)
+            {
+                renglones.Add(Rojo((datos.ClasesCompartidas.Count == 1
+                        ? "Una clase que se terminaría también tiene horas en otro grupo: " + datos.ClasesCompartidas[0]
+                        : datos.ClasesCompartidas.Count + " clases que se terminarían también tienen horas en otro grupo, como " + datos.ClasesCompartidas[0])
+                    + ". No se puede partir: pide a la administración general que le quite esas horas en ese grupo (Horario semanal) y vuelve a revisar."));
+            }
+
             // 4. Choques (la misma persona docente o el mismo grupo a la misma hora en
             // otro laboratorio), tambien con las clases que ya estan en Clases en esas fechas.
             int choques = revision.Choques.Count;

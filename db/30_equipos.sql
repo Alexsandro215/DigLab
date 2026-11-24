@@ -13,6 +13,11 @@
 --     escritorio sin pedir bitacora; al volver a 0, los que esten libres se reinician
 --     (con aviso) y vuelven al inicio de sesion. Va en la base y no en Windows: con
 --     Deep Freeze, un cambio en el equipo se perderia al reiniciar.
+--   - 2026-11-23: "que se suspendan solamente" en lugar de reiniciarse al terminar
+--     cada clase, por laboratorio (al_terminar: reiniciar o suspender). Con
+--     suspender, al terminar la clase se cierra la sesion del estudiante y el equipo
+--     se suspende. Las bases que ya tenian esta migracion reciben la columna al
+--     aplicarla otra vez.
 --
 -- PERMISOS:
 --   digbit_admin (db/07): ya puede todo en la base.
@@ -65,8 +70,20 @@ CREATE TABLE IF NOT EXISTS laboratorios_kiosco (
     sin_kiosco           TINYINT(1)    NOT NULL DEFAULT 0,
     cambiado_en          DATETIME      NOT NULL,
     cambiado_por         INT           NULL,
+    -- Al terminar cada clase: 'reiniciar' (Deep Freeze deja el equipo limpio) o
+    -- 'suspender' (se cierra la sesion del estudiante y se suspende).
+    al_terminar          VARCHAR(12)   NOT NULL DEFAULT 'reiniciar',
     PRIMARY KEY (laboratorios_idlaboratorios)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+-- La columna al_terminar, en una base que ya tenia la tabla (MariaDB 5.5 no tiene
+-- ADD COLUMN IF NOT EXISTS).
+SET @falta := (SELECT COUNT(*) = 0 FROM information_schema.columns
+               WHERE table_schema = DATABASE() AND table_name = 'laboratorios_kiosco' AND column_name = 'al_terminar');
+SET @sql := IF(@falta,
+    'ALTER TABLE laboratorios_kiosco ADD COLUMN al_terminar VARCHAR(12) NOT NULL DEFAULT ''reiniciar''',
+    'SELECT 1 FROM DUAL WHERE 1 = 0');
+PREPARE ejecutar FROM @sql; EXECUTE ejecutar; DEALLOCATE PREPARE ejecutar;
 
 -- Permisos. Nunca se escribe a mano el origen de una cuenta: en MariaDB 5.5, un
 -- GRANT a un 'usuario'@'origen' que no existe la crearia SIN contrasena (igual
@@ -109,4 +126,5 @@ PREPARE ejecutar FROM @sql; EXECUTE ejecutar; DEALLOCATE PREPARE ejecutar;
 
 SELECT 'equipos lista' AS resultado,
        (SELECT COUNT(*) FROM equipos_estado) AS equipos,
-       (SELECT COUNT(*) FROM laboratorios_kiosco WHERE sin_kiosco = 1) AS laboratorios_sin_kiosco;
+       (SELECT COUNT(*) FROM laboratorios_kiosco WHERE sin_kiosco = 1) AS laboratorios_sin_kiosco,
+       (SELECT COUNT(*) FROM laboratorios_kiosco WHERE al_terminar = 'suspender') AS laboratorios_que_suspenden;

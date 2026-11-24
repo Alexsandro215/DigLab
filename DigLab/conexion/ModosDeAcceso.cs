@@ -332,6 +332,8 @@ namespace DigLab.conexion
 
         /// <summary>Lo que dice el docente en lugar del codigo.</summary>
         public const string PideElCodigo = "Pídele el código a la persona responsable del laboratorio.";
+        /// <summary>Lo mismo, cuando el docente no tiene ninguna clase de la que hablar (auditoria del 2026-11-23).</summary>
+        public const string PideElCodigoSinClase = "Cuando tengas clase, el código te lo da la persona responsable del laboratorio.";
 
         // Lo ultimo que se leyo de la base (de otro hilo: el panel lee en segundo plano).
         private static volatile bool activa;

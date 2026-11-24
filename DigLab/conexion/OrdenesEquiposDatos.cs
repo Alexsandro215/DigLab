@@ -37,7 +37,14 @@ namespace DigLab.conexion
         /// </summary>
         public static void MandarApagar(int? idLaboratorio, string nombreLaboratorio)
         {
-            Permisos.Exigir("Mandar apagar los equipos de un laboratorio");
+            if (idLaboratorio.HasValue)
+            {
+                Permisos.ExigirLaboratorio(idLaboratorio.Value, "Mandar apagar los equipos de un laboratorio");
+            }
+            else
+            {
+                Permisos.ExigirMaster("Mandar apagar los equipos de todos los laboratorios");
+            }
             using (MySqlConnection conexion = new Conexion().GetConexion())
             {
                 if (!Esquema.OrdenesEquipos(conexion))
@@ -86,6 +93,7 @@ namespace DigLab.conexion
         ///   "APAGAR id"      una orden de apagar mandada despues de encenderse, sin caducar
         ///   "ACTUALIZAR id"  una orden de "actualizar ya" sin caducar
         ///   "KIOSCO SI|NO"   si el laboratorio tiene el kiosco puesto (con db/30)
+        ///   "AL_TERMINAR REINICIAR|SUSPENDER"  que hacer al terminar cada clase (db/30, columna al_terminar)
         /// Codigo de salida: 0 (o 20 si hay que apagar); 1 sin servidor; 3 la base no tiene las
         /// ordenes (db/29). Sin acentos: va al log del vigilante, que es ASCII.
         /// </summary>
@@ -99,9 +107,13 @@ namespace DigLab.conexion
                     bool conOrdenes = false;
                     bool conEstado = false;
                     bool conKiosco = false;
+                    bool conAlTerminar = false;
                     using (MySqlCommand comando = new MySqlCommand(@"
                         SELECT table_name FROM information_schema.tables
-                        WHERE table_schema = DATABASE() AND table_name IN ('ordenes_equipos', 'equipos_estado', 'laboratorios_kiosco')", conexion))
+                        WHERE table_schema = DATABASE() AND table_name IN ('ordenes_equipos', 'equipos_estado', 'laboratorios_kiosco')
+                        UNION ALL
+                        SELECT 'al_terminar' FROM information_schema.columns
+                        WHERE table_schema = DATABASE() AND table_name = 'laboratorios_kiosco' AND column_name = 'al_terminar'", conexion))
                     using (MySqlDataReader lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
@@ -110,6 +122,7 @@ namespace DigLab.conexion
                             conOrdenes |= tabla == "ordenes_equipos";
                             conEstado |= tabla == "equipos_estado";
                             conKiosco |= tabla == "laboratorios_kiosco";
+                            conAlTerminar |= tabla == "al_terminar";
                         }
                     }
 
@@ -132,6 +145,10 @@ namespace DigLab.conexion
                         + "(SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Actualizar AND o.caduca_en > NOW() AND " + DeEsteLaboratorio + "), "
                         + (conKiosco
                             ? "(SELECT k.sin_kiosco FROM laboratorios_kiosco k WHERE k.laboratorios_idlaboratorios = "
+                              + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))"
+                            : "NULL") + ", "
+                        + (conAlTerminar
+                            ? "(SELECT k.al_terminar FROM laboratorios_kiosco k WHERE k.laboratorios_idlaboratorios = "
                               + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))"
                             : "NULL"),
                         conexion))
@@ -159,6 +176,13 @@ namespace DigLab.conexion
                                 {
                                     bool sinKiosco = !lector.IsDBNull(2) && Convert.ToInt32(lector.GetValue(2), CultureInfo.InvariantCulture) == 1;
                                     lineas.Append("KIOSCO ").Append(sinKiosco ? "NO" : "SI").Append('\n');
+                                }
+
+                                if (conAlTerminar)
+                                {
+                                    bool suspender = !lector.IsDBNull(3) && string.Equals(Convert.ToString(lector.GetValue(3), CultureInfo.InvariantCulture),
+                                        EquiposDatos.AlTerminarSuspender, StringComparison.OrdinalIgnoreCase);
+                                    lineas.Append("AL_TERMINAR ").Append(suspender ? "SUSPENDER" : "REINICIAR").Append('\n');
                                 }
                             }
                         }

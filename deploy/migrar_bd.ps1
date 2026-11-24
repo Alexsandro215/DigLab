@@ -64,6 +64,12 @@
     La 30 (DigLab 1.3.5: el estado de cada equipo y quitar el kiosco por
     laboratorio) crea dos tablas y no toca nada mas. Sin ella, la 1.3.5 funciona
     como la 1.3.4 en eso. Con root da a digbit_equipo leer y escribir su estado.
+    Si ya estaba, aplicarla otra vez agrega la columna al_terminar (reiniciar o
+    suspender al terminar cada clase).
+
+    La 31 (grupos de laboratorios con sus administradores) crea tres tablas y no
+    toca nada mas. Sin ella, todos los administradores son master, como antes. Con
+    root da a digbit_consulta leer los grupos.
 
 .EXAMPLE
     .\migrar_bd.ps1 -Servidor 127.0.0.1 -Usuario root -ContrasenaAdmin "LaDelAdministrador"
@@ -132,7 +138,8 @@ $migraciones = @(
     "27_suspensiones.sql",
     "28_memorias_emergencia.sql",
     "29_actualizaciones.sql",
-    "30_equipos.sql"
+    "30_equipos.sql",
+    "31_grupos.sql"
 ) | ForEach-Object { Join-Path $carpetaDb $_ }
 
 # Repone la clave foranea que la 04 quita un momento, si una migracion se

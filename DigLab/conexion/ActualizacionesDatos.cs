@@ -276,7 +276,7 @@ namespace DigLab.conexion
         /// </summary>
         public static int Publicar(string ruta, string notas, Action<int> progreso)
         {
-            Permisos.Exigir("Publicar una versión de DigLab");
+            Permisos.ExigirMaster("Publicar una versión de DigLab");
             Version version = VersionDelInstalador(ruta);
             string textoVersion = version.ToString(4);
             string limpias = HistorialCambios.Limpiar(notas, LargoNotas);
@@ -392,7 +392,7 @@ namespace DigLab.conexion
         /// <summary>Deja de ofrecerse y se borran sus trozos. ErrorDeDatos si ya no estaba.</summary>
         public static void Retirar(int id)
         {
-            Permisos.Exigir("Retirar la versión de DigLab n.o " + id);
+            Permisos.ExigirMaster("Retirar la versión de DigLab n.o " + id);
             using (MySqlConnection conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
@@ -605,7 +605,14 @@ namespace DigLab.conexion
         /// </summary>
         public static void MandarActualizarYa(int? idLaboratorio, string nombreLaboratorio)
         {
-            Permisos.Exigir("Mandar a los equipos actualizar DigLab");
+            if (idLaboratorio.HasValue)
+            {
+                Permisos.ExigirLaboratorio(idLaboratorio.Value, "Mandar a los equipos actualizar DigLab");
+            }
+            else
+            {
+                Permisos.ExigirMaster("Mandar a todos los equipos actualizar DigLab");
+            }
             using (MySqlConnection conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);

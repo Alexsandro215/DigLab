@@ -251,6 +251,7 @@ namespace DigLab
             };
             tabs.DrawItem += DibujarPestana;
             tabs.SelectedIndexChanged += (s, e) => tabs.Invalidate();
+            Infraestructura.Animaciones.DeslizarPestanas(tabs);
             Controls.Add(tabs);
             tpResumen = NuevaPagina("Resumen");
             tpClases = NuevaPagina("Sus clases y faltas");

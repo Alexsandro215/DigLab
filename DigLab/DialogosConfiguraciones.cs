@@ -287,7 +287,11 @@ namespace DigLab
             {
                 if (Ciclo == null)
                 {
-                    return "El horario de hoy (como está, con sus cambios)";
+                    // En un grupo de laboratorios (db/31) solo se copia lo de sus laboratorios.
+                    return Infraestructura.AlcanceDeSesion.VeTodos
+                        ? "El horario de hoy (como está, con sus cambios)"
+                        : "El horario de hoy en " + (Infraestructura.AlcanceDeSesion.NombreGrupo.Length > 0
+                            ? "«" + Infraestructura.AlcanceDeSesion.NombreGrupo + "»" : "los laboratorios sin grupo") + " (como está, con sus cambios)";
                 }
 
                 return Ciclo.Nombre + (EnUso ? " (en uso: como está hoy, con sus cambios)"

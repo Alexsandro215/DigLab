@@ -208,6 +208,7 @@ namespace DigLab
             foreach (TextBox contrasena in new[] { txtActual, txtNueva, txtRepetida })
             {
                 contrasena.UseSystemPasswordChar = true;
+                Infraestructura.ProtectorDeContrasena.Proteger(contrasena);
             }
 
             // A la derecha del titulo de la seccion; despues de las cajas en el orden de Tab.

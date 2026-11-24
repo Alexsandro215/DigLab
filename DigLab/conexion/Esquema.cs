@@ -336,6 +336,46 @@ namespace DigLab.conexion
             return TablaKioscoPorLaboratorio.Existe(conexion, transaccion);
         }
 
+        private static readonly Columna ColumnaAlTerminar = new Columna("laboratorios_kiosco", "al_terminar",
+            "La tabla laboratorios_kiosco no tiene la columna al_terminar: falta aplicar otra vez db/30_equipos.sql. "
+            + "Hasta entonces, las computadoras se reinician al terminar cada clase y no se puede elegir suspenderlas.");
+
+        private static readonly Columna TablaGrupos = new Columna("usuarios_grupo", "grupos_idgrupos",
+            "La base no tiene los grupos de laboratorios (o este usuario no puede leerlos): falta db/31_grupos.sql. "
+            + "Hasta aplicarla, todos los administradores ven y cambian todos los laboratorios.");
+
+        private static readonly Columna ColumnaSuspensionPorGrupo = new Columna("suspensiones", "grupos_idgrupos",
+            "La tabla suspensiones no tiene la columna grupos_idgrupos: falta db/31_grupos.sql (aplicada despues de db/27). "
+            + "Hasta aplicarla, una suspension vale en todos los laboratorios.");
+
+        /// <summary>True si una suspension puede valer solo en los laboratorios de un grupo (db/31).</summary>
+        public static bool SuspensionesPorGrupo(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        {
+            return ColumnaSuspensionPorGrupo.Existe(conexion, transaccion);
+        }
+
+        private static readonly Columna ColumnaPlantillasPorGrupo = new Columna("ciclos_preliminares", "grupo_labs",
+            "La tabla ciclos_preliminares no tiene la columna grupo_labs: falta db/31_grupos.sql (aplicada despues de db/16). "
+            + "Hasta aplicarla, las plantillas de horario son de toda la escuela.");
+
+        /// <summary>True si cada plantilla de horario es de un grupo de laboratorios (db/31, fase 3: Proximo ciclo por grupo).</summary>
+        public static bool PlantillasPorGrupo(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        {
+            return ColumnaPlantillasPorGrupo.Existe(conexion, transaccion);
+        }
+
+        /// <summary>True si hay grupos de laboratorios con sus administradores (db/31_grupos.sql, 2026-11-23).</summary>
+        public static bool Grupos(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        {
+            return TablaGrupos.Existe(conexion, transaccion);
+        }
+
+        /// <summary>True si se puede elegir, por laboratorio, reiniciar o suspender al terminar cada clase (db/30, 2026-11-23).</summary>
+        public static bool AlTerminarLaClase(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        {
+            return ColumnaAlTerminar.Existe(conexion, transaccion);
+        }
+
         private static bool usoLibre;
         private static bool avisadoUsoLibre;
         private static readonly NoReciente sinUsoLibre = new NoReciente();

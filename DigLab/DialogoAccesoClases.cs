@@ -52,6 +52,10 @@ namespace DigLab
         private readonly Label lblError;
         // "Los docentes no ven los codigos" (CodigosSoloResponsables); null sin db/13: no se ofrece.
         private readonly CheckBox chkDocentes;
+        // Dentro de un grupo de laboratorios (su administrador, o el master que entro a el,
+        // db/31): solo sus laboratorios. La forma de toda la escuela se ve pero no se toca:
+        // cambiarla desde aqui la aplicaria solo a los de este grupo.
+        private readonly bool deGrupo = !AlcanceDeSesion.VeTodos;
         // Las explicaciones de las formas y la nota de abajo: lo que dicen de quien
         // da el codigo de la clase sigue a la casilla de los docentes.
         private readonly Dictionary<ModoCodigo, Label> explicaciones = new Dictionary<ModoCodigo, Label>();
@@ -91,9 +95,11 @@ namespace DigLab
             generalAntes = ModosDeAcceso.General(datos.GeneralGuardada, laboratorios.Select(l => l.Modo));
 
             EstiloHorarios.PrepararDialogo(this, Titulo, new Size(Ancho, 640));
-            Controls.Add(EstiloAdmin.TituloDialogo("¿Cómo entra cada estudiante a su clase?", Ancho - 48));
+            Controls.Add(EstiloAdmin.TituloDialogo(deGrupo
+                ? "¿Cómo entra cada estudiante a sus clases en «" + AlcanceDeSesion.NombreGrupo + "»?"
+                : "¿Cómo entra cada estudiante a su clase?", Ancho - 48));
 
-            Controls.Add(PiezasDeModos.Seccion("Para toda la escuela", new Point(24, 56)));
+            Controls.Add(PiezasDeModos.Seccion(deGrupo ? "Para toda la escuela (la cambia la administración general)" : "Para toda la escuela", new Point(24, 56)));
             Panel pnlGeneral = new Panel { Location = new Point(24, 84), Width = Ancho - 48, BackColor = Color.White };
             pnlGeneral.Height = PiezasDeModos.Opciones(pnlGeneral, opciones, datos.UsoLibre, datos.SesionesUnicas, null,
                 datos.DocentesSinCodigos ?? false, explicaciones);
@@ -101,6 +107,8 @@ namespace DigLab
             foreach (RadioButton opcion in opciones.Values)
             {
                 opcion.CheckedChanged += (s, e) => MarcarIguales();
+                // En un grupo, solo se ve: la cambia la administracion general.
+                opcion.Enabled = !deGrupo;
             }
 
             Controls.Add(pnlGeneral);
@@ -112,6 +120,7 @@ namespace DigLab
                 // Se guarda con lo demas (Guardar), en configuracion (db/13).
                 chkDocentes = CasillaDocentes(new Point(24, pnlGeneral.Bottom - 2), Ancho - 48);
                 chkDocentes.Checked = datos.DocentesSinCodigos.Value;
+                chkDocentes.Enabled = !deGrupo;
                 chkDocentes.CheckedChanged += (s, e) =>
                 {
                     lblError.Text = "";
@@ -464,7 +473,15 @@ namespace DigLab
             {
                 // Tambien la forma general, aunque no cambie: guardada, la lista de
                 // abajo no se voltea cuando sus laboratorios llegan a ser mas.
-                datos.CambiarModos(general, nuevos, docentesCambia ? chkDocentes.Checked : (bool?)null);
+                // En un grupo, solo sus laboratorios: nunca la forma de toda la escuela ni la casilla de los docentes.
+                if (deGrupo)
+                {
+                    datos.CambiarModos(null, nuevos);
+                }
+                else
+                {
+                    datos.CambiarModos(general, nuevos, docentesCambia ? chkDocentes.Checked : (bool?)null);
+                }
                 DialogResult = DialogResult.OK;
             }
             catch (ErrorDeDatos ex)

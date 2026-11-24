@@ -277,7 +277,7 @@ namespace DigLab.Infraestructura
         {
             string hasta = HastaLas(sesion.FinLocal);
             string aviso = (sesion.FinLocal - DateTime.Now > AvisoAntes ? "; te avisaremos " + (int)AvisoAntes.TotalMinutes + " minutos antes." : ".")
-                + (Kiosco.Activo ? " Al terminar, el equipo se reinicia." : "");
+                + (!Kiosco.Activo ? "" : SuspenderAlTerminar() ? " Al terminar, tu sesión se cierra sola." : " Al terminar, el equipo se reinicia.");
             switch (comienzo)
             {
                 case Comienzo.Reanudada:
@@ -395,13 +395,16 @@ namespace DigLab.Infraestructura
             Limpiar();
             SesionActiva.Borrar();
 
-            if (kiosco && alTerminarLaClase && ReiniciarEquipo())
+            // Con "suspender" (Mantenimiento) no se reinicia: se cierra la sesion, sin preguntar
+            // por lo que no se guardo, y el vigilante suspende el equipo.
+            bool suspender = kiosco && alTerminarLaClase && SuspenderAlTerminar();
+            if (kiosco && alTerminarLaClase && !suspender && ReiniciarEquipo())
             {
                 // Windows reinicia y, con ello, termina este proceso.
                 return;
             }
 
-            if (kiosco && CerrarSesionWindows())
+            if (kiosco && CerrarSesionWindows(suspender))
             {
                 // Windows cerrara la sesion y, con ella, este proceso.
                 return;
@@ -819,6 +822,31 @@ namespace DigLab.Infraestructura
         private const uint EWX_FORCE = 0x00000004;
 
         /// <summary>
+        /// Lo deja el vigilante (como SYSTEM, junto a DigLab.exe, donde un estudiante no escribe)
+        /// cuando la administracion elige, en Mantenimiento, que los equipos del laboratorio se
+        /// suspendan al terminar cada clase: "suspender" o "reiniciar".
+        /// </summary>
+        public const string ArchivoAlTerminar = "al_terminar_la_clase.txt";
+
+        /// <summary>
+        /// True si, al terminar la clase, este equipo se suspende en lugar de reiniciarse
+        /// (2026-11-23). Sin el archivo (el vigilante aun no lo sabe), se reinicia, como siempre.
+        /// </summary>
+        public static bool SuspenderAlTerminar()
+        {
+            try
+            {
+                string ruta = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ArchivoAlTerminar);
+                return System.IO.File.Exists(ruta)
+                    && string.Equals(System.IO.File.ReadAllText(ruta).Trim(), "suspender", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Al terminar la clase: reinicia el equipo. EWX_FORCE cierra los programas sin
         /// preguntar: si no, uno con un documento sin guardar pararia el reinicio y el
         /// alumno podria cancelarlo y seguir; para eso se le avisa 5 minutos antes y en
@@ -851,17 +879,23 @@ namespace DigLab.Infraestructura
             return true;
         }
 
-        /// <summary>Devuelve true si Windows acepto la orden de cerrar la sesion.</summary>
-        private static bool CerrarSesionWindows()
+        /// <summary>
+        /// Devuelve true si Windows acepto la orden de cerrar la sesion. forzar: al terminar
+        /// la clase con "suspender", los programas se cierran sin preguntar, como al reiniciar.
+        /// </summary>
+        private static bool CerrarSesionWindows(bool forzar = false)
         {
             if (Kiosco.EsVerdadero(Environment.GetEnvironmentVariable(VariableSimularLogoff)))
             {
-                Log.Aviso("SIMULACION (" + VariableSimularLogoff + "): aqui se cerraria la sesion de Windows.");
+                Log.Aviso("SIMULACION (" + VariableSimularLogoff + "): aqui se cerraria la sesion de Windows"
+                    + (forzar ? " y el vigilante suspenderia el equipo." : "."));
                 return false;
             }
 
-            Log.Info("Cerrando la sesion de Windows (respaldo de DigLab; el vigilante deberia haberlo hecho ya).");
-            if (!ExitWindowsEx(EWX_LOGOFF | EWX_FORCEIFHUNG, 0))
+            Log.Info(forzar
+                ? "Termino la clase: se cierra la sesion de Windows y el vigilante suspende el equipo (lo eligio la administracion)."
+                : "Cerrando la sesion de Windows (respaldo de DigLab; el vigilante deberia haberlo hecho ya).");
+            if (!ExitWindowsEx(EWX_LOGOFF | (forzar ? EWX_FORCE : EWX_FORCEIFHUNG), 0))
             {
                 Log.Aviso("ExitWindowsEx fallo con el error " + Marshal.GetLastWin32Error() + ".");
                 return false;
@@ -1005,7 +1039,7 @@ namespace DigLab.Infraestructura
             int minutos = Math.Max(1, (int)Math.Ceiling(restante.TotalMinutes));
             // Antes que el globo (que ya no saldra): este aviso es lo primero que se lee.
             bool confirmar = recienRegistrada && globoPendiente != null;
-            string mensaje = (confirmar ? Registrada() + " " : "") + TextoDelAviso(sesion.FinLocal, minutos, ultimo, Kiosco.Activo);
+            string mensaje = (confirmar ? Registrada() + " " : "") + TextoDelAviso(sesion.FinLocal, minutos, ultimo, Kiosco.Activo && !SuspenderAlTerminar());
             Log.Info("Aviso de fin de sesion mostrado (" + minutos + " min" + (ultimo ? ", el del ultimo minuto" : "")
                 + (confirmar ? ", confirmando el registro" : "") + ").");
 

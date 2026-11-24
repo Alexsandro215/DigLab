@@ -102,7 +102,8 @@ namespace DigLab.conexion
                     FROM usuarios u" + (SuspensionesDisponibles ? @"
                     LEFT JOIN suspensiones su ON su.idsuspensiones =
                         (SELECT x.idsuspensiones FROM suspensiones x
-                          WHERE x.usuarios_idusuarios = u.idusuarios AND x.levantada_en IS NULL AND x.hasta > NOW()
+                          WHERE x.usuarios_idusuarios = u.idusuarios AND x.levantada_en IS NULL AND x.hasta > NOW()"
+                          + SuspensionesDatos.CondicionQueVe("x", SuspensionesDisponibles && Esquema.SuspensionesPorGrupo(conexion)) + @"
                           ORDER BY x.hasta DESC LIMIT 1)" : "") + @"
                     LEFT JOIN carrera_grupo_semestre cgs ON cgs.idcarrera_grupo_semestre =
                         (SELECT MAX(x.idcarrera_grupo_semestre) FROM carrera_grupo_semestre x
@@ -122,6 +123,7 @@ namespace DigLab.conexion
                     ORDER BY u.apellido_paterno, u.apellido_materno, u.nombre", conexion))
                 {
                     comando.Parameters.AddWithValue("@Tipo", TipoUsuario);
+                    SuspensionesDatos.ParametroDeGrupo(comando);
                     if (id.HasValue)
                     {
                         comando.Parameters.AddWithValue("@Id", id.Value);

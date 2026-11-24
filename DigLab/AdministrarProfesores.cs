@@ -36,6 +36,10 @@ namespace DigLab
         // "Ver todo lo suyo...", "Ver horario", "Ver sus bitacoras" y "Cerrar") y el
         // doble clic abre todo lo suyo.
         private readonly bool soloConsulta = Permisos.SoloConsulta;
+        // Un administrador de un grupo de laboratorios (o el master dentro de uno, db/31) con los
+        // docentes solo los enlaza con el SIIA (pedido del 2026-11-23): sin registrarlos,
+        // editarlos, darlos de baja ni manejar a los responsables. Eso, la administracion general.
+        private readonly bool edita = !Permisos.SoloConsulta && AlcanceDeSesion.VeTodos;
 
         private readonly TextBox txtBuscar;
         private readonly ComboBox cboMostrar;
@@ -83,7 +87,7 @@ namespace DigLab
             : base("Docentes", Subtitulo(), new Size(1400, 660))
         {
             // Arriba, solo lo general: "Registrar docente" y "Responsables de laboratorio...".
-            if (!soloConsulta)
+            if (edita)
             {
                 Button registrar = BotonPrincipalArriba("Registrar docente", 180);
                 registrar.Click += (s, e) => NuevoProfesor();
@@ -110,6 +114,8 @@ namespace DigLab
                 btnEncargados.Click += (s, e) => AbrirEncargados();
                 ayuda.SetToolTip(btnEncargados, "Quienes ven el panel, las alertas, las bitácoras y los horarios sin poder cambiar nada.");
                 Controls.Add(btnEncargados);
+                // En un grupo, los responsables los pone la administracion general (Grupos y administradores).
+                btnEncargados.Visible = edita;
 
                 // Deshacer un enlace con el SIIA hecho por error (solo con db/24: Recargar lo
                 // ensena). Su boton aparte, en la fila de los filtros (no en "Mas acciones").
@@ -188,7 +194,8 @@ namespace DigLab
             cerrar.Click += (s, e) => Close();
             CancelButton = cerrar;
             SeparacionAbajo(20);
-            if (soloConsulta)
+            // La responsable (solo consulta) y, en un grupo, la administracion: ver, sin cambiar sus datos.
+            if (!edita)
             {
                 btnBitacoras = BotonAbajo("Ver sus bitácoras", 170);
                 btnBitacoras.Click += (s, e) => VerBitacorasSeleccionado();
@@ -349,7 +356,7 @@ namespace DigLab
             }
 
             const int Largo = 190;
-            int derecha = btnEncargados.Left - 10;
+            int derecha = btnEncargados.Visible ? btnEncargados.Left - 10 : ClientSize.Width - Margen;
             int izquierda = cboMostrar.Right + 10;
             bool cabe = derecha - Largo >= izquierda;
             int ancho = cabe ? Largo : Math.Max(100, derecha - izquierda);
@@ -405,7 +412,7 @@ namespace DigLab
             cboMostrar.Enabled = datos.BajasDisponibles;
             grid.Columns["codigo"].Visible = datos.CodigoPorProfesor && conCodigo;
             // En solo consulta no hay "Dar de baja": la nota no le dice nada.
-            NotaFija = soloConsulta || datos.BajasDisponibles ? "" : "Para dar de baja falta aplicar la migración 08 en la base.";
+            NotaFija = !edita || datos.BajasDisponibles ? "" : "Para dar de baja falta aplicar la migración 08 en la base.";
             Aplicar(seleccionar);
         }
 
@@ -718,9 +725,9 @@ namespace DigLab
 
         protected override void AlDobleClic()
         {
-            // En solo consulta no se edita: el doble clic (y Enter) abre todo lo suyo (su
-            // horario queda a un clic, en la ficha).
-            if (soloConsulta)
+            // En solo consulta (o en un grupo) no se edita: el doble clic (y Enter) abre todo lo
+            // suyo (su horario queda a un clic, en la ficha).
+            if (!edita)
             {
                 VerTodoSeleccionado();
                 return;

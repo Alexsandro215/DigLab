@@ -47,6 +47,8 @@ namespace DigLab.conexion
         public bool SinKiosco;
         public DateTime? CambiadoEn;
         public string CambiadoPor = "";
+        /// <summary>Al terminar cada clase, se suspenden (true) o se reinician (false); null si la base no tiene la columna al_terminar.</summary>
+        public bool? SuspenderAlTerminar;
     }
 
     /// <summary>Lo de un laboratorio en la columna "Encendidos" de Laboratorios.</summary>
@@ -88,6 +90,11 @@ namespace DigLab.conexion
 
         /// <summary>Sin noticias suyas en mas de esto, se da por apagado (deja su estado cada 60 a 80 s).</summary>
         public const int SegundosEncendido = 200;
+
+        /// <summary>laboratorios_kiosco.al_terminar: lo de siempre, Deep Freeze deja el equipo limpio.</summary>
+        public const string AlTerminarReiniciar = "reiniciar";
+        /// <summary>laboratorios_kiosco.al_terminar: se cierra la sesion del estudiante y se suspende (2026-11-23).</summary>
+        public const string AlTerminarSuspender = "suspender";
 
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -199,8 +206,10 @@ namespace DigLab.conexion
             using (MySqlConnection conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
+                bool conAlTerminar = Esquema.AlTerminarLaClase(conexion);
                 using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT k.sin_kiosco, k.cambiado_en, TRIM(CONCAT(IFNULL(u.nombre, ''), ' ', IFNULL(u.apellido_paterno, '')))
+                    SELECT k.sin_kiosco, k.cambiado_en, TRIM(CONCAT(IFNULL(u.nombre, ''), ' ', IFNULL(u.apellido_paterno, ''))), "
+                    + (conAlTerminar ? "k.al_terminar" : "NULL") + @"
                     FROM laboratorios_kiosco k
                     LEFT JOIN usuarios u ON u.idusuarios = k.cambiado_por
                     WHERE k.laboratorios_idlaboratorios = @Lab", conexion))
@@ -210,14 +219,17 @@ namespace DigLab.conexion
                     {
                         if (!lector.Read())
                         {
-                            return new KioscoDelLaboratorio();
+                            return new KioscoDelLaboratorio { SuspenderAlTerminar = conAlTerminar ? false : (bool?)null };
                         }
 
                         return new KioscoDelLaboratorio
                         {
                             SinKiosco = Convert.ToInt32(lector.GetValue(0), Inv) == 1,
                             CambiadoEn = Fecha(lector, 1),
-                            CambiadoPor = lector.IsDBNull(2) ? "" : lector.GetString(2)
+                            CambiadoPor = lector.IsDBNull(2) ? "" : lector.GetString(2),
+                            SuspenderAlTerminar = conAlTerminar
+                                ? string.Equals(Convert.ToString(lector.GetValue(3), Inv), AlTerminarSuspender, StringComparison.OrdinalIgnoreCase)
+                                : (bool?)null
                         };
                     }
                 }
@@ -308,7 +320,7 @@ namespace DigLab.conexion
         /// </summary>
         public static void CambiarKiosco(int idLaboratorio, string nombreLaboratorio, bool quitar)
         {
-            Permisos.Exigir(quitar ? "Quitar el kiosco de un laboratorio" : "Volver a poner el kiosco en un laboratorio");
+            Permisos.ExigirLaboratorio(idLaboratorio, quitar ? "Quitar el kiosco de un laboratorio" : "Volver a poner el kiosco en un laboratorio");
             using (MySqlConnection conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
@@ -344,6 +356,58 @@ namespace DigLab.conexion
             }
 
             Log.Info((quitar ? "Kiosco quitado" : "Kiosco puesto otra vez") + " en el laboratorio " + idLaboratorio + ".");
+        }
+
+        /// <summary>
+        /// Al terminar cada clase, los equipos de ese laboratorio se suspenden (cerrando antes
+        /// la sesion del estudiante) o se reinician, con su renglon del historial (pedido del
+        /// 2026-11-23). No toca el kiosco ni quien lo cambio. Los equipos lo saben en su
+        /// siguiente revision (un minuto). ErrorDeDatos si falta db/30 o su columna al_terminar.
+        /// </summary>
+        public static void CambiarAlTerminar(int idLaboratorio, string nombreLaboratorio, bool suspender)
+        {
+            Permisos.ExigirLaboratorio(idLaboratorio, "Cambiar lo que hacen los equipos al terminar la clase");
+            using (MySqlConnection conexion = new Conexion().GetConexion())
+            {
+                ExigirTablas(conexion);
+                if (!Esquema.AlTerminarLaClase(conexion))
+                {
+                    throw new ErrorDeDatos("A la base de datos le falta aplicar otra vez db/30_equipos.sql (la columna al_terminar): "
+                        + "hasta entonces, las computadoras se reinician al terminar cada clase.");
+                }
+
+                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                {
+                    using (MySqlCommand comando = new MySqlCommand(@"
+                        INSERT INTO laboratorios_kiosco (laboratorios_idlaboratorios, sin_kiosco, cambiado_en, cambiado_por, al_terminar)
+                        VALUES (@Lab, 0, NOW(), @Por, @AlTerminar)
+                        ON DUPLICATE KEY UPDATE al_terminar = VALUES(al_terminar)",
+                        conexion, transaccion))
+                    {
+                        comando.Parameters.AddWithValue("@Lab", idLaboratorio);
+                        comando.Parameters.AddWithValue("@Por", IdDeLaSesion(conexion, transaccion));
+                        comando.Parameters.AddWithValue("@AlTerminar", suspender ? AlTerminarSuspender : AlTerminarReiniciar);
+                        comando.ExecuteNonQuery();
+                    }
+
+                    HistorialCambios.Anotar(conexion, transaccion, new CambioPorAnotar
+                    {
+                        Tipo = TipoDeCambio.Laboratorio,
+                        Accion = suspender ? AccionDeCambio.SuspenderAlTerminar : AccionDeCambio.ReiniciarAlTerminar,
+                        Tabla = "laboratorios_kiosco",
+                        RegistroId = idLaboratorio,
+                        LaboratorioId = idLaboratorio,
+                        Descripcion = suspender
+                            ? "Al terminar cada clase, los equipos de «" + nombreLaboratorio + "» cierran la sesión del estudiante y se suspenden."
+                            : "Al terminar cada clase, los equipos de «" + nombreLaboratorio + "» vuelven a reiniciarse.",
+                        Antes = HistorialCambios.Datos("Al terminar la clase", suspender ? "Reiniciar" : "Suspender"),
+                        Despues = HistorialCambios.Datos("Al terminar la clase", suspender ? "Suspender" : "Reiniciar")
+                    });
+                    transaccion.Commit();
+                }
+            }
+
+            Log.Info("Al terminar la clase, el laboratorio " + idLaboratorio + (suspender ? " suspende" : " reinicia") + " sus equipos.");
         }
 
         /// <summary>

@@ -161,11 +161,13 @@ namespace DigLab
             txtNueva = EstiloHorarios.CrearTexto(new Point(0, 98), 200);
             txtNueva.MaxLength = 128;
             txtNueva.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtNueva);
             pnlPaso2.Controls.Add(txtNueva);
             pnlPaso2.Controls.Add(EstiloHorarios.CrearEtiqueta("Repítela", new Point(220, 74)));
             txtRepite = EstiloHorarios.CrearTexto(new Point(220, 98), 200);
             txtRepite.MaxLength = 128;
             txtRepite.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(txtRepite);
             pnlPaso2.Controls.Add(txtRepite);
             // La regla antes del error, debajo de la contrasena; "Mostrar", debajo de la otra.
             pnlPaso2.Controls.Add(new Label
@@ -626,6 +628,7 @@ namespace DigLab
             TextBox caja = EstiloHorarios.CrearTexto(posicion, 100);
             caja.MaxLength = 4;
             caja.UseSystemPasswordChar = true;
+            Infraestructura.ProtectorDeContrasena.Proteger(caja);
             SoloCifras(caja);
             return caja;
         }

@@ -159,6 +159,17 @@ namespace DigLab.conexion
         /// <summary>La base tiene la vigencia de las franjas (db/20).</summary>
         public bool ConVigencia;
 
+        /// <summary>En un grupo de laboratorios (db/31): su nombre, para los textos; "" si es toda la escuela.</summary>
+        public string DelGrupo = "";
+        /// <summary>
+        /// En un grupo: las clases que se terminarian y tambien tienen horas en laboratorios de
+        /// otro grupo ("Bases de datos con ISC-5002 (Laura Cardenas), tambien en Laboratorio 3").
+        /// No dejan aplicar: no se pueden partir.
+        /// </summary>
+        public List<string> ClasesCompartidas = new List<string>();
+        /// <summary>En un grupo: los laboratorios de la plantilla que no son del grupo. No dejan aplicar.</summary>
+        public List<string> LaboratoriosDeOtroGrupo = new List<string>();
+
         /// <summary>Las clases que se crean (las de la configuracion).</summary>
         public int Clases
         {
@@ -263,11 +274,23 @@ namespace DigLab.conexion
     /// </summary>
     internal partial class CicloPreliminarDatos
     {
-        /// <summary>SQL: la clase (alias c) vale el ultimo dia del horario de ahora (@Fin) y sigue despues: se recorta.</summary>
-        private const string SeRecorta = "c.vigente_desde <= @Fin AND c.vigente_hasta > @Fin";
+        /// <summary>
+        /// SQL: la clase (alias c) vale el ultimo dia del horario de ahora (@Fin) y sigue despues: se
+        /// recorta. En un grupo de laboratorios, solo las del grupo (ClaseDelGrupo).
+        /// </summary>
+        private static string SeRecorta
+        {
+            get { return "c.vigente_desde <= @Fin AND c.vigente_hasta > @Fin" + ClaseDelGrupo("c"); }
+        }
 
-        /// <summary>SQL: la clase (alias c) empezo hoy (@Desde con "Ahora mismo") y vale hoy: "Ahora mismo" tambien la sustituye.</summary>
-        private const string EmpezoHoy = "c.vigente_desde = @Desde AND c.vigente_hasta >= @Desde";
+        /// <summary>
+        /// SQL: la clase (alias c) empezo hoy (@Desde con "Ahora mismo") y vale hoy: "Ahora mismo"
+        /// tambien la sustituye. En un grupo de laboratorios, solo las del grupo.
+        /// </summary>
+        private static string EmpezoHoy
+        {
+            get { return "c.vigente_desde = @Desde AND c.vigente_hasta >= @Desde" + ClaseDelGrupo("c"); }
+        }
 
         // ---------------------------------------------------------------------
         // Lo que lee la pagina de aplicar
@@ -330,7 +353,7 @@ namespace DigLab.conexion
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlCommand comando = new MySqlCommand(@"
                 SELECT c.vigente_hasta FROM clases c
-                 WHERE c.activa = 1 AND CURDATE() BETWEEN c.vigente_desde AND c.vigente_hasta
+                 WHERE c.activa = 1 AND CURDATE() BETWEEN c.vigente_desde AND c.vigente_hasta" + ClaseDelGrupo("c") + @"
                  GROUP BY c.vigente_hasta ORDER BY COUNT(*) DESC, c.vigente_hasta DESC LIMIT 1", conexion))
             {
                 object valor = comando.ExecuteScalar();
@@ -374,8 +397,8 @@ namespace DigLab.conexion
             //    (tambien una futura que empiece antes y las desactivadas).
             using (MySqlCommand comando = new MySqlCommand(@"
                 SELECT COUNT(*) AS n, COALESCE(SUM(c.activa = 1), 0) AS activas,
-                       (SELECT MIN(v.vigente_desde) FROM clases v WHERE v.activa = 1 AND @DiaDeAhora BETWEEN v.vigente_desde AND v.vigente_hasta) AS desde_min,
-                       (SELECT COUNT(*) FROM clases v WHERE v.activa = 1 AND @DiaDeAhora BETWEEN v.vigente_desde AND v.vigente_hasta) AS valen
+                       (SELECT MIN(v.vigente_desde) FROM clases v WHERE v.activa = 1 AND @DiaDeAhora BETWEEN v.vigente_desde AND v.vigente_hasta" + ClaseDelGrupo("v") + @") AS desde_min,
+                       (SELECT COUNT(*) FROM clases v WHERE v.activa = 1 AND @DiaDeAhora BETWEEN v.vigente_desde AND v.vigente_hasta" + ClaseDelGrupo("v") + @") AS valen
                 FROM clases c WHERE " + SeRecorta, conexion, transaccion))
             {
                 conFechas(comando);
@@ -403,6 +426,9 @@ namespace DigLab.conexion
             // 2) La ultima sesion posterior al ultimo dia de las que se recortan
             //    (con "Ahora mismo", posterior a hoy) y, con "Ahora mismo", lo de hoy.
             datos.SesionPosterior = UltimaSesionDespues(conexion, transaccion, conFechas, conDadas, lasQueTerminan);
+
+            // 2b) En un grupo de laboratorios: lo que no deja aplicar por ser tambien de otro grupo.
+            LeerLoDeOtrosGrupos(conexion, transaccion, idCiclo, lasQueTerminan, conFechas, datos);
             PlanDeBaja deHoy = null;
             if (fechas.EmpiezaAhora)
             {
@@ -415,7 +441,8 @@ namespace DigLab.conexion
 
             // 3) R6: la misma terna ya esta en Clases en esas fechas. Las que se
             //    recortan no hace falta mirarlas: terminan en @Fin, antes de @Desde. Con
-            //    "Ahora mismo", las que empezaron hoy tampoco: se sustituyen.
+            //    "Ahora mismo", las que empezaron hoy tampoco: se sustituyen. En un grupo, las
+            //    de otros grupos siguen como estan: esas si se miran.
             using (MySqlCommand comando = new MySqlCommand(@"
                 SELECT cc.idcarga, c.idclases, c.vigente_desde, c.vigente_hasta, m.nombre_materia, g.nombre_grupo,
                        u.nombre AS p_nombre, u.apellido_paterno AS p_paterno
@@ -425,7 +452,8 @@ namespace DigLab.conexion
                 INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
                 INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
                 WHERE cc.idciclo = @C AND cc.quitada = 0 AND c.activa = 1
-                  AND c.vigente_desde > " + (fechas.EmpiezaAhora ? "@Desde" : "@Fin") + @" AND c.vigente_desde <= @Hasta AND c.vigente_hasta >= @Desde
+                  AND (c.vigente_desde > " + (fechas.EmpiezaAhora ? "@Desde" : "@Fin") + OClaseDeOtroGrupo("c") + @")
+                  AND c.vigente_desde <= @Hasta AND c.vigente_hasta >= @Desde
                 ORDER BY c.vigente_desde, m.nombre_materia, g.nombre_grupo", conexion, transaccion))
             {
                 conFechas(comando);
@@ -521,7 +549,8 @@ namespace DigLab.conexion
             //    La que este horario devuelve a plantilla ya no ocupa su nombre.
             HashSet<int> vuelven = deHoy == null ? new HashSet<int>() : AplicadasQueVuelven(conexion, transaccion, fechas.Desde, deHoy.SeQuitan);
             using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idciclo, nombre FROM ciclos_preliminares WHERE estado = 'publicado' AND idciclo <> @C ORDER BY idciclo", conexion, transaccion))
+                "SELECT idciclo, nombre FROM ciclos_preliminares WHERE estado = 'publicado' AND idciclo <> @C" + AlcanceDeSesion.PlantillasSql("")
+                + " ORDER BY idciclo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
                 using (MySqlDataReader reader = comando.ExecuteReader())
@@ -552,7 +581,7 @@ namespace DigLab.conexion
         private static DateTime DiaDelHorarioDeAhora(MySqlConnection conexion, MySqlTransaction transaccion, DatosDeFechas fechas)
         {
             Func<DateTime, bool> tieneClases = dia => ValorEnLaBase(conexion, transaccion,
-                "SELECT 1 FROM clases c WHERE c.activa = 1 AND @Dia BETWEEN c.vigente_desde AND c.vigente_hasta LIMIT 1",
+                "SELECT 1 FROM clases c WHERE c.activa = 1 AND @Dia BETWEEN c.vigente_desde AND c.vigente_hasta" + ClaseDelGrupo("c") + " LIMIT 1",
                 c => c.Parameters.AddWithValue("@Dia", dia.Date)) != null;
             if (fechas.EmpiezaAhora && tieneClases(fechas.Desde))
             {
@@ -565,7 +594,7 @@ namespace DigLab.conexion
             }
 
             object ultimo = ValorEnLaBase(conexion, transaccion,
-                "SELECT MAX(c.vigente_hasta) FROM clases c WHERE c.activa = 1 AND c.vigente_desde <= c.vigente_hasta AND c.vigente_hasta <= @Fin",
+                "SELECT MAX(c.vigente_hasta) FROM clases c WHERE c.activa = 1 AND c.vigente_desde <= c.vigente_hasta AND c.vigente_hasta <= @Fin" + ClaseDelGrupo("c"),
                 c => c.Parameters.AddWithValue("@Fin", fechas.Fin.Date));
             if (ultimo == null)
             {
@@ -576,11 +605,11 @@ namespace DigLab.conexion
             DateTime ultimoDia = Convert.ToDateTime(ultimo, CultureInfo.InvariantCulture).Date;
             object conMas = ValorEnLaBase(conexion, transaccion, @"
                 SELECT c.vigente_hasta FROM clases c
-                 WHERE c.activa = 1 AND c.vigente_desde <= c.vigente_hasta
+                 WHERE c.activa = 1 AND c.vigente_desde <= c.vigente_hasta" + ClaseDelGrupo("c") + @"
                    AND c.vigente_hasta BETWEEN DATE_SUB(@Ultimo, INTERVAL 6 DAY) AND @Ultimo
-                   AND c.vigente_hasta >= (SELECT MAX(u.vigente_desde) FROM clases u WHERE u.activa = 1 AND @Ultimo BETWEEN u.vigente_desde AND u.vigente_hasta)
+                   AND c.vigente_hasta >= (SELECT MAX(u.vigente_desde) FROM clases u WHERE u.activa = 1 AND @Ultimo BETWEEN u.vigente_desde AND u.vigente_hasta" + ClaseDelGrupo("u") + @")
                  GROUP BY c.vigente_hasta
-                 ORDER BY (SELECT COUNT(*) FROM clases v WHERE v.activa = 1 AND c.vigente_hasta BETWEEN v.vigente_desde AND v.vigente_hasta) DESC, c.vigente_hasta DESC
+                 ORDER BY (SELECT COUNT(*) FROM clases v WHERE v.activa = 1 AND c.vigente_hasta BETWEEN v.vigente_desde AND v.vigente_hasta" + ClaseDelGrupo("v") + @") DESC, c.vigente_hasta DESC
                  LIMIT 1", c => c.Parameters.AddWithValue("@Ultimo", ultimoDia));
             return conMas == null ? ultimoDia : Convert.ToDateTime(conMas, CultureInfo.InvariantCulture).Date;
         }
@@ -597,8 +626,9 @@ namespace DigLab.conexion
         /// </summary>
         /// <param name="lasClases">Las clases que se miran (SQL, alias c); por omision, las que se recortan.</param>
         private static SesionPosterior UltimaSesionDespues(MySqlConnection conexion, MySqlTransaction transaccion, Action<MySqlCommand> conFechas, bool conDadas,
-            string lasClases = SeRecorta)
+            string lasClases = null)
         {
+            lasClases = lasClases ?? SeRecorta;
             string dia = VigenciaFranjas.DiaDeSesion("s");
             string nombres = @"
                 INNER JOIN materias m ON m.id_materia = c.materias_id_materia
@@ -682,7 +712,7 @@ namespace DigLab.conexion
             // Las que se recortan, las que empezaron hoy y las que ya terminaron ayer: una baja
             // de hoy (o un "Ahora mismo" anterior) ya les quito el dia, tambien a las que se
             // quedaron sin dias propios.
-            string lasDeHoy = "((" + SeRecorta + ") OR (" + EmpezoHoy + ") OR (c.vigente_hasta = @Fin AND c.vigente_desde <= @Desde))";
+            string lasDeHoy = "((" + SeRecorta + ") OR (" + EmpezoHoy + ") OR (c.vigente_hasta = @Fin AND c.vigente_desde <= @Desde" + ClaseDelGrupo("c") + "))";
             string deHoy = " WHERE " + lasDeHoy + " AND " + dia + " = @Desde";
             // UNION (sin ALL): una sesion que saliera por dos partes cuenta una vez.
             string sql = @"
@@ -848,7 +878,8 @@ namespace DigLab.conexion
                 // a) Que siga en preparacion, que no haya otra aplicada por empezar y el nombre.
                 Bloquear(conexion, transaccion, idCiclo, EstadoConfiguracion.EnPreparacion);
                 string porEmpezar = Convert.ToString(ValorEnLaBase(conexion, transaccion,
-                    "SELECT nombre FROM ciclos_preliminares WHERE estado = 'publicado' AND desde > CURDATE() ORDER BY desde LIMIT 1 FOR UPDATE", null));
+                    "SELECT nombre FROM ciclos_preliminares WHERE estado = 'publicado' AND desde > CURDATE()" + AlcanceDeSesion.PlantillasSql("")
+                    + " ORDER BY desde LIMIT 1 FOR UPDATE", null));
                 if (!string.IsNullOrEmpty(porEmpezar))
                 {
                     throw new ErrorDeDatos("«" + porEmpezar + "» ya está aplicado y todavía no empieza: deshaz su aplicación para aplicar otro.");
@@ -914,7 +945,8 @@ namespace DigLab.conexion
                 {
                     string nombreGuardada = NombreLibre(conexion, transaccion, guardar, EstadoConfiguracion.Guardada);
                     int idGuardada = InsertarCiclo(conexion, transaccion, nombreGuardada, EstadoConfiguracion.Guardada, diaDeAhora, null, idAdministrador);
-                    if (CopiarClases(conexion, transaccion, idGuardada, diaDeAhora, null, null, true) == 0)
+                    // En un grupo, solo lo de sus laboratorios (las clases sin horas no son de ningun grupo).
+                    if (CopiarClases(conexion, transaccion, idGuardada, diaDeAhora, null, LaboratoriosParaCopiar(null), AlcanceDeSesion.VeTodos) == 0)
                     {
                         CambiarEnLaBase(conexion, transaccion, "DELETE FROM ciclos_preliminares WHERE idciclo = @G AND estado = 'guardado'",
                             c => c.Parameters.AddWithValue("@G", idGuardada));
@@ -1478,7 +1510,8 @@ namespace DigLab.conexion
             string estado = null;
             bool empezo = false;
             using (MySqlCommand comando = new MySqlCommand(
-                "SELECT nombre, estado, desde, hasta, fin_anterior, (desde <= CURDATE()) AS empezo FROM ciclos_preliminares WHERE idciclo = @C" + bloqueo,
+                "SELECT nombre, estado, desde, hasta, fin_anterior, (desde <= CURDATE()) AS empezo FROM ciclos_preliminares WHERE idciclo = @C"
+                + AlcanceDeSesion.PlantillasSql("") + bloqueo,
                 conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
@@ -1514,7 +1547,8 @@ namespace DigLab.conexion
                 return aplicada;
             }
 
-            if (Convert.ToInt32(ValorEnLaBase(conexion, transaccion, "SELECT COUNT(*) FROM ciclos_preliminares WHERE estado = 'borrador'" + bloqueo, null)) > 0)
+            if (Convert.ToInt32(ValorEnLaBase(conexion, transaccion, "SELECT COUNT(*) FROM ciclos_preliminares WHERE estado = 'borrador'"
+                + AlcanceDeSesion.PlantillasSql("") + bloqueo, null)) > 0)
             {
                 aplicada.Motivo = "Ya hay otro horario en preparación: guárdalo o descártalo antes de deshacer.";
                 return aplicada;

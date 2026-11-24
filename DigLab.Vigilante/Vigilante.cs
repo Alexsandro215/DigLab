@@ -79,6 +79,12 @@ namespace DigLab.Vigilante
         private string ultimaActualizarYa;
         // Ya se pidio reiniciar porque se volvio a poner el kiosco.
         private bool reiniciandoPorKiosco;
+        // Lo que eligio la administracion para este laboratorio en Mantenimiento (db/30,
+        // 2026-11-23): al terminar cada clase, cerrar la sesion y suspender en lugar de
+        // reiniciar. Llega con las ordenes, cada minuto; mientras no llega, se reinicia.
+        private volatile bool suspenderAlTerminar;
+        // Ya hay una suspension esperando a que el equipo vuelva al inicio de sesion.
+        private int suspendiendo;
 
         // Lo que el vigilante RECUERDA de la sesion vigente. El archivo lo puede
         // tocar el alumno (tiene permiso de escritura sobre la carpeta): si lo
@@ -565,6 +571,7 @@ namespace DigLab.Vigilante
         ///   ACTUALIZAR id  "Actualizar ya": se busca e instala la version nueva sin esperar.
         ///   KIOSCO SI|NO   si se volvio a poner el kiosco y este equipo lo tenia quitado (el
         ///                  escritorio abierto sin bitacora), se reinicia con aviso.
+        ///   AL_TERMINAR REINICIAR|SUSPENDER  que hacer al terminar cada clase (Mantenimiento).
         /// Todo en la conexion que ya abria: no agrega conexiones (pedido del 2026-11-16).
         /// </summary>
         internal void RevisarOrdenes()
@@ -607,6 +614,9 @@ namespace DigLab.Vigilante
                             break;
                         case "KIOSCO":
                             AtenderKiosco(partes[1] == "SI");
+                            break;
+                        case "AL_TERMINAR":
+                            AtenderAlTerminar(partes[1] == "SUSPENDER");
                             break;
                     }
                 }
@@ -1120,10 +1130,19 @@ namespace DigLab.Vigilante
             {
                 if (recordada != null && recordada.SesionWindows == sesionWindows)
                 {
+                    // Con "suspender", DigLab cierra la sesion al terminar la clase (no reinicia);
+                    // si se adelanto al vigilante, el equipo se suspende igual.
+                    bool alTerminar = suspenderAlTerminar && motivo == "SessionLogoff"
+                        && DateTime.Now >= recordada.FinLocal - TimeSpan.FromSeconds(30);
                     Log.Info("Sesion de Windows " + sesionWindows + " (" + motivo + "): se olvida la sesion recordada de "
                         + recordada.Usuario + " y se borra su traspaso.");
                     SesionActiva.Borrar();
                     Olvidar();
+                    if (alTerminar && !simular)
+                    {
+                        Log.Info("Termino la clase y DigLab cerro la sesion: el equipo se suspende al volver al inicio de sesion.");
+                        ProgramarSuspension();
+                    }
                 }
             }
         }
@@ -1139,8 +1158,12 @@ namespace DigLab.Vigilante
         {
             if (simular)
             {
-                Log.Aviso("SIMULACION: aqui se reiniciaria el equipo (termino la clase de " + sesion.Usuario
-                    + ", sesion de Windows " + sesion.SesionWindows + ").");
+                Log.Aviso("SIMULACION: aqui se " + (suspenderAlTerminar ? "cerraria la sesion y se suspenderia" : "reiniciaria")
+                    + " el equipo (termino la clase de " + sesion.Usuario + ", sesion de Windows " + sesion.SesionWindows + ").");
+            }
+            else if (suspenderAlTerminar && CerrarParaSuspender(sesion))
+            {
+                ProgramarSuspension();
             }
             else
             {
@@ -1203,6 +1226,204 @@ namespace DigLab.Vigilante
                 return false;
             }
         }
+
+        // --- Suspender al terminar la clase (Mantenimiento, db/30, 2026-11-23) ------------
+
+        /// <summary>
+        /// Junto a DigLab.exe (donde un estudiante no escribe): "suspender" o "reiniciar". Lo lee
+        /// DigLab en la sesion del estudiante, que al terminar la clase reinicia el equipo como
+        /// respaldo del vigilante; con "suspender" solo cierra la sesion.
+        /// </summary>
+        private const string ArchivoAlTerminar = "al_terminar_la_clase.txt";
+
+        // Lo que tarda en cerrarse la sesion del estudiante y en volver el inicio de sesion del
+        // kiosco (el inicio automatico de Windows) antes de suspender.
+        private static readonly TimeSpan EsperaParaSuspender = TimeSpan.FromSeconds(45);
+
+        /// <summary>Lo que eligio la administracion para este laboratorio, en memoria y en el archivo para DigLab.</summary>
+        private void AtenderAlTerminar(bool suspender)
+        {
+            if (suspender != suspenderAlTerminar)
+            {
+                Log.Info("Al terminar cada clase, este equipo " + (suspender ? "cierra la sesion del estudiante y se suspende" : "se reinicia")
+                    + " (lo eligio la administracion en Mantenimiento).");
+            }
+
+            suspenderAlTerminar = suspender;
+            try
+            {
+                string ruta = Path.Combine(Path.GetDirectoryName(RutaDigLab()) ?? "", ArchivoAlTerminar);
+                string texto = suspender ? "suspender" : "reiniciar";
+                if (!File.Exists(ruta) || File.ReadAllText(ruta).Trim() != texto)
+                {
+                    File.WriteAllText(ruta, texto, new UTF8Encoding(false));
+                }
+            }
+            catch (Exception ex)
+            {
+                AnotarOrden("No se pudo dejar a DigLab lo que hace al terminar la clase (" + ex.Message + ").", false);
+            }
+        }
+
+        /// <summary>
+        /// Al terminar la clase con "suspender": cierra la sesion de Windows del estudiante (sus
+        /// programas se cierran sin preguntar, como al reiniciar). False si Windows no la cierra:
+        /// entonces se reinicia, como siempre.
+        /// </summary>
+        private static bool CerrarParaSuspender(SesionActiva sesion)
+        {
+            Log.Info("Hora de salida: termino la clase de " + sesion.Usuario + "; se cierra su sesion y el equipo se suspende "
+                + "(lo eligio la administracion).");
+            if (WTSLogoffSession(IntPtr.Zero, sesion.SesionWindows, false))
+            {
+                return true;
+            }
+
+            Log.Aviso("WTSLogoffSession fallo con el error " + Marshal.GetLastWin32Error() + "; se reinicia, como siempre.");
+            return false;
+        }
+
+        /// <summary>
+        /// Espera a que el equipo vuelva al inicio de sesion y lo suspende, si mientras tanto nadie
+        /// registro su bitacora. Si Windows no lo suspende (un equipo sin suspension, o con la
+        /// "espera moderna"), se queda en el inicio de sesion: la sesion del estudiante ya se cerro.
+        /// </summary>
+        private void ProgramarSuspension()
+        {
+            if (Interlocked.Exchange(ref suspendiendo, 1) == 1)
+            {
+                return;
+            }
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(EsperaParaSuspender).ConfigureAwait(false);
+                    lock (candado)
+                    {
+                        if (recordada != null || SesionActiva.Leer() != null)
+                        {
+                            Log.Info("Alguien registro su bitacora antes de suspender: el equipo no se suspende.");
+                            return;
+                        }
+                    }
+
+                    Suspender();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Suspender el equipo al terminar la clase", ex);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref suspendiendo, 0);
+                }
+            });
+        }
+
+        private static void Suspender()
+        {
+            if (!HabilitarApagado())
+            {
+                Log.Aviso("Sin el privilegio de apagar no se puede suspender: el equipo se queda en el inicio de sesion.");
+                return;
+            }
+
+            Log.Info("Se suspende el equipo (termino la clase).");
+            // Vuelve cuando el equipo despierta.
+            if (!SetSuspendState(false, false, false))
+            {
+                Log.Aviso("Windows no suspendio el equipo (error " + Marshal.GetLastWin32Error() + "): se queda en el inicio de sesion.");
+                return;
+            }
+
+            Log.Info("El equipo desperto de la suspension.");
+        }
+
+        /// <summary>El servicio (SYSTEM) tiene el privilegio de apagar, pero deshabilitado: hay que pedirlo para suspender.</summary>
+        private static bool HabilitarApagado()
+        {
+            IntPtr token = IntPtr.Zero;
+            try
+            {
+                if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token))
+                {
+                    return false;
+                }
+
+                LUID luid;
+                if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out luid))
+                {
+                    return false;
+                }
+
+                TOKEN_PRIVILEGES privilegios = new TOKEN_PRIVILEGES
+                {
+                    PrivilegeCount = 1,
+                    Privilegio = new LUID_AND_ATTRIBUTES { Luid = luid, Attributes = SE_PRIVILEGE_ENABLED }
+                };
+
+                // Devuelve true aunque no lo asigne: el ultimo error dice si de verdad se activo.
+                bool llamada = AdjustTokenPrivileges(token, false, ref privilegios, Marshal.SizeOf(typeof(TOKEN_PRIVILEGES)), IntPtr.Zero, IntPtr.Zero);
+                return llamada && Marshal.GetLastWin32Error() != ERROR_NOT_ALL_ASSIGNED;
+            }
+            finally
+            {
+                if (token != IntPtr.Zero)
+                {
+                    CloseHandle(token);
+                }
+            }
+        }
+
+        private const int TOKEN_ADJUST_PRIVILEGES = 0x0020;
+        private const int TOKEN_QUERY = 0x0008;
+        private const uint SE_PRIVILEGE_ENABLED = 0x00000002;
+        private const int ERROR_NOT_ALL_ASSIGNED = 1300;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID
+        {
+            public uint LowPart;
+            public int HighPart;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID_AND_ATTRIBUTES
+        {
+            public LUID Luid;
+            public uint Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TOKEN_PRIVILEGES
+        {
+            public uint PrivilegeCount;
+            public LUID_AND_ATTRIBUTES Privilegio;
+        }
+
+        // BOOLEAN de un byte, no BOOL: sin MarshalAs, la respuesta se leeria mal.
+        [DllImport("powrprof.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private static extern bool SetSuspendState([MarshalAs(UnmanagedType.I1)] bool hibernar,
+            [MarshalAs(UnmanagedType.I1)] bool forzar, [MarshalAs(UnmanagedType.I1)] bool sinEventosParaDespertar);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr objeto);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr proceso, int acceso, out IntPtr token);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool LookupPrivilegeValue(string sistema, string nombre, out LUID luid);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool AdjustTokenPrivileges(IntPtr token, bool quitarTodos,
+            ref TOKEN_PRIVILEGES nuevas, int tamano, IntPtr anteriores, IntPtr devuelto);
 
         private void EnviarAviso(SesionActiva sesion)
         {

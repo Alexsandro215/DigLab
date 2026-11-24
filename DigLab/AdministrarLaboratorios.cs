@@ -46,7 +46,20 @@ namespace DigLab
         {
             if (!soloConsulta)
             {
-                BotonPrincipalArriba("Nuevo laboratorio", 190).Click += (s, e) => NuevoLaboratorio();
+                Button nuevo = BotonPrincipalArriba("Nuevo laboratorio", 190);
+                nuevo.Click += (s, e) => NuevoLaboratorio();
+
+                // Los grupos de laboratorios y sus administradores (db/31): solo la
+                // administracion general (master), y solo con la migracion (sin ella el
+                // dialogo solo diria que falta db/31). Lo normal es su tarjeta del panel.
+                if (AlcanceDeSesion.EsMaster && AlcanceDeSesion.ConGrupos)
+                {
+                    Button grupos = EstiloHorarios.CrearBoton("Grupos y administradores...", new Point(nuevo.Left - 10 - 260, 18), new Size(260, 40));
+                    grupos.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                    grupos.Click += (s, e) => { DialogoGrupos.Mostrar(this); Recargar(null); };
+                    ayuda.SetToolTip(grupos, "Repartir los laboratorios en grupos, cada uno con sus administradores y personas responsables.");
+                    Controls.Add(grupos);
+                }
             }
 
             // Con muchos laboratorios, el que se busca (por cualquier parte del nombre).

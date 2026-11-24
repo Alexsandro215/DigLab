@@ -852,14 +852,16 @@ namespace DigLab
             if (oculto)
             {
                 // Lo que se pide, de tamano normal (16 pt) donde iria el codigo; 13 pt
-                // solo si ni asi cabe. Su ayuda dice quien si ve los codigos.
-                DrawingFont letra = LetraDelAviso(g, interior.Width, Math.Max(MinimoCodigo, libre - sinElCodigo()));
-                int altoAviso = AltoDe(g, CodigosSoloResponsables.PideElCodigo, letra, interior.Width);
+                // solo si ni asi cabe. Su ayuda dice quien si ve los codigos. Sin ninguna clase
+                // de la que hablar, "pidele el codigo" no venia a cuento: se dice para cuando la tenga.
+                string aviso = clase == null ? CodigosSoloResponsables.PideElCodigoSinClase : CodigosSoloResponsables.PideElCodigo;
+                DrawingFont letra = LetraDelAviso(g, aviso, interior.Width, Math.Max(MinimoCodigo, libre - sinElCodigo()));
+                int altoAviso = AltoDe(g, aviso, letra, interior.Width);
                 y += Math.Max(0, libre - sinElCodigo() - altoAviso) * 45 / 100;
                 Centrado(g, titulo, fuenteTitulo, Color.DarkGreen, interior, ref y);
                 y += AlCodigo;
                 int arribaAviso = y;
-                Centrado(g, CodigosSoloResponsables.PideElCodigo, letra, Color.DarkGreen, interior, ref y);
+                Centrado(g, aviso, letra, Color.DarkGreen, interior, ref y);
                 zonaAviso = Rectangle.FromLTRB(interior.Left, arribaAviso, interior.Right, Math.Min(y, interior.Bottom));
             }
             else
@@ -909,11 +911,11 @@ namespace DigLab
         /// tres renglones gigantes y pesaba mas que la clase. Solo si no cabe en
         /// ese alto, la del titulo (13 pt).
         /// </summary>
-        private DrawingFont LetraDelAviso(Graphics g, int ancho, int alto)
+        private DrawingFont LetraDelAviso(Graphics g, string aviso, int ancho, int alto)
         {
             foreach (DrawingFont letra in new[] { fuenteMateria, fuenteTitulo })
             {
-                if (AltoDe(g, CodigosSoloResponsables.PideElCodigo, letra, ancho) <= alto)
+                if (AltoDe(g, aviso, letra, ancho) <= alto)
                 {
                     return letra;
                 }

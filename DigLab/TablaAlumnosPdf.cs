@@ -56,8 +56,10 @@ namespace DigLab
                 .Replace("@MATERIA", Xhtml(datos.Materia))
                 .Replace("@LABORATORIO", Xhtml(datos.Laboratorio));
 
-            Document pdfDoc = new Document(PageSize.A4, 25, 25, 25, 25);
+            // Abajo, el hueco para el pie: de que sesion es y "Pagina X de Y" en cada hoja.
+            Document pdfDoc = new Document(PageSize.A4, 25, 25, 25, 44);
             PdfWriter writer = PdfWriter.GetInstance(pdfDoc, destino);
+            writer.PageEvent = new ReporteAuditoriaPdf.PieDePagina(PieDeLaBitacora(datos));
             pdfDoc.Open();
             pdfDoc.AddTitle("Bitácora DigLab");
             pdfDoc.AddAuthor("DigLab");
@@ -72,12 +74,40 @@ namespace DigLab
                 XMLWorkerHelper.GetInstance().ParseXHtml(writer, pdfDoc, sr);
             }
 
+            TablaAlumnosPdf.AgregarResumen(pdfDoc, alumnos, reportes);
             TablaAlumnosPdf.Agregar(pdfDoc, alumnos);
             TablaAlumnosPdf.AgregarReportesDocente(pdfDoc, reportes);
             TablaAlumnosPdf.AgregarDadas(pdfDoc, dadas, alumnos);
             // Hasta abajo: lo que ya se resolvio y lo que falta.
             TablaAlumnosPdf.AgregarResueltas(pdfDoc, alumnos, reportes);
             pdfDoc.Close();
+        }
+
+        /// <summary>
+        /// "DESARROLLO DE SOFTWARE · Lunes 23/11/2026, 10:00 a 12:00 · DigLab, 23/11/2026 15:20": en
+        /// cada hoja, para que una hoja suelta diga de que sesion es y cuando se saco.
+        /// </summary>
+        private static string PieDeLaBitacora(EncabezadoPdfSesion datos)
+        {
+            List<string> partes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(datos.Laboratorio))
+            {
+                partes.Add(datos.Laboratorio.Trim());
+            }
+
+            string cuando = (datos.Fecha ?? "").Trim();
+            if (!string.IsNullOrWhiteSpace(datos.HoraEntrada) && !string.IsNullOrWhiteSpace(datos.HoraSalida))
+            {
+                cuando += (cuando.Length > 0 ? ", " : "") + datos.HoraEntrada.Trim() + " a " + datos.HoraSalida.Trim();
+            }
+
+            if (cuando.Length > 0)
+            {
+                partes.Add(cuando);
+            }
+
+            partes.Add("DigLab, " + System.DateTime.Now.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture));
+            return string.Join(" · ", partes);
         }
 
         /// <summary>
@@ -125,11 +155,15 @@ namespace DigLab
     }
 
     /// <summary>
-    /// La tabla de alumnos de una sesion en los PDF de bitacoras: la del
-    /// administrador, la de la sesion del profesor y la de su historial (antes
-    /// habia tres copias iguales). Lleva la hora a la que registro cada alumno,
-    /// la de su primer registro: con dos clases seguidas del mismo profesor es lo
-    /// que dice si llego al final de una o al principio de la otra.
+    /// Las tablas de los PDF de bitacoras de una sesion: la del administrador, la de
+    /// la sesion del profesor y la de su historial (antes habia tres copias iguales).
+    /// Arriba, un resumen en recuadros. La tabla de alumnos lleva la hora a la que
+    /// registro cada uno, la de su primer registro: con dos clases seguidas del mismo
+    /// profesor es lo que dice si llego al final de una o al principio de la otra.
+    /// Todas con el mismo estilo (2026-11-23, "presentar de mejor manera la
+    /// bitacora"): encabezado en verde que se repite en cada hoja, rayas finas,
+    /// renglones alternados y "Sin novedad" en gris, para que lo que si paso se vea
+    /// a la primera.
     /// </summary>
     internal static class TablaAlumnosPdf
     {
@@ -140,21 +174,78 @@ namespace DigLab
         // Lo mismo en verde, lo que ya se resolvio (db/26).
         private static readonly BaseColor VerdeSuave = new BaseColor(221, 242, 224);
         private static readonly BaseColor VerdeFuerte = new BaseColor(129, 199, 132);
+        // El estilo comun de las tablas: el verde del TESCHI de la aplicacion.
+        private static readonly BaseColor VerdeTeschi = new BaseColor(0, 112, 64);
+        private static readonly BaseColor Raya = new BaseColor(200, 206, 202);
+        private static readonly BaseColor Alterna = new BaseColor(245, 247, 246);
+        private static readonly BaseColor FondoResumen = new BaseColor(237, 245, 240);
+        private static readonly BaseColor TextoGris = new BaseColor(125, 125, 125);
+        private static readonly BaseColor Naranja = new BaseColor(196, 90, 0);
+        private const float Tamano = 9.5f;
+
+        // Siempre con fuente: una Phrase con fuente null hace fallar a iTextSharp
+        // al anadir la tabla (asi fallaban antes dos de las tres copias).
+        private static Font Normal
+        {
+            get { return FontFactory.GetFont(FontFactory.HELVETICA, Tamano); }
+        }
+
+        private static Font Negrita
+        {
+            get { return FontFactory.GetFont(FontFactory.HELVETICA_BOLD, Tamano); }
+        }
+
+        /// <summary>
+        /// Debajo del encabezado, cuatro recuadros con lo que paso en la sesion:
+        /// cuantos registraron, cuantos sin novedad, las fallas por resolver (tambien
+        /// las que reporto su docente) y los equipos sin internet. Sin nadie no se
+        /// pone: la tabla ya lo dice.
+        /// </summary>
+        public static void AgregarResumen(Document pdfDoc, DataTable alumnos, IList<ReporteProfesor> reportes)
+        {
+            if (alumnos == null || alumnos.Rows.Count == 0)
+            {
+                return;
+            }
+
+            List<DataRow> filas = alumnos.Rows.Cast<DataRow>().ToList();
+            int registraron = filas.Count;
+            int sinNovedad = filas.Count(f => !FallasResueltasDatos.ReportaAlgo(f));
+            int fallas = filas.Count(Consultas.FallaPendiente) + (reportes == null ? 0 : reportes.Count(r => !r.Resuelta));
+            int resueltas = filas.Count(Consultas.Resuelta) + (reportes == null ? 0 : reportes.Count(r => r.Resuelta));
+            int equipos = EquiposSinInternet(alumnos).Count;
+
+            PdfPTable cajas = new PdfPTable(4) { WidthPercentage = 100, SpacingBefore = 10f };
+            Caja(cajas, registraron, registraron == 1 ? "estudiante registró su bitácora" : "estudiantes registraron su bitácora", VerdeTeschi);
+            Caja(cajas, sinNovedad, "sin novedad", VerdeTeschi);
+            Caja(cajas, fallas, (fallas == 1 ? "falla por resolver" : "fallas por resolver")
+                + (resueltas == 0 ? "" : resueltas == 1 ? " (1 ya resuelta)" : " (" + resueltas.ToString(CultureInfo.InvariantCulture) + " ya resueltas)"),
+                fallas > 0 ? Naranja : TextoGris);
+            Caja(cajas, equipos, equipos == 1 ? "equipo sin internet" : "equipos sin internet", equipos > 0 ? Naranja : TextoGris);
+            pdfDoc.Add(cajas);
+        }
+
+        private static void Caja(PdfPTable cajas, int numero, string texto, BaseColor color)
+        {
+            Paragraph contenido = new Paragraph { Alignment = Element.ALIGN_CENTER };
+            contenido.SetLeading(0f, 1.15f);
+            contenido.Add(new Chunk(numero.ToString(CultureInfo.InvariantCulture), FontFactory.GetFont(FontFactory.HELVETICA_BOLD, 17f, color)));
+            contenido.Add(Chunk.NEWLINE);
+            contenido.Add(new Chunk(texto, FontFactory.GetFont(FontFactory.HELVETICA, 8.5f, TextoGris)));
+
+            // El borde blanco y grueso separa los recuadros entre si.
+            PdfPCell caja = new PdfPCell { BackgroundColor = FondoResumen, BorderColor = BaseColor.WHITE, BorderWidth = 3f, PaddingTop = 2f, PaddingBottom = 8f };
+            caja.AddElement(contenido);
+            cajas.AddCell(caja);
+        }
 
         public static void Agregar(Document pdfDoc, DataTable detalles)
         {
-            // Un poco separada del encabezado: si no, la raya del laboratorio se junta con su borde.
-            PdfPTable tabla = new PdfPTable(5) { WidthPercentage = 100, SpacingBefore = 8f };
-            tabla.SetWidths(new float[] { 6f, 27f, 9f, 16f, 42f });
-            foreach (string encabezado in new[] { "No.", "Nombre completo", "Hora", "Computadora", "Comentarios" })
-            {
-                tabla.AddCell(new PdfPCell(new Phrase(encabezado)) { BackgroundColor = BaseColor.LIGHT_GRAY, Padding = 4f });
-            }
-
-            // Siempre con fuente: una Phrase con fuente null hace fallar a iTextSharp
-            // al anadir la tabla (asi fallaban antes dos de las tres copias).
-            Font normal = FontFactory.GetFont(FontFactory.HELVETICA, 10f);
-            Font negrita = FontFactory.GetFont(FontFactory.HELVETICA_BOLD, 10f);
+            PdfPTable tabla = NuevaTabla(null, new float[] { 5f, 33f, 8f, 9f, 45f },
+                new[] { "No.", "Nombre completo", "Hora", "Equipo", "Observaciones" }, 0, 2, 3);
+            Font normal = Normal;
+            Font negrita = Negrita;
+            Font gris = FontFactory.GetFont(FontFactory.HELVETICA, Tamano, TextoGris);
             bool hayFallas = false;
             bool hayResueltas = false;
             int numeroFila = 1;
@@ -166,62 +257,53 @@ namespace DigLab
                 hayFallas |= conFalla;
                 hayResueltas |= resuelta;
 
-                string[] celdas =
-                {
-                    numeroFila.ToString(),
-                    fila["nombre_completo"].ToString(),
-                    fila["hora_registro"].ToString(),
-                    fila["numero_computadora"].ToString(),
-                    Consultas.DescribirFallas(fila) + (Consultas.Resuelta(fila) ? " (resuelta)" : "")
-                };
-                for (int i = 0; i < celdas.Length; i++)
-                {
-                    bool esLaUltima = i == celdas.Length - 1;
-                    PdfPCell celda = new PdfPCell(new Phrase(celdas[i], (conFalla || resuelta) && esLaUltima ? negrita : normal)) { Padding = 4f };
-                    if (conFalla)
-                    {
-                        celda.BackgroundColor = esLaUltima ? Fuerte : Suave;
-                    }
-                    else if (resuelta)
-                    {
-                        celda.BackgroundColor = esLaUltima ? VerdeFuerte : VerdeSuave;
-                    }
+                BaseColor fondo = conFalla ? Suave : resuelta ? VerdeSuave : Renglon(numeroFila);
+                BaseColor fondoDeLaFalla = conFalla ? Fuerte : resuelta ? VerdeFuerte : fondo;
+                Font letraDeLaFalla = conFalla || resuelta ? negrita : FallasResueltasDatos.ReportaAlgo(fila) ? normal : gris;
 
-                    tabla.AddCell(celda);
-                }
-
+                tabla.AddCell(Celda(numeroFila.ToString(CultureInfo.InvariantCulture), normal, fondo, true));
+                tabla.AddCell(Celda(fila["nombre_completo"].ToString(), normal, fondo, false));
+                tabla.AddCell(Celda(fila["hora_registro"].ToString(), normal, fondo, true));
+                tabla.AddCell(Celda(fila["numero_computadora"].ToString(), normal, fondo, true));
+                tabla.AddCell(Celda(Consultas.DescribirFallas(fila) + (resuelta ? " (resuelta)" : ""), letraDeLaFalla, fondoDeLaFalla, false));
                 numeroFila++;
             }
 
             if (detalles.Rows.Count == 0)
             {
                 // Bitacoras deja descargar una sesion sin nadie: que no parezca que falta la tabla.
-                tabla.AddCell(new PdfPCell(new Phrase("Nadie registró su bitácora en esta sesión.", normal))
-                {
-                    Colspan = 5,
-                    Padding = 6f,
-                    HorizontalAlignment = Element.ALIGN_CENTER
-                });
+                PdfPCell nadie = Celda("Nadie registró su bitácora en esta sesión.", normal, null, true);
+                nadie.Colspan = 5;
+                nadie.Padding = 8f;
+                tabla.AddCell(nadie);
             }
 
             pdfDoc.Add(tabla);
 
             if (hayFallas || hayResueltas)
             {
-                pdfDoc.Add(new Paragraph((hayFallas ? "Celda naranja intensa: la falla o el comentario que se reportó en esa bitácora. " : "")
-                        + (hayResueltas ? "En verde: lo que ya se resolvió (el detalle va al final)." : ""),
-                    FontFactory.GetFont(FontFactory.HELVETICA_OBLIQUE, 8f)) { SpacingBefore = 6f });
+                Nota(pdfDoc, (hayFallas ? "En naranja: una falla por resolver; en naranja intenso, lo que se reportó. " : "")
+                    + (hayResueltas ? "En verde: lo que ya se resolvió (el detalle va al final)." : ""));
             }
 
-            // Lo que avisaron de los equipos de alrededor (db/10), contado por equipo.
-            if (detalles.Columns.Contains("avisa_sin_internet"))
+            // Lo que avisaron de los equipos de alrededor (db/10), contado por equipo:
+            // en su propia tabla, mas facil de leer que un parrafo.
+            List<EquipoSinInternet> equipos = EquiposSinInternet(detalles);
+            if (equipos.Count > 0)
             {
-                string avisos = Consultas.DescribirSinInternet(Consultas.ContarSinInternet(
-                    detalles.Rows.Cast<DataRow>().Where(f => !Consultas.Resuelta(f)).Select(f => f["avisa_sin_internet"].ToString())), false);
-                if (avisos.Length > 0)
+                PdfPTable sinInternet = NuevaTabla("Equipos sin internet", new float[] { 14f, 26f }, new[] { "Equipo", "Lo avisaron" }, 0);
+                sinInternet.WidthPercentage = 45f;
+                sinInternet.HorizontalAlignment = Element.ALIGN_LEFT;
+                int numero = 1;
+                foreach (EquipoSinInternet equipo in equipos)
                 {
-                    pdfDoc.Add(new Paragraph(avisos + ".", negrita) { SpacingBefore = 6f });
+                    BaseColor fondo = Renglon(numero++);
+                    sinInternet.AddCell(Celda(equipo.Equipo, negrita, fondo, true));
+                    sinInternet.AddCell(Celda(equipo.Alumnos == 1 ? "1 estudiante" : equipo.Alumnos.ToString(CultureInfo.InvariantCulture) + " estudiantes", normal, fondo, false));
                 }
+
+                pdfDoc.Add(sinInternet);
+                Nota(pdfDoc, "Lo avisaron, al registrar su bitácora, estudiantes sentados en los equipos de alrededor.");
             }
         }
 
@@ -238,48 +320,29 @@ namespace DigLab
                 return;
             }
 
-            Font normal = FontFactory.GetFont(FontFactory.HELVETICA, 10f);
-            Font negrita = FontFactory.GetFont(FontFactory.HELVETICA_BOLD, 10f);
-            pdfDoc.Add(new Paragraph("Fallas que reportó su docente",
-                FontFactory.GetFont(FontFactory.HELVETICA_BOLD, 11f)) { SpacingBefore = 12f });
-
-            PdfPTable tabla = new PdfPTable(5) { WidthPercentage = 100, SpacingBefore = 4f };
-            tabla.SetWidths(new float[] { 6f, 9f, 18f, 12f, 55f });
-            foreach (string encabezado in new[] { "No.", "Hora", "Computadora", "Área", "Falla" })
-            {
-                tabla.AddCell(new PdfPCell(new Phrase(encabezado)) { BackgroundColor = BaseColor.LIGHT_GRAY, Padding = 4f });
-            }
+            Font normal = Normal;
+            Font negrita = Negrita;
+            PdfPTable tabla = NuevaTabla("Fallas que reportó su docente", new float[] { 5f, 8f, 18f, 12f, 57f },
+                new[] { "No.", "Hora", "Equipo", "Área", "Falla" }, 0, 1);
 
             int numeroFila = 1;
             foreach (ReporteProfesor reporte in reportes)
             {
                 string falla = (reporte.Falla ?? "").Trim().TrimEnd('.');
                 string detalle = (reporte.Comentarios ?? "").Trim();
-                string[] celdas =
-                {
-                    numeroFila.ToString(CultureInfo.InvariantCulture),
-                    reporte.RegistradoEn.ToString("HH:mm", CultureInfo.InvariantCulture),
-                    string.IsNullOrWhiteSpace(reporte.Equipo) ? "Todo el laboratorio" : reporte.Equipo.Trim(),
-                    ReportesProfesorDatos.NombreDeArea(reporte.Area),
-                    falla + (detalle.Length > 0 ? ". " + detalle : "") + (reporte.Resuelta ? " (resuelta)" : "")
-                };
-                for (int i = 0; i < celdas.Length; i++)
-                {
-                    bool esLaFalla = i == celdas.Length - 1;
-                    // Lo ya resuelto (db/26) sale en verde; el detalle, abajo, en AgregarResueltas.
-                    tabla.AddCell(new PdfPCell(new Phrase(celdas[i], esLaFalla ? negrita : normal))
-                    {
-                        Padding = 4f,
-                        BackgroundColor = reporte.Resuelta ? (esLaFalla ? VerdeFuerte : VerdeSuave) : (esLaFalla ? Fuerte : Suave)
-                    });
-                }
-
+                // Lo ya resuelto (db/26) sale en verde; el detalle, abajo, en AgregarResueltas.
+                BaseColor fondo = reporte.Resuelta ? VerdeSuave : Suave;
+                tabla.AddCell(Celda(numeroFila.ToString(CultureInfo.InvariantCulture), normal, fondo, true));
+                tabla.AddCell(Celda(reporte.RegistradoEn.ToString("HH:mm", CultureInfo.InvariantCulture), normal, fondo, true));
+                tabla.AddCell(Celda(string.IsNullOrWhiteSpace(reporte.Equipo) ? "Todo el laboratorio" : reporte.Equipo.Trim(), normal, fondo, false));
+                tabla.AddCell(Celda(ReportesProfesorDatos.NombreDeArea(reporte.Area), normal, fondo, false));
+                tabla.AddCell(Celda(falla + (detalle.Length > 0 ? ". " + detalle : "") + (reporte.Resuelta ? " (resuelta)" : ""),
+                    negrita, reporte.Resuelta ? VerdeFuerte : Fuerte, false));
                 numeroFila++;
             }
 
             pdfDoc.Add(tabla);
-            pdfDoc.Add(new Paragraph("Las reportó su docente durante la clase, desde su panel de DigLab.",
-                FontFactory.GetFont(FontFactory.HELVETICA_OBLIQUE, 8f)) { SpacingBefore = 6f });
+            Nota(pdfDoc, "Las reportó su docente durante la clase, desde su panel de DigLab.");
         }
 
         /// <summary>
@@ -296,16 +359,9 @@ namespace DigLab
                 return;
             }
 
-            Font normal = FontFactory.GetFont(FontFactory.HELVETICA, 10f);
-            pdfDoc.Add(new Paragraph("Asistencias que dio su docente sin bitácora (no son bitácoras)",
-                FontFactory.GetFont(FontFactory.HELVETICA_BOLD, 11f)) { SpacingBefore = 12f });
-
-            PdfPTable tabla = new PdfPTable(6) { WidthPercentage = 100, SpacingBefore = 4f };
-            tabla.SetWidths(new float[] { 6f, 14f, 27f, 8f, 33f, 12f });
-            foreach (string encabezado in new[] { "No.", "Matrícula", "Nombre completo", "Hora", "Motivo", "Equipo" })
-            {
-                tabla.AddCell(new PdfPCell(new Phrase(encabezado)) { BackgroundColor = BaseColor.LIGHT_GRAY, Padding = 4f });
-            }
+            Font normal = Normal;
+            PdfPTable tabla = NuevaTabla("Asistencias que dio su docente sin bitácora (no son bitácoras)", new float[] { 5f, 13f, 29f, 8f, 33f, 12f },
+                new[] { "No.", "Matrícula", "Nombre completo", "Hora", "Motivo", "Equipo" }, 0, 3, 5);
 
             HashSet<string> conBitacora = new HashSet<string>();
             if (alumnos != null && alumnos.Columns.Contains("fk_usuario"))
@@ -323,27 +379,19 @@ namespace DigLab
                 // se dice para que no parezca un error verlo en las dos tablas.
                 string motivo = MotivoDeLaDada(dada)
                     + (conBitacora.Contains(dada.AlumnoId.ToString(CultureInfo.InvariantCulture)) ? " (después llegó su bitácora)" : "");
-                string[] celdas =
-                {
-                    numeroFila.ToString(CultureInfo.InvariantCulture),
-                    dada.Matricula,
-                    dada.Nombre,
-                    dada.DadaEn.ToString("HH:mm", CultureInfo.InvariantCulture),
-                    motivo,
-                    string.IsNullOrWhiteSpace(dada.Equipo) ? "—" : dada.Equipo
-                };
-                foreach (string texto in celdas)
-                {
-                    tabla.AddCell(new PdfPCell(new Phrase(texto ?? "", normal)) { Padding = 4f });
-                }
-
+                BaseColor fondo = Renglon(numeroFila);
+                tabla.AddCell(Celda(numeroFila.ToString(CultureInfo.InvariantCulture), normal, fondo, true));
+                tabla.AddCell(Celda(dada.Matricula, normal, fondo, false));
+                tabla.AddCell(Celda(dada.Nombre, normal, fondo, false));
+                tabla.AddCell(Celda(dada.DadaEn.ToString("HH:mm", CultureInfo.InvariantCulture), normal, fondo, true));
+                tabla.AddCell(Celda(motivo, normal, fondo, false));
+                tabla.AddCell(Celda(string.IsNullOrWhiteSpace(dada.Equipo) ? "—" : dada.Equipo, normal, fondo, true));
                 numeroFila++;
             }
 
             pdfDoc.Add(tabla);
-            pdfDoc.Add(new Paragraph("Su docente las dio durante la clase a quien estaba en el salón y no pudo registrar su bitácora. "
-                + "Cada una cuenta como asistencia, pero no es una bitácora: no registra el uso de un equipo ni sus fallas.",
-                FontFactory.GetFont(FontFactory.HELVETICA_OBLIQUE, 8f)) { SpacingBefore = 6f });
+            Nota(pdfDoc, "Su docente las dio durante la clase a quien estaba en el salón y no pudo registrar su bitácora. "
+                + "Cada una cuenta como asistencia, pero no es una bitácora: no registra el uso de un equipo ni sus fallas.");
         }
 
         /// <summary>
@@ -360,21 +408,9 @@ namespace DigLab
                 return;
             }
 
-            Font normal = FontFactory.GetFont(FontFactory.HELVETICA, 10f);
-            // El titulo es el primer renglon de su tabla: asi no se queda solo al final de una hoja.
-            PdfPTable tabla = new PdfPTable(5) { WidthPercentage = 100, SpacingBefore = 12f, HeaderRows = 2 };
-            tabla.SetWidths(new float[] { 6f, 24f, 15f, 28f, 27f });
-            tabla.AddCell(new PdfPCell(new Phrase("Fallas resueltas", FontFactory.GetFont(FontFactory.HELVETICA_BOLD, 11f)))
-            {
-                Colspan = 5,
-                Border = Rectangle.NO_BORDER,
-                PaddingLeft = 0f,
-                PaddingBottom = 4f
-            });
-            foreach (string encabezado in new[] { "No.", "Quién la reportó", "Computadora", "Falla", "Se resolvió" })
-            {
-                tabla.AddCell(new PdfPCell(new Phrase(encabezado)) { BackgroundColor = BaseColor.LIGHT_GRAY, Padding = 4f });
-            }
+            Font normal = Normal;
+            PdfPTable tabla = NuevaTabla("Fallas resueltas", new float[] { 5f, 24f, 12f, 30f, 29f },
+                new[] { "No.", "Quién la reportó", "Equipo", "Falla", "Se resolvió" }, 0, 2);
 
             int numeroFila = 1;
             foreach (DataRow fila in deBitacoras)
@@ -391,25 +427,110 @@ namespace DigLab
                     reporte.TextoResuelta);
             }
 
-            int pendientes = (alumnos == null ? 0 : alumnos.Rows.Cast<DataRow>().Count(f => FallasResueltasDatos.ReportaAlgo(f) && !Consultas.Resuelta(f)))
-                + (reportes == null ? 0 : reportes.Count(r => !r.Resuelta));
+            List<DataRow> sinResolver = alumnos == null ? new List<DataRow>()
+                : alumnos.Rows.Cast<DataRow>().Where(f => FallasResueltasDatos.ReportaAlgo(f) && !Consultas.Resuelta(f)).ToList();
+            int fallas = sinResolver.Count(Consultas.ConFalla) + (reportes == null ? 0 : reportes.Count(r => !r.Resuelta));
+            int avisos = sinResolver.Count(f => !Consultas.ConFalla(f));
+            List<string> faltan = new List<string>();
+            if (fallas > 0)
+            {
+                faltan.Add(fallas == 1 ? "1 falla" : fallas.ToString(CultureInfo.InvariantCulture) + " fallas");
+            }
+
+            if (avisos > 0)
+            {
+                faltan.Add(avisos == 1 ? "1 aviso de equipos sin internet" : avisos.ToString(CultureInfo.InvariantCulture) + " avisos de equipos sin internet");
+            }
+
             pdfDoc.Add(tabla);
-            pdfDoc.Add(new Paragraph(pendientes == 0 ? "Todo lo que se reportó en esta sesión ya se resolvió."
-                    : pendientes == 1 ? "Falta 1 por resolver." : "Faltan " + pendientes.ToString(CultureInfo.InvariantCulture) + " por resolver.",
-                FontFactory.GetFont(FontFactory.HELVETICA_OBLIQUE, 8f)) { SpacingBefore = 6f });
+            Nota(pdfDoc, faltan.Count == 0 ? "Todo lo que se reportó en esta sesión ya se resolvió."
+                : "Falta" + (fallas + avisos == 1 ? "" : "n") + " por resolver " + string.Join(" y ", faltan) + ".");
         }
 
         private static void AgregarResuelta(PdfPTable tabla, Font letra, int numero, string quien, string equipo, string falla, string resuelta)
         {
-            string[] celdas = { numero.ToString(CultureInfo.InvariantCulture), quien, equipo, falla, resuelta };
-            for (int i = 0; i < celdas.Length; i++)
+            tabla.AddCell(Celda(numero.ToString(CultureInfo.InvariantCulture), letra, VerdeSuave, true));
+            tabla.AddCell(Celda(quien, letra, VerdeSuave, false));
+            tabla.AddCell(Celda(equipo, letra, VerdeSuave, true));
+            tabla.AddCell(Celda(falla, letra, VerdeSuave, false));
+            tabla.AddCell(Celda(resuelta, letra, VerdeFuerte, false));
+        }
+
+        /// <summary>Los equipos sin internet que avisaron en las bitacoras sin resolver, contados por equipo.</summary>
+        private static List<EquipoSinInternet> EquiposSinInternet(DataTable alumnos)
+        {
+            return alumnos.Columns.Contains("avisa_sin_internet")
+                ? Consultas.ContarSinInternet(alumnos.Rows.Cast<DataRow>().Where(f => !Consultas.Resuelta(f)).Select(f => f["avisa_sin_internet"].ToString()))
+                : new List<EquipoSinInternet>();
+        }
+
+        /// <summary>
+        /// Una tabla con el estilo comun. Si lleva titulo, es su primer renglon (asi no
+        /// se queda solo al final de una hoja) y se repite con el encabezado en cada
+        /// hoja. centradas: las columnas cortas (numero, hora, equipo).
+        /// </summary>
+        private static PdfPTable NuevaTabla(string titulo, float[] anchos, string[] encabezados, params int[] centradas)
+        {
+            PdfPTable tabla = new PdfPTable(anchos.Length)
             {
-                tabla.AddCell(new PdfPCell(new Phrase(celdas[i] ?? "", letra))
+                WidthPercentage = 100,
+                SpacingBefore = titulo == null ? 10f : 14f,
+                HeaderRows = titulo == null ? 1 : 2
+            };
+            tabla.SetWidths(anchos);
+            if (titulo != null)
+            {
+                tabla.AddCell(new PdfPCell(new Phrase(titulo, FontFactory.GetFont(FontFactory.HELVETICA_BOLD, 11f, VerdeTeschi)))
                 {
-                    Padding = 4f,
-                    BackgroundColor = i == celdas.Length - 1 ? VerdeFuerte : VerdeSuave
+                    Colspan = anchos.Length,
+                    Border = Rectangle.NO_BORDER,
+                    PaddingLeft = 0f,
+                    PaddingBottom = 5f
                 });
             }
+
+            Font letra = FontFactory.GetFont(FontFactory.HELVETICA_BOLD, Tamano, BaseColor.WHITE);
+            for (int i = 0; i < encabezados.Length; i++)
+            {
+                tabla.AddCell(new PdfPCell(new Phrase(encabezados[i], letra))
+                {
+                    BackgroundColor = VerdeTeschi,
+                    BorderColor = VerdeTeschi,
+                    BorderWidth = 0.5f,
+                    Padding = 4f,
+                    PaddingBottom = 6f,
+                    HorizontalAlignment = centradas.Contains(i) ? Element.ALIGN_CENTER : Element.ALIGN_LEFT,
+                    VerticalAlignment = Element.ALIGN_MIDDLE
+                });
+            }
+
+            return tabla;
+        }
+
+        private static PdfPCell Celda(string texto, Font letra, BaseColor fondo, bool centrada)
+        {
+            return new PdfPCell(new Phrase(texto ?? "", letra))
+            {
+                BackgroundColor = fondo,
+                BorderColor = Raya,
+                BorderWidth = 0.5f,
+                Padding = 4f,
+                PaddingBottom = 5f,
+                HorizontalAlignment = centrada ? Element.ALIGN_CENTER : Element.ALIGN_LEFT,
+                VerticalAlignment = Element.ALIGN_MIDDLE
+            };
+        }
+
+        /// <summary>El fondo de un renglon sin nada que resaltar: uno blanco y el siguiente gris muy claro.</summary>
+        private static BaseColor Renglon(int numero)
+        {
+            return numero % 2 == 0 ? Alterna : null;
+        }
+
+        /// <summary>Una aclaracion chica y gris debajo de una tabla.</summary>
+        private static void Nota(Document pdfDoc, string texto)
+        {
+            pdfDoc.Add(new Paragraph(texto, FontFactory.GetFont(FontFactory.HELVETICA_OBLIQUE, 8f, TextoGris)) { SpacingBefore = 5f });
         }
 
         /// <summary>

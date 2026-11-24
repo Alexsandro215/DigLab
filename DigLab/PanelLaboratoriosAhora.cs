@@ -1138,6 +1138,31 @@ namespace DigLab
 
         public string Titulo { get; private set; }
 
+        private Color acento = EstiloHorarios.VerdeTeschi;
+
+        /// <summary>
+        /// El color de la franja, del borde y del titulo: el verde de siempre o, dentro de un grupo
+        /// de laboratorios (panel del master), el color de ese grupo.
+        /// </summary>
+        public Color Acento
+        {
+            get
+            {
+                return acento;
+            }
+
+            set
+            {
+                if (value == acento)
+                {
+                    return;
+                }
+
+                acento = value;
+                Invalidate();
+            }
+        }
+
         /// <summary>La linea de debajo del titulo; se puede cambiar (por ejemplo, con cuantos van).</summary>
         public string Descripcion
         {
@@ -1256,13 +1281,13 @@ namespace DigLab
                 // La franja de la izquierda, recortada a la forma.
                 Region antes = g.Clip;
                 g.SetClip(forma, CombineMode.Intersect);
-                using (SolidBrush franja = new SolidBrush(EstiloHorarios.VerdeTeschi))
+                using (SolidBrush franja = new SolidBrush(acento))
                 {
                     g.FillRectangle(franja, r.Left, r.Top, Franja, r.Height + 1);
                 }
 
                 g.Clip = antes;
-                using (Pen borde = new Pen(Focused || encima ? EstiloHorarios.VerdeTeschi : BordeSuave, Focused ? 2f : 1f))
+                using (Pen borde = new Pen(Focused || encima ? acento : BordeSuave, Focused ? 2f : 1f))
                 {
                     g.DrawPath(borde, forma);
                 }
@@ -1270,7 +1295,8 @@ namespace DigLab
 
             Rectangle texto = new Rectangle(r.Left + Franja + 14, r.Top + 12, r.Width - Franja - 28, r.Height - 22);
             int altoTitulo = TextRenderer.MeasureText(g, Titulo, fuenteTitulo).Height;
-            TextRenderer.DrawText(g, Titulo, fuenteTitulo, new Rectangle(texto.Left, texto.Top, texto.Width, altoTitulo), Color.DarkGreen,
+            TextRenderer.DrawText(g, Titulo, fuenteTitulo, new Rectangle(texto.Left, texto.Top, texto.Width, altoTitulo),
+                acento == EstiloHorarios.VerdeTeschi ? Color.DarkGreen : acento,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
 
             int yDescripcion = texto.Top + altoTitulo + 4;

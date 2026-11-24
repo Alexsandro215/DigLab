@@ -1,6 +1,7 @@
 using MySql.Data.MySqlClient;
 using System;
 using System.Configuration;
+using System.Data;
 using System.Text.RegularExpressions;
 using System.Threading;
 using DigLab.Infraestructura;
@@ -111,6 +112,7 @@ namespace DigLab
         private static MySqlConnection Abrir(string cadena)
         {
             MySqlConnection conexion = new MySqlConnection(cadena);
+            Vigilar(conexion);
             AbrirSinContexto(conexion);
             try
             {
@@ -174,6 +176,86 @@ namespace DigLab
         /// <summary>Lo que espera el servidor a una conexion de DigLab callada antes de cerrarla.</summary>
         private const int SegundosSinUso = 600;
 
+        // ---------------------------------------------------------------------
+        // Conexiones intermitentes (pedido del 2026-11-23: "las conexiones no deben
+        // de estar sujetas a la base de datos, sino intermitentes")
+        // ---------------------------------------------------------------------
+        // Cerrar una conexion (el using de cada consulta) no la cierra en el servidor:
+        // MySql.Data la guarda en su pool para la siguiente y solo la suelta a los 3
+        // minutos sin uso. Como el inicio de sesion del kiosco, el panel del estudiante,
+        // el del docente y el de la administracion consultan cada 30 a 60 s, cada DigLab
+        // abierto se quedaba con una conexion todo el dia (en la escuela, decenas de
+        // equipos contra un tope de 151 compartido). Ahora, a los SegundosParaSoltar sin
+        // usar ninguna, se cierran las del pool: entre una revision y otra el equipo no
+        // ocupa ninguna. Las consultas seguidas de una ventana que carga siguen usando la
+        // misma, sin volver a conectarse cada vez.
+
+        /// <summary>Lo que se espera sin consultas antes de soltar las conexiones guardadas.</summary>
+        private const int SegundosParaSoltar = 10;
+
+        // Cuando se abrio o se cerro la ultima (ticks UTC); 0: ya se soltaron.
+        private static long ultimoUso;
+
+        // Revisa cada 5 s, desde la primera conexion. Corre en un hilo del sistema,
+        // nunca en el de la pantalla.
+        private static Timer soltador;
+
+        /// <summary>Anota el uso al abrirla y al cerrarla: lo que cuenta es cuanto lleva callada.</summary>
+        private static void Vigilar(MySqlConnection conexion)
+        {
+            MarcarUso();
+            conexion.StateChange += (origen, cambio) =>
+            {
+                if (cambio.CurrentState == ConnectionState.Closed)
+                {
+                    MarcarUso();
+                }
+            };
+        }
+
+        private static void MarcarUso()
+        {
+            Interlocked.Exchange(ref ultimoUso, DateTime.UtcNow.Ticks);
+            if (soltador == null)
+            {
+                Timer nuevo = new Timer(SoltarSiCallada, null, 5000, 5000);
+                if (Interlocked.CompareExchange(ref soltador, nuevo, null) != null)
+                {
+                    nuevo.Dispose();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Si nadie abrio ni cerro una conexion en SegundosParaSoltar, cierra las que el
+        /// pool guarda calladas. Las que estan en uso no se tocan: al cerrarlas se
+        /// descartan en lugar de guardarse. ClearAllPools no se cuelga con la pantalla
+        /// porque Open ya va sin su contexto (AbrirSinContexto).
+        /// </summary>
+        private static void SoltarSiCallada(object estado)
+        {
+            long ultimo = Interlocked.Read(ref ultimoUso);
+            if (ultimo == 0 || DateTime.UtcNow.Ticks - ultimo < SegundosParaSoltar * TimeSpan.TicksPerSecond)
+            {
+                return;
+            }
+
+            // Si alguien la uso justo ahora, se deja para la siguiente revision.
+            if (Interlocked.CompareExchange(ref ultimoUso, 0, ultimo) != ultimo)
+            {
+                return;
+            }
+
+            try
+            {
+                MySqlConnection.ClearAllPools();
+            }
+            catch (Exception ex)
+            {
+                Log.Aviso("No se pudieron soltar las conexiones guardadas: " + ex.Message);
+            }
+        }
+
         /// <summary>
         /// Abre y cierra una conexion de prueba. Si algo falla (configuracion,
         /// red, credenciales, base inexistente) deja pasar la excepcion original
@@ -198,6 +280,7 @@ namespace DigLab
 
             using (MySqlConnection conexion = new MySqlConnection(cadena))
             {
+                Vigilar(conexion);
                 AbrirSinContexto(conexion);
                 FijarZonaHoraria(conexion);
                 using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion))

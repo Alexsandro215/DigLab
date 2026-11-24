@@ -58,6 +58,12 @@ namespace DigLab
         private Panel cabecera;
         private Label titulo;
         private Label lblSesion;
+        // Las pastillas que cambian dentro de un grupo de laboratorios (db/31): Ajustes es de
+        // toda la escuela y se esconde; Codigos y Alertas dicen "del grupo".
+        private BotonCabecera btnAjustesCabecera;
+        private BotonCabecera btnCodigosCabecera;
+        // Dentro de un grupo, la linea de abajo de la cabecera va gruesa y de su color.
+        private Color? colorDeCabecera;
         private string usuarioSesion;
         // El del TESCHI y donde acaban los del Gobierno del Estado: en una ventana
         // angosta el del TESCHI se quita con su raya (ColocarCabecera).
@@ -76,6 +82,28 @@ namespace DigLab
         private Button btnCerrarSesion;
         private Label lblEstado;
         private PanelLaboratoriosAhora panelLaboratorios;
+        // La administracion general con grupos (db/31, pedido del 2026-11-23): no ve la
+        // cuadricula ni los horarios; ve una tarjeta por grupo y, al entrar a uno, lo mismo que
+        // sus administradores, tambien sin la cuadricula.
+        private bool modoMaster;
+        private PanelGruposMaster panelGrupos;
+        private Control seccionesMaster;
+        private Control seccionesNormales;
+        private Label lblTituloPanel;
+        private TableLayoutPanel raizPanel;
+        private Action acomodarTitulo;
+        private readonly DrawingFont fuenteTituloPanel = new DrawingFont("Century Gothic", 13F, FontStyle.Bold);
+        private readonly DrawingFont fuenteTituloGrupo = new DrawingFont("Century Gothic", 15F, FontStyle.Bold);
+        private Button lnkVolver;
+        // Lo ultimo leido para las tarjetas (en segundo plano, junto con el panorama).
+        private volatile MapaDeGrupos mapaGrupos;
+        private volatile Dictionary<int, ResumenDeEquipos> equiposPorLaboratorio;
+        private volatile Dictionary<int, IndicadoresDeLaboratorio> indicadores;
+        // Cuando volver a contar las bitacoras del ciclo y los docentes (ticks UTC): pesan mas.
+        private long proximosIndicadores;
+        private const int MinutosEntreIndicadores = 5;
+        // El grupo en que entro el master, o null en su panel de grupos.
+        private ResumenDeGrupo grupoAbierto;
         private Timer relojTimer;
         private Timer datosTimer;
 
@@ -112,6 +140,7 @@ namespace DigLab
 
         public PrincipalAdministrador()
         {
+            Animaciones.Aparecer(this);
             InicializarComponentes();
             // Un color cambiado desde Profesores se ve en el panel sin esperar al refresco.
             ColoresProfesor.Cambio += RepintarPanel;
@@ -124,6 +153,19 @@ namespace DigLab
             if (!Kiosco.Activo)
             {
                 WindowState = FormWindowState.Maximized;
+            }
+
+            // El administrador (o la persona responsable) de un grupo: la cabecera y las
+            // secciones en el color de su grupo, como el master dentro de el (db/31).
+            if (!modoMaster && AlcanceDeSesion.Grupo.HasValue)
+            {
+                Color suyo = ColoresDeGrupo.De(AlcanceDeSesion.Grupo);
+                foreach (TarjetaOpcion tarjeta in seccionesNormales.Controls.OfType<TarjetaOpcion>())
+                {
+                    tarjeta.Acento = suyo;
+                }
+
+                PonerCabeceraDeGrupo(AlcanceDeSesion.NombreGrupo, suyo);
             }
 
             Kiosco.Aplicar(this);
@@ -157,8 +199,9 @@ namespace DigLab
             StartPosition = FormStartPosition.CenterScreen;
             Icon = (Icon)recursos.GetObject("$this.Icon");
             Text = Permisos.EsEncargado ? "DigLab - Responsable de laboratorio" : "DigLab - Administración";
+            modoMaster = AlcanceDeSesion.CuentaMaster && AlcanceDeSesion.ConGrupos && !Permisos.SoloConsulta;
 
-            TableLayoutPanel raiz = new TableLayoutPanel
+            TableLayoutPanel raiz = raizPanel = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
@@ -173,7 +216,22 @@ namespace DigLab
             raiz.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             raiz.Controls.Add(CrearCabecera(recursos), 0, 0);
-            raiz.Controls.Add(CrearSecciones(), 0, 1);
+            seccionesNormales = CrearSecciones();
+            if (modoMaster)
+            {
+                // Las del master y, al entrar a un grupo, las de siempre: una sola visible.
+                seccionesMaster = CrearSeccionesMaster();
+                Panel secciones = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(0, 18, 0, 10) };
+                seccionesNormales.Visible = false;
+                secciones.Controls.Add(seccionesNormales);
+                secciones.Controls.Add(seccionesMaster);
+                raiz.Controls.Add(secciones, 0, 1);
+            }
+            else
+            {
+                raiz.Controls.Add(seccionesNormales, 0, 1);
+            }
+
             raiz.Controls.Add(CrearTituloPanel(), 0, 2);
 
             panelLaboratorios = new PanelLaboratoriosAhora { Dock = DockStyle.Fill, Margin = new Padding(0) };
@@ -187,7 +245,21 @@ namespace DigLab
                 panelLaboratorios.AbrirClasePedida += AbrirClaseComoAdministrador;
             }
 
-            raiz.Controls.Add(panelLaboratorios, 0, 3);
+            if (modoMaster)
+            {
+                // Sin la cuadricula: las tarjetas de los grupos (o, dentro de uno, sus laboratorios).
+                panelGrupos = new PanelGruposMaster { Dock = DockStyle.Fill, Margin = new Padding(0) };
+                panelGrupos.EntrarPedido += EntrarAlGrupo;
+                Panel contenido = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+                panelLaboratorios.Visible = false;
+                contenido.Controls.Add(panelLaboratorios);
+                contenido.Controls.Add(panelGrupos);
+                raiz.Controls.Add(contenido, 0, 3);
+            }
+            else
+            {
+                raiz.Controls.Add(panelLaboratorios, 0, 3);
+            }
 
             Controls.Add(raiz);
 
@@ -231,7 +303,8 @@ namespace DigLab
                 Font = new DrawingFont("Century Gothic", 18F, FontStyle.Bold),
                 ForeColor = Color.DarkGreen,
                 Location = new Point(logoTeschi.Right + 20, 12),
-                Text = Permisos.EsEncargado ? "Panel de responsable de laboratorio" : "Panel de administración"
+                Text = Permisos.EsEncargado ? "Panel de responsable de laboratorio"
+                    : modoMaster ? "Administración general" : "Panel de administración"
             };
 
             // En el renglon del titulo, a su derecha y con su misma linea base: debajo
@@ -287,6 +360,8 @@ namespace DigLab
                 Ayuda(btnCodigos, ComoEntran + " Una forma para toda la escuela y otra para los laboratorios que la necesiten.");
                 pastillas.Add(btnAjustes);
                 pastillas.Add(btnCodigos);
+                btnAjustesCabecera = btnAjustes;
+                btnCodigosCabecera = btnCodigos;
             }
 
             // La caja del reloj, de lo que mide la hora (como en las otras cabeceras):
@@ -336,9 +411,21 @@ namespace DigLab
             cabecera.Resize += (s, e) => ColocarCabecera();
             cabecera.Paint += (s, e) =>
             {
+                if (colorDeCabecera.HasValue)
+                {
+                    using (SolidBrush acento = new SolidBrush(colorDeCabecera.Value))
+                    {
+                        e.Graphics.FillRectangle(acento, 0, cabecera.Height - 4, cabecera.Width, 4);
+                    }
+                }
+
                 using (Pen linea = new Pen(Color.FromArgb(215, 222, 215)))
                 {
-                    e.Graphics.DrawLine(linea, 0, cabecera.Height - 1, cabecera.Width, cabecera.Height - 1);
+                    if (!colorDeCabecera.HasValue)
+                    {
+                        e.Graphics.DrawLine(linea, 0, cabecera.Height - 1, cabecera.Width, cabecera.Height - 1);
+                    }
+
                     // Entre los logotipos, a la mitad de los 22 px, como en las otras cabeceras.
                     if (conLogoTeschi)
                     {
@@ -347,6 +434,46 @@ namespace DigLab
                 }
             };
             return cabecera;
+        }
+
+        /// <summary>
+        /// Ajustes (de toda la escuela) solo en la administracion general fuera de un grupo: ni el
+        /// administrador de un grupo ni el master dentro de uno lo ven (db/31).
+        /// </summary>
+        private bool AjustesALaVista
+        {
+            get { return btnAjustesCabecera != null && AlcanceDeSesion.VeTodos; }
+        }
+
+        /// <summary>
+        /// La cabecera dice donde se esta (2026-11-23: "es como... ¿en donde me quede?"): en un
+        /// grupo, su nombre en su color, una linea gruesa de su color abajo y las pastillas del
+        /// grupo («Codigos del grupo», «Alertas del grupo», sin Ajustes); si no, como siempre.
+        /// </summary>
+        private void PonerCabeceraDeGrupo(string nombreGrupo, Color? color)
+        {
+            bool enGrupo = color.HasValue;
+            colorDeCabecera = color;
+            titulo.Text = enGrupo ? "Grupo «" + nombreGrupo + "»"
+                : Permisos.EsEncargado ? "Panel de responsable de laboratorio"
+                : modoMaster ? "Administración general" : "Panel de administración";
+            titulo.ForeColor = enGrupo ? color.Value : Color.DarkGreen;
+            if (btnAjustesCabecera != null)
+            {
+                btnAjustesCabecera.Visible = AjustesALaVista;
+            }
+
+            if (btnCodigosCabecera != null)
+            {
+                btnCodigosCabecera.Text = enGrupo ? "Códigos del grupo" : DialogoAccesoClases.Titulo;
+                Ayuda(btnCodigosCabecera, enGrupo
+                    ? "Cómo entran los estudiantes a las clases de los laboratorios de este grupo. La forma de toda la escuela la cambia la administración general."
+                    : ComoEntran + " Una forma para toda la escuela y otra para los laboratorios que la necesiten.");
+            }
+
+            btnAlertas.Text = enGrupo ? "Alertas del grupo" : "Alertas";
+            ColocarCabecera();
+            cabecera.Invalidate();
         }
 
         /// <summary>"Miercoles 14 de octubre de 2026", o sin el ano: "Miercoles 14 de octubre".</summary>
@@ -388,11 +515,13 @@ namespace DigLab
             int finReloj = btnCerrarSesion.Left - 24;
             lblReloj.Location = new Point(finReloj - lblReloj.Width, 4);
 
-            BotonCabecera ultima = pastillas[pastillas.Count - 1];
+            // Solo las que se ven (dentro de un grupo, Ajustes no).
+            List<BotonCabecera> visibles = pastillas.Where(b => b != btnAjustesCabecera || AjustesALaVista).ToList();
+            BotonCabecera ultima = visibles[visibles.Count - 1];
             int anchoPastillas = ultima.AnchoReservado;
-            for (int i = 0; i < pastillas.Count - 1; i++)
+            for (int i = 0; i < visibles.Count - 1; i++)
             {
-                anchoPastillas += pastillas[i].Width + EntrePastillas;
+                anchoPastillas += visibles[i].Width + EntrePastillas;
             }
 
             // Antes del primer tic del reloj (al construir la ventana), la de hoy.
@@ -417,7 +546,7 @@ namespace DigLab
             // Debajo del titulo, desde donde empieza su texto. En y=40 (la pastilla se
             // ve de 43 a 69): su texto y el de la fecha comparten la linea base.
             int x = inicioTexto + 3;
-            foreach (BotonCabecera pastilla in pastillas)
+            foreach (BotonCabecera pastilla in visibles)
             {
                 pastilla.Location = new Point(x, 40);
                 x = pastilla.Right + EntrePastillas;
@@ -520,6 +649,9 @@ namespace DigLab
             // (a 1366x768 el panel en vivo ya va justo): donde la descripcion no cabe
             // en sus 3 renglones (a 1280 y en el minimo del panel) se pinta la corta.
             bool soloConsulta = Permisos.SoloConsulta;
+            // En un grupo de laboratorios (su administrador, o el master que entro a uno; db/31)
+            // a estudiantes y docentes no se les registra, edita ni da de baja: se dice lo que si.
+            bool deGrupo = !soloConsulta && (modoMaster || !AlcanceDeSesion.VeTodos);
             AgregarSeccion(fila, 0, "Bitácoras", soloConsulta
                 ? "Consultar y descargar en PDF las bitácoras de cada clase."
                 : "Consultar, corregir y descargar las bitácoras de cada clase.", soloConsulta
@@ -527,13 +659,21 @@ namespace DigLab
                 : "Consultar, corregir y descargar en PDF.", AbrirBitacoras);
             AgregarSeccion(fila, 1, "Estudiantes", soloConsulta
                 ? "Buscar estudiantes: su carrera, sus bitácoras y si su cuenta está de baja."
+                : deGrupo
+                ? "Buscar estudiantes, ver sus bitácoras y suspender su acceso en el grupo."
                 : "Buscar, registrar y editar estudiantes; ver sus bitácoras; dar de baja.", soloConsulta
                 ? "Buscar; ver su carrera y sus bitácoras."
+                : deGrupo
+                ? "Buscar y suspender en el grupo."
                 : "Buscar, registrar, editar y dar de baja.", AbrirAlumnos);
             AgregarSeccion(fila, 2, "Docentes", soloConsulta
                 ? "Buscar docentes; ver su horario, sus bitácoras y todo lo suyo."
+                : deGrupo
+                ? "Buscar docentes, enlazarlos con el SIIA y ver todo lo de cada uno."
                 : "Buscar, registrar y editar docentes y responsables; ver todo lo de cada uno.", soloConsulta
                 ? "Buscar; ver todo lo de cada uno."
+                : deGrupo
+                ? "Enlazar con el SIIA y ver todo lo suyo."
                 : "Docentes y responsables de laboratorio.", AbrirProfesores);
             AgregarSeccion(fila, 3, "Laboratorios", soloConsulta
                 ? "Ver cada laboratorio, cuánto se usa y su horario."
@@ -542,6 +682,274 @@ namespace DigLab
             // La misma para la administracion y para el encargado: la ventana solo lee.
             AgregarSeccion(fila, 5, "Estadísticas", "Asistencias y reportes de fallas por periodo.", null, AbrirEstadisticas);
             return fila;
+        }
+
+        /// <summary>
+        /// Las del master (pedido del 2026-11-23): solo lo de toda la escuela. Bitacoras,
+        /// Laboratorios y Horarios estan dentro de cada grupo («Entrar al grupo»).
+        /// </summary>
+        private Control CrearSeccionesMaster()
+        {
+            TableLayoutPanel fila = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 5,
+                RowCount = 1,
+                Margin = new Padding(0)
+            };
+            for (int i = 0; i < fila.ColumnCount; i++)
+            {
+                fila.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / fila.ColumnCount));
+            }
+
+            fila.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            // "Grupos" a secas: con cinco tarjetas, a 1366 "Grupos y administradores" no cabia.
+            AgregarSeccion(fila, 0, "Grupos", "Crear grupos, repartir los laboratorios y registrar a sus administradores.",
+                "Laboratorios y administradores.", AbrirGrupos);
+            AgregarSeccion(fila, 1, "Docentes", "Buscar, registrar y editar docentes y responsables; enlazarlos con el SIIA.",
+                "Docentes y su enlace con el SIIA.", AbrirProfesores);
+            AgregarSeccion(fila, 2, "Estudiantes", "Buscar, registrar y editar estudiantes; ver sus bitácoras y suspender su acceso.",
+                "Buscar, registrar y suspender.", AbrirAlumnos);
+            AgregarSeccion(fila, 3, "Estadísticas", "Asistencias y reportes de fallas de toda la escuela.", null, AbrirEstadisticas);
+            // Las versiones de DigLab y lo de las computadoras de toda la escuela (pedido del
+            // 2026-11-23: "las actualizaciones ya no seran desde ADMIN, sera desde el master").
+            AgregarSeccion(fila, 4, "Equipos y versiones", "Publicar la versión de DigLab, las memorias de emergencia y apagar equipos.",
+                "Versión de DigLab y equipos.", AbrirEquiposEscuela);
+            return fila;
+        }
+
+        private void AbrirEquiposEscuela()
+        {
+            DialogoEquiposEscuela.Mostrar(this);
+        }
+
+        private void AbrirGrupos()
+        {
+            DialogoGrupos.Mostrar(this);
+            ActualizarDatos();
+        }
+
+        /// <summary>
+        /// «Entrar al grupo» (o a los laboratorios sin grupo): las secciones de siempre, que solo
+        /// ven sus laboratorios, como sus administradores, y sin la cuadricula. Las ventanas que
+        /// estaban abiertas se cierran: veian otros laboratorios.
+        /// </summary>
+        private void EntrarAlGrupo(ResumenDeGrupo grupo)
+        {
+            if (grupo == null || !modoMaster)
+            {
+                return;
+            }
+
+            CerrarSecciones();
+            AlcanceDeSesion.EntrarAlGrupo(grupo.Id, grupo.Nombre, grupo.Laboratorios.Select(l => l.Id));
+            grupoAbierto = grupo;
+            // Se desliza desde la derecha, ya en el color del grupo: que se note que se entro.
+            ConTransicion(true, () =>
+            {
+                seccionesMaster.Visible = false;
+                seccionesNormales.Visible = true;
+                lblTituloPanel.Text = grupo.SinGrupo ? "Laboratorios sin grupo" : "Grupo «" + grupo.Nombre + "»";
+                lnkVolver.Visible = true;
+                PonerColorDeGrupo(grupo);
+                panelGrupos.MostrarGrupo(grupo);
+            });
+            ActualizarDatos();
+            LeerAlertas();
+        }
+
+        private void VolverALosGrupos()
+        {
+            CerrarSecciones();
+            AlcanceDeSesion.SalirDelGrupo();
+            grupoAbierto = null;
+            // El grupo se va a la derecha y vuelve el panel del master, en su verde.
+            ConTransicion(false, () =>
+            {
+                seccionesNormales.Visible = false;
+                seccionesMaster.Visible = true;
+                lblTituloPanel.Text = "Los grupos";
+                lnkVolver.Visible = false;
+                PonerColorDeGrupo(null);
+                RefrescarGrupos();
+            });
+            ActualizarDatos();
+            LeerAlertas();
+        }
+
+        /// <summary>
+        /// Dentro de un grupo, todo en su color (2026-11-23: "distinguir interfaces"): la franja del
+        /// titulo, con su nombre en blanco y «Volver a los grupos», y las tarjetas de las secciones.
+        /// Con null, como el panel del master: blanco y verde.
+        /// </summary>
+        private void PonerColorDeGrupo(ResumenDeGrupo grupo)
+        {
+            bool dentro = grupo != null;
+            Color color = dentro ? ColoresDeGrupo.De(grupo.Id) : EstiloHorarios.VerdeTeschi;
+            Control franja = lblTituloPanel.Parent;
+            raizPanel.RowStyles[2].Height = dentro ? 62F : 46F;
+            franja.BackColor = dentro ? color : Color.White;
+            lblTituloPanel.Font = dentro ? fuenteTituloGrupo : fuenteTituloPanel;
+            lblTituloPanel.ForeColor = dentro ? Color.White : Color.DarkGreen;
+            lblEstado.ForeColor = dentro ? Color.FromArgb(236, 236, 236) : Color.FromArgb(110, 110, 110);
+            if (dentro)
+            {
+                BotonesApagados.PonerColores(lnkVolver, Color.White, Color.White);
+                lnkVolver.ForeColor = color;
+                lnkVolver.FlatAppearance.MouseOverBackColor = ColoresDeGrupo.Claro(color, 0.85f);
+                lnkVolver.FlatAppearance.MouseDownBackColor = ColoresDeGrupo.Claro(color, 0.7f);
+            }
+
+            foreach (TarjetaOpcion tarjeta in seccionesNormales.Controls.OfType<TarjetaOpcion>())
+            {
+                tarjeta.Acento = color;
+            }
+
+            acomodarTitulo?.Invoke();
+            PonerCabeceraDeGrupo(dentro ? (grupo.SinGrupo ? "Sin grupo" : grupo.Nombre) : null, dentro ? color : (Color?)null);
+        }
+
+        /// <summary>
+        /// Al entrar a un grupo o volver: lo de debajo de la cabecera se desliza (unos 300 ms). Se
+        /// fotografia como estaba y como queda (DrawToBitmap) y una capa encima mueve las dos fotos;
+        /// al terminar se quita y queda lo de verdad. Si algo falla, el cambio se hace sin animar.
+        /// </summary>
+        private void ConTransicion(bool entrando, Action cambiar)
+        {
+            Control zona = raizPanel;
+            int arriba = cabecera == null ? 0 : cabecera.Bottom + 1;
+            Rectangle area = new Rectangle(0, arriba, zona.ClientSize.Width, zona.ClientSize.Height - arriba);
+            if (!Visible || WindowState == FormWindowState.Minimized || area.Width < 100 || area.Height < 100)
+            {
+                cambiar();
+                return;
+            }
+
+            Bitmap antes = null;
+            Bitmap despues = null;
+            bool cambiado = false;
+            try
+            {
+                System.Diagnostics.Stopwatch reloj = System.Diagnostics.Stopwatch.StartNew();
+                antes = new Bitmap(zona.ClientSize.Width, zona.ClientSize.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                // Lo que se ve ahora, de la pantalla (unos milisegundos); si no se puede, dibujandolo.
+                try
+                {
+                    using (Graphics g = Graphics.FromImage(antes))
+                    {
+                        g.CopyFromScreen(zona.PointToScreen(Point.Empty), Point.Empty, zona.ClientSize);
+                    }
+                }
+                catch (Exception)
+                {
+                    zona.DrawToBitmap(antes, new Rectangle(Point.Empty, zona.ClientSize));
+                }
+
+                long msAntes = reloj.ElapsedMilliseconds;
+                cambiar();
+                cambiado = true;
+                zona.PerformLayout();
+                foreach (Control hijo in zona.Controls)
+                {
+                    hijo.PerformLayout();
+                }
+
+                despues = new Bitmap(zona.ClientSize.Width, zona.ClientSize.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                zona.DrawToBitmap(despues, new Rectangle(Point.Empty, zona.ClientSize));
+                Log.Info("Panel del master: transicion " + (entrando ? "al grupo" : "a los grupos") + ", fotos en " + msAntes + " + "
+                    + (reloj.ElapsedMilliseconds - msAntes) + " ms.");
+            }
+            catch (Exception ex)
+            {
+                Log.Aviso("Panel del master: sin animacion al cambiar de vista (" + ex.Message + ").");
+                antes?.Dispose();
+                despues?.Dispose();
+                if (!cambiado)
+                {
+                    cambiar();
+                }
+
+                return;
+            }
+
+            CapaDeTransicion capa = new CapaDeTransicion(antes, despues, area, entrando) { Bounds = area };
+            capa.Terminada += () =>
+            {
+                Controls.Remove(capa);
+                capa.Dispose();
+            };
+            Controls.Add(capa);
+            capa.BringToFront();
+            capa.Empezar();
+        }
+
+        private void CerrarSecciones()
+        {
+            foreach (Form ventana in ventanas.Values.Where(v => v != null && !v.IsDisposed).ToList())
+            {
+                ventana.Close();
+            }
+        }
+
+        /// <summary>Las tarjetas (o el grupo abierto) con lo ultimo leido: panorama, grupos, equipos y alertas.</summary>
+        private void RefrescarGrupos()
+        {
+            if (!modoMaster || panelGrupos == null)
+            {
+                return;
+            }
+
+            List<ResumenDeGrupo> resumenes = PanelGruposMaster.Armar(mapaGrupos, panelLaboratorios.Panorama, equiposPorLaboratorio, indicadores, alertas, Ahora());
+            if (grupoAbierto == null)
+            {
+                panelGrupos.MostrarGrupos(resumenes);
+            }
+            else
+            {
+                ResumenDeGrupo actual = resumenes.FirstOrDefault(r => r.Id == grupoAbierto.Id);
+                if (actual != null)
+                {
+                    grupoAbierto = actual;
+                }
+
+                panelGrupos.MostrarGrupo(grupoAbierto);
+            }
+        }
+
+        /// <summary>Para las tarjetas: los grupos y los equipos encendidos (en segundo plano). Si falla, se queda lo de antes.</summary>
+        private void LeerGrupos()
+        {
+            try
+            {
+                mapaGrupos = GruposDatos.Leer();
+            }
+            catch (Exception ex)
+            {
+                Log.Aviso("Panel del master: no se pudieron leer los grupos: " + ex.Message);
+            }
+
+            try
+            {
+                equiposPorLaboratorio = EquiposDatos.ResumenPorLaboratorio();
+            }
+            catch (Exception ex)
+            {
+                Log.Aviso("Panel del master: no se pudieron leer los equipos: " + ex.Message);
+            }
+
+            // Las bitacoras del ciclo y los docentes: cuentan mas, cada pocos minutos (F5, ya).
+            if (DateTime.UtcNow.Ticks >= System.Threading.Interlocked.Read(ref proximosIndicadores))
+            {
+                try
+                {
+                    indicadores = GruposDatos.LeerIndicadores();
+                    System.Threading.Interlocked.Exchange(ref proximosIndicadores, DateTime.UtcNow.AddMinutes(MinutosEntreIndicadores).Ticks);
+                }
+                catch (Exception ex)
+                {
+                    Log.Aviso("Panel del master: no se pudieron contar las bitacoras del ciclo: " + ex.Message);
+                }
+            }
         }
 
         /// <param name="corta">La que se pinta si la descripcion no cabe (TarjetaOpcion.DescripcionCorta); null si siempre cabe.</param>
@@ -564,11 +972,18 @@ namespace DigLab
             Label titulo = new Label
             {
                 AutoSize = true,
-                Font = new DrawingFont("Century Gothic", 13F, FontStyle.Bold),
+                Font = fuenteTituloPanel,
                 ForeColor = Color.DarkGreen,
                 Location = new Point(0, 12),
-                Text = "Los laboratorios ahora"
+                Text = modoMaster ? "Los grupos" : "Los laboratorios ahora"
             };
+            lblTituloPanel = titulo;
+
+            // Dentro de un grupo, para volver al panel del master.
+            // Un boton y no un enlace: se ve mejor y se pulsa tambien por voz.
+            lnkVolver = EstiloHorarios.CrearBoton("◀ Volver a los grupos", new Point(250, 6), new Size(220, 34));
+            lnkVolver.Visible = false;
+            lnkVolver.Click += (s, e) => VolverALosGrupos();
 
             lblEstado = new Label
             {
@@ -599,8 +1014,11 @@ namespace DigLab
                 Text = ""
             };
             lnkAcceso.LinkClicked += (s, e) => CambiarAcceso();
+            // El master cambia la forma general en Ajustes, no aqui.
+            lnkAcceso.Visible = !modoMaster;
 
             panel.Controls.Add(titulo);
+            panel.Controls.Add(lnkVolver);
             panel.Controls.Add(lnkAcceso);
             panel.Controls.Add(lblEstado);
             // El estado, del ancho de lo que dice (hasta 560): con 560 fijos, a 1366 la
@@ -610,12 +1028,29 @@ namespace DigLab
             {
                 int pide = TextRenderer.MeasureText(lblEstado.Text ?? "", lblEstado.Font).Width + 8;
                 lblEstado.Width = Math.Max(160, Math.Min(560, pide));
-                lblEstado.Location = new Point(panel.ClientSize.Width - lblEstado.Width, 16);
+                int alto = panel.ClientSize.Height;
+                if (lnkVolver.Visible)
+                {
+                    // Dentro de un grupo, la franja de su color: «Volver» a la izquierda y el nombre.
+                    lnkVolver.Location = new Point(14, (alto - lnkVolver.Height) / 2);
+                    titulo.Location = new Point(lnkVolver.Right + 20, (alto - titulo.Height) / 2);
+                    lblEstado.Location = new Point(panel.ClientSize.Width - lblEstado.Width - 16, (alto - lblEstado.Height) / 2);
+                }
+                else
+                {
+                    titulo.Location = new Point(0, 12);
+                    lblEstado.Location = new Point(panel.ClientSize.Width - lblEstado.Width, 16);
+                }
+
                 lnkAcceso.Location = new Point(titulo.Right + 24, 16);
                 lnkAcceso.Width = Math.Max(120, lblEstado.Left - 16 - lnkAcceso.Left);
             };
+            acomodarTitulo = acomodar;
+            lnkVolver.VisibleChanged += (s, e) => acomodar();
             panel.Resize += (s, e) => acomodar();
             lblEstado.TextChanged += (s, e) => acomodar();
+            // Con el tamano ya nuevo (TextChanged llega antes de que el titulo crezca).
+            titulo.SizeChanged += (s, e) => acomodar();
             return panel;
         }
 
@@ -980,6 +1415,8 @@ namespace DigLab
         {
             if (keyData == Keys.F5)
             {
+                // Tambien las bitacoras del ciclo del panel del master, sin esperar.
+                System.Threading.Interlocked.Exchange(ref proximosIndicadores, 0);
                 ActualizarDatos();
                 LeerAlertas();
                 return true;
@@ -1079,6 +1516,8 @@ namespace DigLab
 
                             MostrarAlertas();
                             AvisarNuevas();
+                            // Las tarjetas de los grupos dicen cuantas alertas tiene cada uno.
+                            RefrescarGrupos();
                         }));
                     }
                     catch (InvalidOperationException)
@@ -1322,7 +1761,17 @@ namespace DigLab
             actualizando = true;
             versionColores = ColoresProfesor.Version;
             // Con "Los docentes no ven los codigos", tambien el de cada clase (para darselo al grupo).
-            Task.Run(() => new HorariosDatos().PanoramaDelDia(null, true))
+            bool conGrupos = modoMaster;
+            Task.Run(() =>
+                {
+                    PanoramaLaboratorios panorama = new HorariosDatos().PanoramaDelDia(null, true);
+                    if (conGrupos)
+                    {
+                        LeerGrupos();
+                    }
+
+                    return panorama;
+                })
                 .ContinueWith(tarea =>
                 {
                     try
@@ -1376,6 +1825,12 @@ namespace DigLab
                         : "No se pudo leer la agenda desde las " + sinConexionDesde.Value.ToString("HH:mm") + ": " + AvisoDeFalloAdmin.Causa(error))
                     + ". Se reintenta cada " + SegundosEntreActualizaciones + " s; lo que ves puede no estar al día.");
                 lblEstado.Text = "Último intento a las " + Ahora().ToString("HH:mm") + (sinRed ? " (sin conexión)" : " (con error)");
+                if (panelGrupos != null)
+                {
+                    panelGrupos.Avisar(sinRed ? "Sin conexión con el servidor desde las " + sinConexionDesde.Value.ToString("HH:mm") + ": lo que ves puede no estar al día."
+                        : "No se pudo leer el día: " + AvisoDeFalloAdmin.Causa(error));
+                }
+
                 return;
             }
 
@@ -1397,6 +1852,12 @@ namespace DigLab
 
             MostrarAcceso(panorama);
             panelLaboratorios.Mostrar(panorama);
+            if (panelGrupos != null)
+            {
+                panelGrupos.Avisar("");
+                RefrescarGrupos();
+            }
+
             ActualizarReloj();
             // Que es la hora del servidor y cada cuanto se renueva, en su ayuda (CrearTituloPanel).
             lblEstado.Text = "Actualizado a las " + Ahora().ToString("HH:mm");

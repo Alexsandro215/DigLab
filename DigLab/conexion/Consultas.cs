@@ -345,6 +345,15 @@ namespace DigLab.conexion
                     // Administrador real (fase 6): antes era ADMINISTRADOR/123 en Login.cs.
                     Datos_User.TipoUsuario = tipoUsuarioId;
                     Datos_User.SetUser(numeroIdentificador);
+                    // Su grupo de laboratorios (db/31): si no se puede leer, no se entra.
+                    string sinGrupo = AlcanceDeSesion.Cargar(numeroIdentificador);
+                    if (sinGrupo != null)
+                    {
+                        Datos_User.Limpiar();
+                        MessageBox.Show(sinGrupo, "Iniciar sesión", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return false;
+                    }
+
                     principal = new PrincipalAdministrador();
                     break;
 
@@ -1372,7 +1381,11 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                                     HoraSalida = HorariosDatos.HoraLegible(reader["hora_salida"]),
                                     GruposId = reader["GrupoNombre"].ToString(), // Nombre del grupo
                                     MateriasId = reader["MateriaNombre"].ToString(), // Nombre de la materia
-                                    HoraRegistro = DateTime.Parse(reader["hora_registro"].ToString()).ToString("yyyy-MM-dd")
+                                    // Sin pasar por texto: DateTime.Parse de un ToString dependia de como
+                                    // escribe Windows la hora ("p. m.") y fallaba con la columna vacia.
+                                    HoraRegistro = reader["hora_registro"] == DBNull.Value ? ""
+                                        : Convert.ToDateTime(reader["hora_registro"], System.Globalization.CultureInfo.InvariantCulture)
+                                            .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
                                 };
 
                                 return datosPdf;

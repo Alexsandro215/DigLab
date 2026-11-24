@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -46,7 +46,8 @@ namespace DigLab
     internal sealed class VentanaEstadisticas : PantallaAdmin
     {
         private const string Titulo = "Estadísticas";
-        private const string Subtitulo = "Arriba, las cifras generales del periodo en todo el TESCHI; abajo, cada apartado con sus filtros. F5 actualiza.";
+        // Dentro de un grupo de laboratorios (db/31), sus cifras: las de sus laboratorios.
+        private static string Subtitulo { get { return "Arriba, las cifras generales del periodo en " + Infraestructura.AlcanceDeSesion.DondeSeCuenta + "; abajo, cada apartado con sus filtros. F5 actualiza."; } }
         private const string AyudaGeneral = "Es de todo el TESCHI en el periodo: no cambia con los filtros de los apartados de abajo.";
         private const string TextoLeyendo = "Leyendo las estadísticas...";
         private const string TextoCalculando = "Calculando...";
@@ -249,6 +250,7 @@ namespace DigLab
             };
             tabs.DrawItem += DibujarPestana;
             tabs.SelectedIndexChanged += (s, e) => PestanaCambiada();
+            Infraestructura.Animaciones.DeslizarPestanas(tabs);
             Controls.Add(tabs);
 
             Pagina estudiantes = NuevaPagina(PestanaEstadisticas.Estudiantes, "Estudiantes", true);

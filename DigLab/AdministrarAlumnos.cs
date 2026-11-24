@@ -42,6 +42,11 @@ namespace DigLab
         // "Dar de baja" ni "Datos personales" (no se
         // crean); el doble clic abre sus bitacoras.
         private readonly bool soloConsulta = Permisos.SoloConsulta;
+        // Un administrador de un grupo de laboratorios (o el master dentro de uno, db/31) solo
+        // suspende a los estudiantes (pedido del 2026-11-23: "solo pueden suspenderlos; usamos
+        // el SIIA, no hay necesidad de editar perfiles"): sin registrar, editar, dar de baja ni
+        // datos personales. Eso queda a la administracion general.
+        private readonly bool edita = !Permisos.SoloConsulta && AlcanceDeSesion.VeTodos;
 
         private readonly TextBox txtBuscar;
         private readonly ComboBox cboCarrera;
@@ -74,7 +79,7 @@ namespace DigLab
                       + (conSiia ? " Las cuentas se crean solas cuando el estudiante entra con el SIIA." : "")), new Size(1400, 700))
         {
             estudiantesConSiia = conSiia;
-            if (!soloConsulta && !estudiantesConSiia)
+            if (edita && !estudiantesConSiia)
             {
                 BotonPrincipalArriba("Registrar estudiante", 200).Click += (s, e) => NuevoAlumno();
             }
@@ -98,14 +103,19 @@ namespace DigLab
                 // Derechos ARCO de quien este elegido: entregarle sus datos o, con la
                 // cuenta de baja, anonimizarla (DerechosArco). Arriba, junto a los
                 // filtros: abajo ya no caben mas botones con las lineas de estado.
-                btnDatosPersonales = EstiloHorarios.CrearBoton("Datos personales...", new Point(ClientSize.Width - Margen - 200, 104), new Size(200, 40));
-                btnDatosPersonales.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-                btnDatosPersonales.Click += (s, e) => DatosPersonales();
-                ayuda.SetToolTip(btnDatosPersonales, "De la persona elegida: exportar sus datos o, si su cuenta está de baja, anonimizarla (derechos ARCO).");
-                Controls.Add(btnDatosPersonales);
+                int derecha = ClientSize.Width - Margen;
+                if (edita)
+                {
+                    btnDatosPersonales = EstiloHorarios.CrearBoton("Datos personales...", new Point(derecha - 200, 104), new Size(200, 40));
+                    btnDatosPersonales.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                    btnDatosPersonales.Click += (s, e) => DatosPersonales();
+                    ayuda.SetToolTip(btnDatosPersonales, "De la persona elegida: exportar sus datos o, si su cuenta está de baja, anonimizarla (derechos ARCO).");
+                    Controls.Add(btnDatosPersonales);
+                    derecha = btnDatosPersonales.Left - 10;
+                }
 
                 // Junto a el, por lo mismo. Sale solo con db/27 (Recargar).
-                btnSuspender = EstiloHorarios.CrearBoton("Suspender acceso...", new Point(btnDatosPersonales.Left - 10 - 180, 104), new Size(180, 40));
+                btnSuspender = EstiloHorarios.CrearBoton("Suspender acceso...", new Point(derecha - 180, 104), new Size(180, 40));
                 btnSuspender.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 btnSuspender.Visible = false;
                 btnSuspender.Click += (s, e) => CambiarSuspensionSeleccionado();
@@ -149,8 +159,8 @@ namespace DigLab
             cerrar.Click += (s, e) => Close();
             CancelButton = cerrar;
             SeparacionAbajo(20);
-            // Solo consulta: quedan "Ver sus bitacoras" y "Cerrar".
-            if (!soloConsulta)
+            // Solo consulta: quedan "Ver sus bitacoras" y "Cerrar"; en un grupo, tambien "Suspender".
+            if (edita)
             {
                 btnBaja = BotonAbajo("Dar de baja", 150);
                 btnBaja.Click += (s, e) => CambiarEstadoSeleccionado();
@@ -163,7 +173,7 @@ namespace DigLab
             btnBitacoras = BotonAbajo("Ver sus bitácoras", 170);
             btnBitacoras.Click += (s, e) => VerBitacorasSeleccionado();
             ayuda.SetToolTip(btnBitacoras, "Cada bitácora que registró, con su clase, el equipo y lo que reportó.");
-            if (!soloConsulta)
+            if (edita)
             {
                 btnEditar = BotonAbajo("Editar", 110);
                 btnEditar.Click += (s, e) => EditarSeleccionado();
@@ -317,7 +327,7 @@ namespace DigLab
             // Sin la migracion 08 no hay bajas: se ve a todos y no se da de baja a nadie.
             // En solo consulta no hay "Dar de baja": la nota no le dice nada.
             cboMostrar.Enabled = datos.BajasDisponibles;
-            NotaFija = soloConsulta || datos.BajasDisponibles ? "" : "Para dar de baja falta aplicar la migración 08 en la base.";
+            NotaFija = !edita || datos.BajasDisponibles ? "" : "Para dar de baja falta aplicar la migración 08 en la base.";
 
             // Con db/27: el boton y el filtro. Sin ella, la pantalla queda como antes.
             if (btnSuspender != null)
@@ -490,6 +500,13 @@ namespace DigLab
 
             AlumnoInfo alumno = Seleccionado<AlumnoInfo>();
             btnBitacoras.Enabled = alumno != null;
+            if (btnSuspender != null)
+            {
+                // Una cuenta de baja ya no entra: no hay nada que suspender. (En un grupo es lo unico que se cambia.)
+                btnSuspender.Enabled = alumno != null && alumno.Activo && datos.SuspensionesDisponibles;
+                btnSuspender.Text = alumno != null && alumno.Suspendida ? "Quitar suspensión..." : "Suspender acceso...";
+            }
+
             if (btnEditar == null)
             {
                 return;
@@ -501,15 +518,12 @@ namespace DigLab
             btnBaja.Enabled = alumno != null && datos.BajasDisponibles && !anonimizada;
             btnBaja.Text = alumno != null && !alumno.Activo ? "Reactivar" : "Dar de baja";
             btnDatosPersonales.Enabled = alumno != null;
-            // Una cuenta de baja ya no entra: no hay nada que suspender.
-            btnSuspender.Enabled = alumno != null && alumno.Activo && datos.SuspensionesDisponibles;
-            btnSuspender.Text = alumno != null && alumno.Suspendida ? "Quitar suspensión..." : "Suspender acceso...";
         }
 
         protected override void AlDobleClic()
         {
-            // En solo consulta no se edita: el doble clic (y Enter) abre sus bitacoras.
-            if (soloConsulta)
+            // En solo consulta (o en un grupo) no se edita: el doble clic (y Enter) abre sus bitacoras.
+            if (!edita)
             {
                 VerBitacorasSeleccionado();
                 return;

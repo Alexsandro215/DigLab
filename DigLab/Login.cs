@@ -34,6 +34,8 @@ namespace DigLab
             // Texto guia (gris, tambien con el cursor dentro); el del usuario lo pone
             // ActualizarSubtitulo, segun el equipo.
             EstiloHorarios.PonerTextoGuia(txtPassword, "Tu contraseña");
+            // Que otro programa no lea la contrasena ni el NIP mientras se escriben (auditoria).
+            Infraestructura.ProtectorDeContrasena.Proteger(txtPassword);
             // La misma caja pide despues el NIP: solo entonces acepta solo cifras.
             CajaNip.SoloCifras(txtPassword, () => enPasoNip);
             txtUsuario.MaxLength = ReglasCuenta.LargoMaximoUsuario;
@@ -310,7 +312,8 @@ namespace DigLab
         /// <summary>Cada minuto, sin congelar: hay una version publicada mas nueva que esta?</summary>
         private void RevisarVersion()
         {
-            if (revisandoVersion || btnActualizar == null || IsDisposed)
+            // Oculto (hay una sesion abierta encima) no hace falta: el equipo no esta libre.
+            if (revisandoVersion || btnActualizar == null || IsDisposed || !Visible)
             {
                 return;
             }
@@ -610,6 +613,15 @@ namespace DigLab
                 temporizadorSiia.Stop();
                 temporizadorSiia.Dispose();
                 temporizadorSiia = null;
+            }
+
+            // Encendido, un Timer mantiene viva su ventana: sin esto, cada Login cerrado (uno por
+            // sesion; AppContexto abre otro) se quedaba en memoria revisando la version cada minuto.
+            if (temporizadorVersion != null)
+            {
+                temporizadorVersion.Stop();
+                temporizadorVersion.Dispose();
+                temporizadorVersion = null;
             }
 
             base.OnFormClosed(e);

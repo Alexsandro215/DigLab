@@ -572,7 +572,7 @@ namespace DigLab.conexion
                 LEFT JOIN grupos g         ON g.idgrupos = ca.grupos_idgrupos
                 LEFT JOIN laboratorios l   ON l.idlaboratorios = ca.laboratorios_idlaboratorios
                 LEFT JOIN registros_bitacoras rb ON rb.fk_codigo_accesos = ca.idcodigos_accesos
-                WHERE @Profesor = 0 OR ca.usuarios_idusuarios = @Profesor
+                WHERE (@Profesor = 0 OR ca.usuarios_idusuarios = @Profesor)" + AlcanceDeSesion.CondicionSql("ca.laboratorios_idlaboratorios") + @"
                 GROUP BY ca.idcodigos_accesos, ca.fecha, ca.hora_registro, ca.hora_entrada, ca.hora_salida, ca.codigo,
                          m.nombre_materia, g.nombre_grupo, prof.numero_identificador,
                          prof.nombre, prof.apellido_paterno, prof.apellido_materno, l.nombre_laboratorio,

@@ -770,10 +770,22 @@ namespace DigLab.conexion
         // Clases
         // ---------------------------------------------------------------------
 
-        public List<ClaseInfo> ObtenerClases(bool soloActivas)
+        /// <param name="soloDelGrupo">
+        /// En un grupo de laboratorios (db/31): solo las que tienen horas en sus laboratorios, o
+        /// ninguna todavia (una recien creada). La pestana Clases; para dar una sesion extra se
+        /// pueden elegir todas (un laboratorio prestado recibe clases de otro grupo).
+        /// </param>
+        public List<ClaseInfo> ObtenerClases(bool soloActivas, bool soloDelGrupo = false)
         {
-            return LeerClases((soloActivas ? " WHERE c.activa = 1" : "")
-                + " ORDER BY c.activa DESC, m.nombre_materia, g.nombre_grupo", null);
+            string labs = soloDelGrupo ? AlcanceDeSesion.LaboratoriosSql : null;
+            string delGrupo = labs == null ? ""
+                : "(EXISTS (SELECT 1 FROM horarios hg WHERE hg.clases_idclases = c.idclases AND hg.laboratorios_idlaboratorios IN (" + labs + "))"
+                  + " OR NOT EXISTS (SELECT 1 FROM horarios hg WHERE hg.clases_idclases = c.idclases))";
+            string condicion = soloActivas && delGrupo.Length > 0 ? " WHERE c.activa = 1 AND " + delGrupo
+                : soloActivas ? " WHERE c.activa = 1"
+                : delGrupo.Length > 0 ? " WHERE " + delGrupo
+                : "";
+            return LeerClases(condicion + " ORDER BY c.activa DESC, m.nombre_materia, g.nombre_grupo", null);
         }
 
         public List<ClaseInfo> ObtenerClasesDeProfesor(int idProfesor)
@@ -967,9 +979,16 @@ namespace DigLab.conexion
             {
                 while (reader.Read())
                 {
+                    int id = Convert.ToInt32(reader["idlaboratorios"]);
+                    // Un administrador de un grupo solo ve los de su grupo (db/31).
+                    if (!AlcanceDeSesion.Ve(id))
+                    {
+                        continue;
+                    }
+
                     lista.Add(new OpcionCombo
                     {
-                        Id = Convert.ToInt32(reader["idlaboratorios"]),
+                        Id = id,
                         Texto = reader["nombre_laboratorio"].ToString()
                     });
                 }
@@ -4525,7 +4544,8 @@ namespace DigLab.conexion
 
                 panorama.Fecha = (fecha ?? panorama.AhoraServidor).Date;
                 panorama.Laboratorios = LeerLaboratorios(conexion);
-                panorama.Agenda = LeerAgenda(conexion, null, panorama.Fecha);
+                // Solo los laboratorios de su grupo (db/31): tambien las alertas salen de aqui.
+                panorama.Agenda = AlcanceDeSesion.Filtrar(LeerAgenda(conexion, null, panorama.Fecha), s => s.LaboratorioId);
                 panorama.OrdenDeProfesores = LeerOrdenDeProfesores(conexion);
                 panorama.ColoresElegidos = LeerColoresElegidos(conexion);
                 panorama.ConModos = Esquema.ModoDeAcceso(conexion);
@@ -5015,6 +5035,19 @@ namespace DigLab.conexion
             }
 
             calendario.Clases = calendario.Clases.OrderBy(c => c.LaboratorioId).ThenBy(c => c.Fecha).ThenBy(c => c.Inicio).ToList();
+
+            // Un administrador de un grupo (o el master dentro de uno) solo ve los de su grupo
+            // (db/31): Faltas, Alertas y Estadisticas salen de aqui.
+            if (!AlcanceDeSesion.VeTodos)
+            {
+                calendario.Clases = AlcanceDeSesion.Filtrar(calendario.Clases, c => c.LaboratorioId);
+                calendario.Otras = AlcanceDeSesion.Filtrar(calendario.Otras, s => s.LaboratorioId);
+                foreach (int fuera in calendario.Laboratorios.Keys.Where(id => !AlcanceDeSesion.Ve(id)).ToList())
+                {
+                    calendario.Laboratorios.Remove(fuera);
+                }
+            }
+
             return calendario;
         }
 

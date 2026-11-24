@@ -119,6 +119,13 @@ namespace DigLab.conexion
         public ResultadoBaja DarDeBajaElHorarioActual(int idAdministrador)
         {
             Permisos.Exigir("Dar de baja el horario actual");
+            // Sin boton desde 2026-11-12, y pensada para toda la escuela: en un grupo de
+            // laboratorios (db/31) no se da de baja nada.
+            if (!AlcanceDeSesion.VeTodos)
+            {
+                throw new ErrorDeDatos("En un grupo de laboratorios el horario se cambia aplicando otro en Próximo ciclo.");
+            }
+
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlTransaction transaccion = conexion.BeginTransaction())
             {
@@ -285,7 +292,7 @@ namespace DigLab.conexion
                        cc.idcarga
                 FROM ciclo_cargas cc
                 INNER JOIN horas_por_asignar p ON p.clases_idclases = cc.clase_origen AND p.estado = 'pendiente' AND p.minutos > 0
-                WHERE cc.idciclo = @C AND cc.quitada = 0
+                WHERE cc.idciclo = @C AND cc.quitada = 0" + FranjaDelGrupo("p.laboratorio_id") + @"
                   AND (p.desde <= @Dia OR (p.desde <= CURDATE() AND NOT EXISTS (
                         SELECT 1 FROM ciclo_franjas f
                          WHERE f.idcarga = cc.idcarga AND f.laboratorio = p.laboratorio_id AND f.dia_semana = p.dia_semana
@@ -439,7 +446,7 @@ namespace DigLab.conexion
                                      AND " + VigenciaFranjas.SeDa(Esquema.VigenciaDeFranjas(conexion, transaccion), "y.fecha", "h", "k") + @"
                 INNER JOIN materias m ON m.id_materia = k.materias_id_materia
                 INNER JOIN grupos g   ON g.idgrupos = k.grupos_idgrupos
-                WHERE x.tipo = 'extra' AND x.fecha > @Hoy AND c.vigente_desde <= @Hoy AND c.vigente_hasta >= @Hoy
+                WHERE x.tipo = 'extra' AND x.fecha > @Hoy AND c.vigente_desde <= @Hoy AND c.vigente_hasta >= @Hoy" + ClaseDelGrupo("c") + @"
                   AND NOT EXISTS (SELECT 1 FROM codigos_accesos s WHERE s.horario_excepciones_id = x.idhorario_excepciones)
                 ORDER BY y.fecha, m.nombre_materia, g.nombre_grupo", conexion, transaccion))
             {
@@ -471,7 +478,8 @@ namespace DigLab.conexion
             activas = 0;
             List<int> deHoy = new List<int>();
             using (MySqlCommand comando = new MySqlCommand(
-                "SELECT c.idclases, c.activa FROM clases c WHERE c.vigente_desde = @Hoy AND c.vigente_hasta >= @Hoy ORDER BY c.idclases" + (bloquear ? " FOR UPDATE" : ""), conexion, transaccion))
+                "SELECT c.idclases, c.activa FROM clases c WHERE c.vigente_desde = @Hoy AND c.vigente_hasta >= @Hoy" + ClaseDelGrupo("c")
+                + " ORDER BY c.idclases" + (bloquear ? " FOR UPDATE" : ""), conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Hoy", hoy.Date);
                 using (MySqlDataReader reader = comando.ExecuteReader())
@@ -598,7 +606,7 @@ namespace DigLab.conexion
                 comando.Parameters.AddWithValue("@Hoy", hoy.Date);
                 comando.CommandText = @"
                     SELECT cp.idciclo, cp.nombre FROM ciclos_preliminares cp
-                     WHERE cp.estado = 'publicado' AND cp.desde <= @Hoy AND cp.hasta >= @Hoy
+                     WHERE cp.estado = 'publicado' AND cp.desde <= @Hoy AND cp.hasta >= @Hoy" + AlcanceDeSesion.PlantillasSql("cp") + @"
                        AND EXISTS (SELECT 1 FROM ciclo_cargas cc WHERE cc.idciclo = cp.idciclo AND cc.clase_publicada IN (" + Lista(comando, "a", cambian) + @"))
                      ORDER BY cp.idciclo FOR UPDATE";
                 using (MySqlDataReader reader = comando.ExecuteReader())
@@ -632,7 +640,7 @@ namespace DigLab.conexion
                 string clases = Lista(comando, "v", seQuitan);
                 comando.CommandText = @"
                     SELECT cp.idciclo FROM ciclos_preliminares cp
-                     WHERE cp.estado = 'publicado' AND cp.desde <= @Hoy AND cp.hasta >= @Hoy
+                     WHERE cp.estado = 'publicado' AND cp.desde <= @Hoy AND cp.hasta >= @Hoy" + AlcanceDeSesion.PlantillasSql("cp") + @"
                        AND EXISTS (SELECT 1 FROM ciclo_cargas cc WHERE cc.idciclo = cp.idciclo AND cc.clase_publicada IN (" + clases + @"))
                        AND NOT EXISTS (SELECT 1 FROM ciclo_cargas cc WHERE cc.idciclo = cp.idciclo AND cc.clase_publicada IS NOT NULL AND cc.clase_publicada NOT IN (" + clases + @"))";
                 using (MySqlDataReader reader = comando.ExecuteReader())
@@ -712,7 +720,8 @@ namespace DigLab.conexion
         private static void CerrarElUltimoAplicado(MySqlConnection conexion, MySqlTransaction transaccion, DateTime hoy, int idAdministrador)
         {
             object ultimoAplicado = ValorEnLaBase(conexion, transaccion,
-                "SELECT idciclo FROM ciclos_preliminares WHERE estado = 'publicado' AND desde <= @Hoy ORDER BY desde DESC, idciclo DESC LIMIT 1",
+                "SELECT idciclo FROM ciclos_preliminares WHERE estado = 'publicado' AND desde <= @Hoy" + AlcanceDeSesion.PlantillasSql("")
+                + " ORDER BY desde DESC, idciclo DESC LIMIT 1",
                 c => c.Parameters.AddWithValue("@Hoy", hoy.Date));
             if (ultimoAplicado == null)
             {

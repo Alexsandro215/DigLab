@@ -508,7 +508,9 @@ namespace DigLab.conexion
                     return situacion;
                 }
 
-                List<CicloPreliminar> todas = LeerCiclos(conexion, null, "", null);
+                // En un grupo de laboratorios, solo las de ese grupo (db/31): cada grupo tiene su
+                // horario en preparacion y sus aplicadas.
+                List<CicloPreliminar> todas = LeerCiclos(conexion, null, AlcanceDeSesion.PlantillasDelGrupo ? "WHERE 1 = 1" + AlcanceDeSesion.PlantillasSql("cp") : "", null);
                 MarcarCortadas(todas);
                 MarcarSinClasesHoy(conexion, todas, situacion.Hoy);
                 situacion.Borrador = Permisos.SoloConsulta ? null : todas.FirstOrDefault(c => c.EnPreparacion);
@@ -721,6 +723,12 @@ namespace DigLab.conexion
                 }
             }
 
+            // En un grupo de laboratorios, solo lo de sus laboratorios (es lo que se copia).
+            if (!AlcanceDeSesion.VeTodos)
+            {
+                filas = filas.Where(f => f.LaboratorioId.HasValue && AlcanceDeSesion.Ve(f.LaboratorioId.Value)).ToList();
+            }
+
             return filas;
         }
 
@@ -827,7 +835,8 @@ namespace DigLab.conexion
         {
             List<KeyValuePair<int, string>> nombres = new List<KeyValuePair<int, string>>();
             using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idciclo, nombre FROM ciclos_preliminares WHERE estado = @Estado AND idciclo <> @Excluir" + (bloquear ? " FOR UPDATE" : ""),
+                "SELECT idciclo, nombre FROM ciclos_preliminares WHERE estado = @Estado AND idciclo <> @Excluir" + AlcanceDeSesion.PlantillasSql("")
+                + (bloquear ? " FOR UPDATE" : ""),
                 conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Estado", EstadoEnBase(estado));
@@ -869,6 +878,8 @@ namespace DigLab.conexion
         public ResultadoEmpezar GuardarDia(string nombre, DateTime dia, ICollection<int> laboratorios, bool sinHorario, int idAdministrador)
         {
             Permisos.Exigir("Guardar el horario de un dia");
+            laboratorios = LaboratoriosParaCopiar(laboratorios);
+            sinHorario = sinHorario && AlcanceDeSesion.VeTodos;
             ExigirLaboratorios(laboratorios, sinHorario);
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlTransaction transaccion = conexion.BeginTransaction())
@@ -894,7 +905,7 @@ namespace DigLab.conexion
         {
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlCommand comando = new MySqlCommand(
-                "SELECT COUNT(*) FROM clases c WHERE c.activa = 1 AND @Dia BETWEEN c.vigente_desde AND c.vigente_hasta", conexion))
+                "SELECT COUNT(*) FROM clases c WHERE c.activa = 1 AND @Dia BETWEEN c.vigente_desde AND c.vigente_hasta" + ClaseDelGrupo("c"), conexion))
             {
                 comando.Parameters.AddWithValue("@Dia", dia.Date);
                 return Convert.ToInt32(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -917,9 +928,13 @@ namespace DigLab.conexion
                 throw new ArgumentNullException("fuente");
             }
 
+            // En un grupo de laboratorios, de un dia solo se copia lo de sus laboratorios: las
+            // clases sin horas en ninguno no son de ningun grupo.
+            ICollection<int> laboratoriosDelDia = LaboratoriosParaCopiar(fuente.Laboratorios);
+            bool sinHorarioDelDia = fuente.SinHorario && AlcanceDeSesion.VeTodos;
             if (fuente.Dia.HasValue)
             {
-                ExigirLaboratorios(fuente.Laboratorios, fuente.SinHorario);
+                ExigirLaboratorios(laboratoriosDelDia, sinHorarioDelDia);
             }
 
             using (MySqlConnection conexion = mconexion.GetConexion())
@@ -931,7 +946,7 @@ namespace DigLab.conexion
                 List<CicloPreliminar> estorban = new List<CicloPreliminar>();
                 using (MySqlCommand comando = new MySqlCommand(@"
                     SELECT idciclo, nombre, estado FROM ciclos_preliminares
-                     WHERE estado = 'borrador' OR (estado = 'publicado' AND desde > CURDATE())
+                     WHERE (estado = 'borrador' OR (estado = 'publicado' AND desde > CURDATE()))" + AlcanceDeSesion.PlantillasSql("") + @"
                      ORDER BY idciclo FOR UPDATE", conexion, transaccion))
                 using (MySqlDataReader reader = comando.ExecuteReader())
                 {
@@ -983,9 +998,11 @@ namespace DigLab.conexion
                 int idCiclo = InsertarCiclo(conexion, transaccion, nombre, EstadoConfiguracion.EnPreparacion, fuente.Dia, fuente.ConfiguracionId, idAdministrador);
                 if (fuente.Dia.HasValue)
                 {
-                    if (CopiarClases(conexion, transaccion, idCiclo, fuente.Dia.Value, null, fuente.Laboratorios, fuente.SinHorario) == 0)
+                    if (CopiarClases(conexion, transaccion, idCiclo, fuente.Dia.Value, null, laboratoriosDelDia, sinHorarioDelDia) == 0)
                     {
-                        throw new ErrorDeDatos(fuente.Laboratorios == null ? "Ese día no hay clases que copiar." : "Con esos laboratorios no hay clases que copiar ese día.");
+                        throw new ErrorDeDatos(fuente.Laboratorios != null ? "Con esos laboratorios no hay clases que copiar ese día."
+                            : laboratoriosDelDia != null ? "Ese día no hay clases que copiar en los laboratorios de este grupo."
+                            : "Ese día no hay clases que copiar.");
                     }
 
                     if (fuente.SoloClases)
@@ -1015,7 +1032,7 @@ namespace DigLab.conexion
                     + (estorban.Count > 0 ? ", en lugar del " + string.Join(",", estorban.Select(c => c.Id)) : "")
                     + (fuente.Dia.HasValue
                         ? (fuente.SoloClases ? ": las clases, sin horas, del " : ": copia de las clases del ") + fuente.Dia.Value.ToString("yyyy-MM-dd") + " en los laboratorios "
-                          + (fuente.Laboratorios == null ? "todos" : string.Join(",", fuente.Laboratorios)) + (fuente.SinHorario ? " y las sin horario" : "")
+                          + (laboratoriosDelDia == null ? "todos" : string.Join(",", laboratoriosDelDia)) + (sinHorarioDelDia ? " y las sin horario" : "")
                         : fuente.ConfiguracionId.HasValue ? (fuente.SoloClases ? ": las clases, sin horas, de la configuracion " : ": copia de la configuracion ")
                           + fuente.ConfiguracionId.Value + " (" + origenNombre + ")"
                         : ": en blanco")
@@ -1242,11 +1259,20 @@ namespace DigLab.conexion
         private static int InsertarCiclo(MySqlConnection conexion, MySqlTransaction transaccion, string nombre, EstadoConfiguracion estado,
             DateTime? copiadoDel, int? origen, int idAdministrador)
         {
+            // Con db/31, la plantilla es del grupo de la sesion (NULL: de los laboratorios sin grupo).
+            bool conGrupo = AlcanceDeSesion.ConPlantillasPorGrupo;
             using (MySqlCommand comando = new MySqlCommand(@"
-                INSERT INTO ciclos_preliminares (nombre, desde, hasta, copiado_del, origen_ciclo, estado, creado_por, creado_en, cambiado_en, cambiado_por)
-                VALUES (@Nombre, NULL, NULL, @Copiado, @Origen, @Estado, @Admin, NOW(), NOW(), @Admin);
+                INSERT INTO ciclos_preliminares (nombre, desde, hasta, copiado_del, origen_ciclo, estado, creado_por, creado_en, cambiado_en, cambiado_por"
+                + (conGrupo ? ", grupo_labs" : "") + @")
+                VALUES (@Nombre, NULL, NULL, @Copiado, @Origen, @Estado, @Admin, NOW(), NOW(), @Admin" + (conGrupo ? ", @GrupoLabs" : "") + @");
                 SELECT LAST_INSERT_ID();", conexion, transaccion))
             {
+                if (conGrupo)
+                {
+                    int? grupo = AlcanceDeSesion.Grupo;
+                    comando.Parameters.AddWithValue("@GrupoLabs", grupo.HasValue ? (object)grupo.Value : DBNull.Value);
+                }
+
                 comando.Parameters.AddWithValue("@Nombre", nombre);
                 comando.Parameters.AddWithValue("@Copiado", copiadoDel.HasValue ? (object)copiadoDel.Value.Date : DBNull.Value);
                 comando.Parameters.AddWithValue("@Origen", origen.HasValue ? (object)origen.Value : DBNull.Value);
@@ -1364,9 +1390,16 @@ namespace DigLab.conexion
         /// </param>
         private static void CopiarCiclo(MySqlConnection conexion, MySqlTransaction transaccion, int idOrigen, int idDestino, bool conHoras = true)
         {
+            // En un grupo de laboratorios (db/31) solo se copian las horas en sus laboratorios, y
+            // las clases que tienen alguna ahi o ninguna: una plantilla de antes de los grupos
+            // tiene horas en laboratorios que ahora son de otro.
+            string enElGrupo = FranjaDelGrupo("f.laboratorio");
+            string clasesDelGrupo = enElGrupo.Length == 0 ? ""
+                : " AND (NOT EXISTS (SELECT 1 FROM ciclo_franjas f WHERE f.idcarga = o.idcarga)"
+                  + " OR EXISTS (SELECT 1 FROM ciclo_franjas f WHERE f.idcarga = o.idcarga" + enElGrupo + "))";
             string horarioOrigen = conHoras
                 ? @"(SELECT GROUP_CONCAT(CONCAT(f.laboratorio, ':', f.dia_semana, ':', TIME_FORMAT(f.hora_inicio, '%H:%i'), '-', TIME_FORMAT(f.hora_fin, '%H:%i'))
-                               ORDER BY f.dia_semana, f.hora_inicio, f.laboratorio SEPARATOR ';') FROM ciclo_franjas f WHERE f.idcarga = o.idcarga)"
+                               ORDER BY f.dia_semana, f.hora_inicio, f.laboratorio SEPARATOR ';') FROM ciclo_franjas f WHERE f.idcarga = o.idcarga" + enElGrupo + ")"
                 : "NULL";
             using (MySqlCommand comando = new MySqlCommand(@"
                 INSERT INTO ciclo_cargas (idciclo, profesor, grupo, materia, quitada, clase_origen, profesor_origen, grupo_origen,
@@ -1374,12 +1407,12 @@ namespace DigLab.conexion
                 SELECT @Destino, o.profesor, o.grupo, o.materia, 0, COALESCE(o.clase_publicada, o.clase_origen), o.profesor, o.grupo, o.materia,
                        " + horarioOrigen + @",
                        o.idcarga
-                FROM ciclo_cargas o WHERE o.idciclo = @Origen AND o.quitada = 0 ORDER BY o.idcarga;"
+                FROM ciclo_cargas o WHERE o.idciclo = @Origen AND o.quitada = 0" + clasesDelGrupo + " ORDER BY o.idcarga;"
                 + (conHoras ? @"
                 INSERT INTO ciclo_franjas (idcarga, laboratorio, dia_semana, hora_inicio, hora_fin)
                 SELECT n.idcarga, f.laboratorio, f.dia_semana, f.hora_inicio, f.hora_fin
                 FROM ciclo_cargas n INNER JOIN ciclo_franjas f ON f.idcarga = n.carga_origen
-                WHERE n.idciclo = @Destino
+                WHERE n.idciclo = @Destino" + enElGrupo + @"
                 ORDER BY n.idcarga, f.idfranja;" : ""), conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Origen", idOrigen);
@@ -1461,8 +1494,9 @@ namespace DigLab.conexion
         /// <summary>El estado de la configuracion ('borrador', 'guardado' o 'publicado'), bloqueandola; null si no existe.</summary>
         private static string EstadoBloqueado(MySqlConnection conexion, MySqlTransaction transaccion, int idCiclo)
         {
+            // La de otro grupo de laboratorios (db/31) es como si no estuviera.
             using (MySqlCommand comando = new MySqlCommand(
-                "SELECT estado FROM ciclos_preliminares WHERE idciclo = @C FOR UPDATE", conexion, transaccion))
+                "SELECT estado FROM ciclos_preliminares WHERE idciclo = @C" + AlcanceDeSesion.PlantillasSql("") + " FOR UPDATE", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
                 object estado = comando.ExecuteScalar();
@@ -1855,6 +1889,13 @@ namespace DigLab.conexion
                 if (franja.Fin <= franja.Inicio)
                 {
                     throw new ErrorDeDatos("La hora de fin tiene que ser después de la de inicio.");
+                }
+
+                // En un grupo de laboratorios (db/31), solo en los suyos.
+                if (!AlcanceDeSesion.Ve(franja.LaboratorioId))
+                {
+                    throw new ErrorDeDatos((string.IsNullOrEmpty(franja.Laboratorio) ? "Ese laboratorio" : "«" + franja.Laboratorio + "»")
+                        + " no es de este grupo: aquí solo se ponen horas en sus laboratorios.");
                 }
             }
 
@@ -2379,7 +2420,7 @@ namespace DigLab.conexion
                 if (leido.Ciclo.Aplicada)
                 {
                     // Lo mismo que dice la lista: el dia en que la corto la aplicada siguiente.
-                    List<CicloPreliminar> aplicadas = LeerCiclos(conexion, null, "WHERE cp.estado = 'publicado'", null);
+                    List<CicloPreliminar> aplicadas = LeerCiclos(conexion, null, "WHERE cp.estado = 'publicado'" + AlcanceDeSesion.PlantillasSql("cp"), null);
                     MarcarCortadas(aplicadas);
                     leido.Ciclo.CortadaEl = aplicadas.Where(c => c.Id == idCiclo).Select(c => c.CortadaEl).FirstOrDefault();
                 }
@@ -2403,7 +2444,9 @@ namespace DigLab.conexion
                 ConLaboratoriosDesactivables = Esquema.LaboratoriosDesactivables(conexion, transaccion),
                 Fechas = fechas
             };
-            leido.Ciclo = LeerCiclos(conexion, transaccion, "WHERE cp.idciclo = @C", c => c.Parameters.AddWithValue("@C", idCiclo)).FirstOrDefault();
+            // En un grupo de laboratorios, solo las suyas (db/31).
+            leido.Ciclo = LeerCiclos(conexion, transaccion, "WHERE cp.idciclo = @C" + AlcanceDeSesion.PlantillasSql("cp"),
+                c => c.Parameters.AddWithValue("@C", idCiclo)).FirstOrDefault();
             if (leido.Ciclo == null)
             {
                 throw new ErrorDeDatos("Esa plantilla ya no está: vuelve a entrar a la pestaña.");
@@ -2567,8 +2610,10 @@ namespace DigLab.conexion
                 // horario de ahora y tambien valen en esas fechas (db/20: solo sus
                 // franjas que se dan algun dia de ellas). Con "Ahora mismo", las que
                 // empezaron hoy no: se sustituyen.
+                // En un grupo de laboratorios, tambien las de otros grupos: siguen como estan.
                 leido.YaProgramadas = LeerFranjasReales(conexion, transaccion,
-                    "c.activa = 1 AND c.vigente_desde > " + (fechas.EmpiezaAhora ? "@Desde" : "@Fin") + " AND c.vigente_desde <= @Hasta AND c.vigente_hasta >= @Desde AND "
+                    "c.activa = 1 AND (c.vigente_desde > " + (fechas.EmpiezaAhora ? "@Desde" : "@Fin") + OClaseDeOtroGrupo("c")
+                    + ") AND c.vigente_desde <= @Hasta AND c.vigente_hasta >= @Desde AND "
                     + VigenciaFranjas.SeCruzaCon(Esquema.VigenciaDeFranjas(conexion, transaccion), "@Desde", "@Hasta"), c =>
                     {
                         c.Parameters.AddWithValue("@Desde", fechas.Desde.Date);

@@ -34,6 +34,7 @@ namespace DigLab
         private static readonly Color Naranja = Color.FromArgb(190, 85, 0);
         private static readonly Color FondoSinKiosco = Color.FromArgb(255, 240, 214);
         private static readonly Color FondoConKiosco = Color.FromArgb(232, 245, 236);
+        private static readonly Color FondoAlTerminar = Color.FromArgb(243, 244, 246);
 
         private readonly List<LaboratorioInfo> laboratorios;
         private readonly bool soloConsulta = Permisos.SoloConsulta;
@@ -42,6 +43,8 @@ namespace DigLab
         private readonly Panel franjaKiosco;
         private readonly Label lblKiosco;
         private readonly Button btnKiosco;
+        private readonly Label lblAlTerminar;
+        private readonly Button btnAlTerminar;
         private readonly Label lblResumen;
         private readonly Label lblError;
         private readonly Button btnActualizarYa;
@@ -141,7 +144,28 @@ namespace DigLab
             franjaKiosco.Controls.Add(btnKiosco);
             Controls.Add(franjaKiosco);
 
-            grid = EstiloHorarios.CrearGrid(new Point(24, 158), new Size(Ancho - 48, 300));
+            // Debajo, lo que hacen sus computadoras al terminar cada clase (pedido del
+            // 2026-11-23: "que se suspendan solamente"): reiniciarse, lo de siempre, o suspenderse.
+            Panel franjaAlTerminar = new Panel { Location = new Point(24, 154), Size = new Size(Ancho - 48, 40), BackColor = FondoAlTerminar };
+            lblAlTerminar = new Label
+            {
+                AutoSize = false,
+                AutoEllipsis = true,
+                Font = new DrawingFont("Century Gothic", 9.5F),
+                ForeColor = EstiloAdmin.TextoOscuro,
+                Location = new Point(14, 0),
+                Size = new Size(franjaAlTerminar.Width - 14 - 300, 40),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            franjaAlTerminar.Controls.Add(lblAlTerminar);
+            btnAlTerminar = EstiloHorarios.CrearBoton("Suspender en lugar de reiniciar...", new Point(franjaAlTerminar.Width - 290, 4), new Size(280, 32));
+            btnAlTerminar.Visible = !soloConsulta;
+            btnAlTerminar.Enabled = false;
+            btnAlTerminar.Click += (s, e) => CambiarAlTerminar();
+            franjaAlTerminar.Controls.Add(btnAlTerminar);
+            Controls.Add(franjaAlTerminar);
+
+            grid = EstiloHorarios.CrearGrid(new Point(24, 202), new Size(Ancho - 48, 256));
             grid.Columns.Add("equipo", "Equipo");
             grid.Columns.Add("visto", "Visto");
             grid.Columns.Add("version", "Versión");
@@ -198,7 +222,12 @@ namespace DigLab
                 btnApagar.Click += (s, e) => Apagar();
                 ayuda.SetToolTip(btnApagar, "Apagar las computadoras encendidas de este laboratorio; a quien esté usando una, Windows le avisa 2 minutos antes.");
                 Controls.AddRange(new Control[] { btnActualizarYa, btnApagar });
+            }
 
+            // Lo de toda la escuela, solo para la administracion general (db/31): un
+            // administrador de un grupo no publica versiones ni apaga otros laboratorios.
+            if (!soloConsulta && AlcanceDeSesion.EsMaster)
+            {
                 Controls.Add(Rotulo("Todos los laboratorios", yTodos));
                 Button btnVersion = EstiloHorarios.CrearBoton("Versión de DigLab...", new Point(24 + AnchoRotulo, yTodos), new Size(200, 40));
                 btnVersion.Click += (s, e) => { DialogoVersionesDigLab.Mostrar(this); Leer(); };
@@ -276,6 +305,8 @@ namespace DigLab
             lblKiosco.ForeColor = Gris;
             lblKiosco.Text = "Leyendo...";
             btnKiosco.Enabled = false;
+            lblAlTerminar.Text = "";
+            btnAlTerminar.Enabled = false;
             lblResumen.Text = "";
             lblError.Text = "";
             Leer();
@@ -362,6 +393,27 @@ namespace DigLab
             }
 
             btnKiosco.Enabled = true;
+
+            // Lo que hacen al terminar cada clase.
+            if (kiosco.SuspenderAlTerminar == null)
+            {
+                lblAlTerminar.Text = "Al terminar cada clase, sus computadoras se reinician. Para poder suspenderlas, falta aplicar otra vez db/30 en la base.";
+                btnAlTerminar.Enabled = false;
+            }
+            else if (kiosco.SuspenderAlTerminar.Value)
+            {
+                lblAlTerminar.Text = "Al terminar cada clase se cierra la sesión del estudiante y la computadora se SUSPENDE.";
+                btnAlTerminar.Text = "Reiniciar en lugar de suspender...";
+                btnAlTerminar.Enabled = true;
+            }
+            else
+            {
+                lblAlTerminar.Text = "Al terminar cada clase, sus computadoras se REINICIAN y Deep Freeze las deja limpias.";
+                btnAlTerminar.Text = "Suspender en lugar de reiniciar...";
+                btnAlTerminar.Enabled = true;
+            }
+
+            ayuda.SetToolTip(lblAlTerminar, lblAlTerminar.Text);
 
             // La lista, conservando el elegido.
             string elegido = grid.CurrentRow == null ? null : (grid.CurrentRow.Tag as EquipoEstado)?.NombreWindows;
@@ -552,6 +604,50 @@ namespace DigLab
             catch (Exception ex)
             {
                 Fallo(accion, ex);
+                return;
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+
+            Leer();
+        }
+
+        /// <summary>Al terminar cada clase: suspender (cerrando la sesion del estudiante) o reiniciar, para este laboratorio.</summary>
+        private void CambiarAlTerminar()
+        {
+            if (kiosco == null || kiosco.SuspenderAlTerminar == null)
+            {
+                return;
+            }
+
+            bool suspender = !kiosco.SuspenderAlTerminar.Value;
+            const string Accion = "Cambiar lo que hacen los equipos al terminar la clase";
+            if (Permisos.Bloquear(this, Accion)) return;
+            if (!DialogoContrasenaAdmin.Confirmar(this,
+                suspender
+                    ? "¿Suspender las computadoras de «" + nombreLaboratorio + "» al terminar cada clase?"
+                    : "¿Volver a reiniciar las computadoras de «" + nombreLaboratorio + "» al terminar cada clase?",
+                suspender
+                    ? "Al terminar cada clase se cierra la sesión del estudiante (sus programas se cierran sin preguntar) y la computadora se suspende; "
+                      + "se despierta con el botón de encendido. Ojo: con Deep Freeze, lo que el estudiante guardó en la computadora se queda ahí "
+                      + "hasta que se reinicie. Las computadoras lo toman en el próximo minuto."
+                    : "Al terminar cada clase, sus computadoras se reinician y Deep Freeze las deja limpias, como siempre. "
+                      + "Las computadoras lo toman en el próximo minuto.",
+                suspender ? "Suspender" : "Reiniciar", Accion))
+            {
+                return;
+            }
+
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                EquiposDatos.CambiarAlTerminar(idLaboratorio, nombreLaboratorio, suspender);
+            }
+            catch (Exception ex)
+            {
+                Fallo(Accion, ex);
                 return;
             }
             finally

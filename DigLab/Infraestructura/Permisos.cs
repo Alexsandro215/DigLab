@@ -96,6 +96,37 @@ namespace DigLab.Infraestructura
             throw new AccionNoPermitida(Explicacion);
         }
 
+        /// <summary>
+        /// Capa de datos, para lo que vale en toda la escuela (versiones de DigLab, memorias de
+        /// emergencia, apagar todos): solo la administracion general fuera de un grupo (db/31). Sin
+        /// grupos, todo administrador lo es. Las pantallas ya no lo ofrecen a los demas: esto es
+        /// por si alguna lo llamara.
+        /// </summary>
+        public static void ExigirMaster(string accion)
+        {
+            Exigir(accion);
+            if (!AlcanceDeSesion.EsMaster)
+            {
+                Anotar(accion);
+                throw new DigLab.conexion.ErrorDeDatos("Solo la administración general (master) puede hacerlo: "
+                    + char.ToLower(accion[0], System.Globalization.CultureInfo.CurrentCulture) + accion.Substring(1) + ".");
+            }
+        }
+
+        /// <summary>
+        /// Capa de datos, para lo de un laboratorio: que sea de los que ve la sesion (su grupo, db/31).
+        /// </summary>
+        public static void ExigirLaboratorio(int idLaboratorio, string accion)
+        {
+            Exigir(accion);
+            if (!AlcanceDeSesion.Ve(idLaboratorio))
+            {
+                Anotar(accion);
+                throw new DigLab.conexion.ErrorDeDatos("Ese laboratorio no es de tu grupo: no se puede " + char.ToLower(accion[0], System.Globalization.CultureInfo.CurrentCulture)
+                    + accion.Substring(1) + ".");
+            }
+        }
+
         /// <summary>Pantallas: if (Permisos.Bloquear(this, "Editar una franja")) return;</summary>
         public static bool Bloquear(IWin32Window dueno, string accion)
         {

@@ -129,7 +129,7 @@ namespace DigLab.conexion
         /// </summary>
         public static int Registrar(string nombre, MemoriaUsb memoria)
         {
-            Permisos.Exigir("Registrar una memoria de emergencia");
+            Permisos.ExigirMaster("Registrar una memoria de emergencia");
             string limpio = HistorialCambios.Limpiar(nombre, LargoNombre);
             if (limpio == null)
             {
@@ -209,7 +209,7 @@ namespace DigLab.conexion
         /// <summary>Deja de abrir los equipos. ErrorDeDatos si ya no estaba (otra persona la quito).</summary>
         public static void Quitar(int id)
         {
-            Permisos.Exigir("Quitar la memoria de emergencia n.o " + id);
+            Permisos.ExigirMaster("Quitar la memoria de emergencia n.o " + id);
             using (MySqlConnection conexion = new Conexion().GetConexion())
             {
                 ExigirTabla(conexion);

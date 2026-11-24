@@ -417,7 +417,9 @@ namespace DigLab.conexion
 
                 // 4. Los cambios del horario que hizo otra persona (db/21), en el
                 // momento en que se hicieron: nuevos si son de despues de lo visto.
-                foreach (CambioRegistrado cambio in HistorialCambios.DeHorario(conexion, desde, usuario))
+                // Solo los de los laboratorios de su grupo (db/31) y los que no son de ninguno.
+                foreach (CambioRegistrado cambio in HistorialCambios.DeHorario(conexion, desde, usuario)
+                    .Where(c => !c.LaboratorioId.HasValue || AlcanceDeSesion.Ve(c.LaboratorioId.Value)))
                 {
                     resultado.Alertas.Add(new Alerta
                     {

@@ -153,8 +153,15 @@
     <Compile Include="conexion\CicloPreliminarDatos.Aplicar.cs" />
     <Compile Include="conexion\CicloPreliminarDatos.Baja.cs" />
     <Compile Include="conexion\CicloPreliminarDatos.Excel.cs" />
+    <Compile Include="conexion\CicloPreliminarDatos.Grupos.cs" />
+    <Compile Include="Infraestructura\ProtectorDeContrasena.cs" />
+    <Compile Include="DialogoEquiposEscuela.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="conexion\RevisionCiclo.cs" />
     <Compile Include="conexion\RevisionAplicacion.cs" />
+    <Compile Include="Infraestructura\AlcanceDeSesion.cs" />
+    <Compile Include="Infraestructura\Animaciones.cs" />
     <Compile Include="Infraestructura\Inactividad.cs" />
     <Compile Include="VentanaHistorialAlumno.cs">
       <SubType>Form</SubType>
@@ -189,6 +196,7 @@
     <Compile Include="conexion\ActualizacionesDatos.cs" />
     <Compile Include="conexion\OrdenesEquiposDatos.cs" />
     <Compile Include="conexion\EquiposDatos.cs" />
+    <Compile Include="conexion\GruposDatos.cs" />
     <Compile Include="conexion\ReportesProfesorDatos.cs" />
     <Compile Include="conexion\SesionDeHoy.cs" />
     <Compile Include="conexion\AsistenciaDatos.cs" />
@@ -339,6 +347,12 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="DialogoApagarEquipos.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="PanelGruposMaster.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="DialogoGrupos.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="DialogoMantenimiento.cs">
