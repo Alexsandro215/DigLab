@@ -6,7 +6,7 @@ using System.Linq;
 using System.Net.Sockets;
 using System.Xml.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -211,7 +211,7 @@ namespace DigLab.conexion
 
             if (lote.Count > 0)
             {
-                using (MySqlConnection conexion = new Conexion().GetConexionParaEnvio())
+                using (ConexionBd conexion = new Conexion().GetConexionParaEnvio())
                 {
                     bool avisadoServidor = false;
                     foreach (BitacoraPendiente b in lote)
@@ -295,36 +295,24 @@ namespace DigLab.conexion
                     return ClaseDeFallo.SinConexion;
                 }
 
-                MySqlException mysql = e as MySqlException;
-                if (mysql != null)
+                SqlException errorBd = e as SqlException;
+                if (errorBd != null)
                 {
-                    switch (mysql.Number)
+                    // Red, tiempo agotado, servidor apagandose, demasiadas conexiones, cuenta rechazada.
+                    if (ErroresBd.SinConexion(errorBd))
                     {
-                        case 0:     // sin conexion / error del driver
-                        case 1040:  // demasiadas conexiones
-                        case 1042:  // no se llega al servidor
-                        case 1043:  // saludo fallido
-                        case 1044:  // sin acceso a la base
-                        case 1045:  // usuario o contrasena
-                        case 1053:  // el servidor se esta apagando
-                        case 1129:  // equipo bloqueado por max_connect_errors
-                        case 1130:  // equipo sin permiso para conectar
-                        case 2006:  // se fue el servidor
-                        case 2013:  // se perdio la conexion
-                            return ClaseDeFallo.SinConexion;
-                        case 1048:  // un dato obligatorio vacio
-                        case 1264:  // numero fuera de rango
-                        case 1265:  // dato truncado
-                        case 1292:  // fecha u hora no valida
-                        case 1366:  // texto con caracteres que la columna no admite
-                        case 1406:  // dato demasiado largo
-                        case 1452:  // el alumno o la sesion ya no existen
-                            return ClaseDeFallo.DeLaBitacora;
-                        default:
-                            // 1054/1146 (falta una migracion), 1142/1143 (permisos),
-                            // 1205/1213 (bloqueos), 1290 (solo lectura), disco lleno...
-                            return ClaseDeFallo.DelServidor;
+                        return ClaseDeFallo.SinConexion;
                     }
+
+                    // Un dato vacio, fuera de rango o demasiado largo, una fecha no valida, o el
+                    // alumno o la sesion que ya no existen.
+                    if (ErroresBd.DatoInvalido(errorBd))
+                    {
+                        return ClaseDeFallo.DeLaBitacora;
+                    }
+
+                    // Falta una tabla, permisos, bloqueos, solo lectura, disco lleno...
+                    return ClaseDeFallo.DelServidor;
                 }
 
                 InvalidOperationException operacion = e as InvalidOperationException;
@@ -339,10 +327,10 @@ namespace DigLab.conexion
 
         private enum EstadoEnvio { Enviada, Duplicada }
 
-        private static EstadoEnvio Enviar(MySqlConnection conexion, BitacoraPendiente b)
+        private static EstadoEnvio Enviar(ConexionBd conexion, BitacoraPendiente b)
         {
             int idUsuario;
-            using (MySqlCommand comando = new MySqlCommand("SELECT idusuarios FROM usuarios WHERE numero_identificador = @M", conexion))
+            using (ComandoBd comando = new ComandoBd("SELECT idusuarios FROM usuarios WHERE numero_identificador = @M", conexion))
             {
                 comando.Parameters.AddWithValue("@M", b.Matricula);
                 object r = comando.ExecuteScalar();
@@ -377,15 +365,14 @@ namespace DigLab.conexion
                 // pero una base con duplicados viejos (la base vieja de la escuela, con
                 // pares de 2024) no lo tiene: la 03 no lo pone si los hay. Donde si
                 // esta, salta el 1062 de abajo.
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     INSERT INTO registros_bitacoras
                         (fk_codigo_accesos, fk_usuario, numero_computadora, falla_red, comentarios_red, falla_hardware, comentarios_hardware,
                          falla_software, comentarios_software, registrado_sin_conexion, registrado_en"
                         + (conAviso ? ", equipos_sin_internet" : "") + (conLlegada ? ", recibido_en" : "") + @")
                     SELECT @S, @U, @C, @FR, @CR, @FH, @CH, @FS, @CS, @SinConexion, @En"
-                        + (conAviso ? ", @Equipos" : "") + (conLlegada ? ", NOW()" : "") + @"
-                    FROM DUAL
-                    WHERE NOT EXISTS (SELECT 1 FROM registros_bitacoras WHERE fk_codigo_accesos = @S AND fk_usuario = @U)", conexion))
+                        + (conAviso ? ", @Equipos" : "") + (conLlegada ? ", " + Bd.Ahora + "" : "") + @"
+                    WHERE NOT EXISTS (SELECT 1 FROM registros_bitacoras WITH (UPDLOCK, HOLDLOCK) WHERE fk_codigo_accesos = @S AND fk_usuario = @U)", conexion))
                 {
                     comando.Parameters.AddWithValue("@S", idSesion);
                     comando.Parameters.AddWithValue("@U", idUsuario);
@@ -415,7 +402,7 @@ namespace DigLab.conexion
 
                 return EstadoEnvio.Enviada;
             }
-            catch (MySqlException ex) when (ex.Number == 1062)
+            catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
             {
                 // Ya habia una bitacora de ese alumno en esa sesion (por ejemplo la
                 // registro en linea antes de que se cayera la red).
@@ -424,7 +411,7 @@ namespace DigLab.conexion
             }
         }
 
-        private static bool ExisteSesion(MySqlConnection conexion, int idSesion)
+        private static bool ExisteSesion(ConexionBd conexion, int idSesion)
         {
             return Existe(conexion, "SELECT 1 FROM codigos_accesos WHERE idcodigos_accesos = @Id", idSesion);
         }
@@ -434,7 +421,7 @@ namespace DigLab.conexion
         /// laboratorio y dia que cubre la hora del registro, o una nueva con el
         /// tramo que calculo la copia local.
         /// </summary>
-        private static int SesionDeUsoLibre(MySqlConnection conexion, BitacoraPendiente b, int idUsuario)
+        private static int SesionDeUsoLibre(ConexionBd conexion, BitacoraPendiente b, int idUsuario)
         {
             SesionLocal s = b.Sesion;
             if (!Esquema.UsoLibre(conexion))
@@ -466,7 +453,7 @@ namespace DigLab.conexion
         /// sustituye (FranjaQueSeDa), y la sesion nueva lleva las horas de esa, no
         /// las de la copia vieja; si no hay, la sesion va sin enlace.
         /// </summary>
-        private static int ObtenerOCrearSesion(MySqlConnection conexion, SesionLocal s)
+        private static int ObtenerOCrearSesion(ConexionBd conexion, SesionLocal s)
         {
             TimeSpan inicio = s.Inicio, fin = s.Fin;
             int? franja = s.FranjaId.HasValue ? FranjaQueSeDa(conexion, s, ref inicio, ref fin) : null;
@@ -479,9 +466,9 @@ namespace DigLab.conexion
                 ? "SELECT idcodigos_accesos FROM codigos_accesos WHERE horarios_idhorarios = @Id AND fecha = @Fecha"
                 : extraExiste
                     ? "SELECT idcodigos_accesos FROM codigos_accesos WHERE horario_excepciones_id = @Id"
-                    : "SELECT idcodigos_accesos FROM codigos_accesos WHERE codigo = @Codigo AND fecha = @Fecha AND hora_entrada = @Inicio AND laboratorios_idlaboratorios = @Lab ORDER BY idcodigos_accesos LIMIT 1";
+                    : "SELECT TOP 1 idcodigos_accesos FROM codigos_accesos WHERE codigo = @Codigo AND fecha = @Fecha AND hora_entrada = @Inicio AND laboratorios_idlaboratorios = @Lab ORDER BY idcodigos_accesos";
 
-            using (MySqlCommand comando = new MySqlCommand(buscar, conexion))
+            using (ComandoBd comando = new ComandoBd(buscar, conexion))
             {
                 comando.Parameters.AddWithValue("@Id", franjaExiste ? franja.Value : s.ExcepcionId.GetValueOrDefault());
                 comando.Parameters.AddWithValue("@Fecha", s.Fecha.Date);
@@ -513,12 +500,12 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     INSERT INTO codigos_accesos
                         (codigo, hora_registro, fecha, hora_entrada, hora_salida, materias_id_materia, grupos_idgrupos,
                          laboratorios_idlaboratorios, usuarios_idusuarios, horarios_idhorarios, horario_excepciones_id)
-                    VALUES (@Codigo, NOW(), @Fecha, @Inicio, @Fin, @Materia, @Grupo, @Lab, @Profesor, @Franja, @Excepcion);
-                    SELECT LAST_INSERT_ID();", conexion))
+                    VALUES (@Codigo, " + Bd.Ahora + @", @Fecha, @Inicio, @Fin, @Materia, @Grupo, @Lab, @Profesor, @Franja, @Excepcion);
+                    SELECT CAST(SCOPE_IDENTITY() AS INT);", conexion))
                 {
                     comando.Parameters.AddWithValue("@Codigo", codigo);
                     comando.Parameters.AddWithValue("@Fecha", s.Fecha.Date);
@@ -533,10 +520,10 @@ namespace DigLab.conexion
                     return Convert.ToInt32(comando.ExecuteScalar());
                 }
             }
-            catch (MySqlException ex) when (ex.Number == 1062)
+            catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
             {
                 // La creo otro equipo mientras tanto.
-                using (MySqlCommand comando = new MySqlCommand(buscar, conexion))
+                using (ComandoBd comando = new ComandoBd(buscar, conexion))
                 {
                     comando.Parameters.AddWithValue("@Id", franjaExiste ? franja.Value : s.ExcepcionId.GetValueOrDefault());
                     comando.Parameters.AddWithValue("@Fecha", s.Fecha.Date);
@@ -560,17 +547,17 @@ namespace DigLab.conexion
         /// y Faltas y la asistencia la reconocen por profesor, materia, grupo y
         /// horas. Nunca se enlaza a una franja que ese dia no se da.
         /// </summary>
-        private static int? FranjaQueSeDa(MySqlConnection conexion, SesionLocal s, ref TimeSpan inicio, ref TimeSpan fin)
+        private static int? FranjaQueSeDa(ConexionBd conexion, SesionLocal s, ref TimeSpan inicio, ref TimeSpan fin)
         {
             bool conVigencia = Esquema.VigenciaDeFranjas(conexion);
             int claseDeLaFranja;
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT h.clases_idclases, (h.dia_semana = WEEKDAY(@Fecha) + 1 AND " + VigenciaFranjas.SeDa(conVigencia, "@Fecha") + ") AS se_da"
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT h.clases_idclases, CASE WHEN h.dia_semana = (DATEDIFF(DAY, '19000101', @Fecha) % 7 + 1) AND " + VigenciaFranjas.SeDa(conVigencia, "@Fecha") + " THEN 1 ELSE 0 END AS se_da"
                 + " FROM horarios h INNER JOIN clases c ON c.idclases = h.clases_idclases WHERE h.idhorarios = @Id", conexion))
             {
                 comando.Parameters.AddWithValue("@Id", s.FranjaId.Value);
                 comando.Parameters.AddWithValue("@Fecha", s.Fecha.Date);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (!reader.Read())
                     {
@@ -588,19 +575,19 @@ namespace DigLab.conexion
             // La copia trae la clase (las bitacoras validadas en linea, no: entonces la de la franja).
             int clase = s.ClaseId > 0 ? s.ClaseId : claseDeLaFranja;
             int? sucesora = null;
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT h.idhorarios, h.hora_inicio, h.hora_fin FROM horarios h INNER JOIN clases c ON c.idclases = h.clases_idclases"
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 h.idhorarios, h.hora_inicio, h.hora_fin FROM horarios h INNER JOIN clases c ON c.idclases = h.clases_idclases"
                 + " WHERE h.clases_idclases = @Clase AND h.laboratorios_idlaboratorios = @Lab AND h.idhorarios <> @Id"
-                + " AND h.dia_semana = WEEKDAY(@Fecha) + 1 AND " + VigenciaFranjas.SeDa(conVigencia, "@Fecha")
+                + " AND h.dia_semana = (DATEDIFF(DAY, '19000101', @Fecha) % 7 + 1) AND " + VigenciaFranjas.SeDa(conVigencia, "@Fecha")
                 + " AND h.hora_inicio <= @Inicio AND h.hora_fin > @Inicio"
-                + " ORDER BY h.idhorarios DESC LIMIT 1", conexion))
+                + " ORDER BY h.idhorarios DESC", conexion))
             {
                 comando.Parameters.AddWithValue("@Clase", clase);
                 comando.Parameters.AddWithValue("@Lab", s.LaboratorioId);
                 comando.Parameters.AddWithValue("@Id", s.FranjaId.Value);
                 comando.Parameters.AddWithValue("@Fecha", s.Fecha.Date);
                 comando.Parameters.AddWithValue("@Inicio", HorariosDatos.HoraParaGuardar(s.Inicio));
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (reader.Read())
                     {
@@ -617,9 +604,9 @@ namespace DigLab.conexion
             return sucesora;
         }
 
-        private static bool Existe(MySqlConnection conexion, string consulta, int id)
+        private static bool Existe(ConexionBd conexion, string consulta, int id)
         {
-            using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+            using (ComandoBd comando = new ComandoBd(consulta, conexion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
                 return comando.ExecuteScalar() != null;
@@ -931,16 +918,16 @@ namespace DigLab.conexion
                 return "ocurrió un error inesperado";
             }
 
-            MySqlException mysql = null;
+            SqlException errorBd = null;
             bool deLaBase = false;
             for (Exception e = ex; e != null; e = e.InnerException)
             {
-                mysql = mysql ?? e as MySqlException;
-                deLaBase |= e is MySqlException || e is SocketException || e is TimeoutException
-                    || (e.Source ?? "").StartsWith("MySql", StringComparison.OrdinalIgnoreCase);
+                errorBd = errorBd ?? e as SqlException;
+                deLaBase |= e is SqlException || e is SocketException || e is TimeoutException
+                    || (e.Source ?? "").IndexOf("SqlClient", StringComparison.OrdinalIgnoreCase) >= 0;
             }
 
-            if (mysql != null && (mysql.Number == 1044 || mysql.Number == 1045))
+            if (ErroresBd.AccesoDenegado(errorBd))
             {
                 reintentar = false;
                 return "el servidor rechazó la cuenta de la base de datos de este equipo";
@@ -974,33 +961,35 @@ namespace DigLab.conexion
                 return "no hubo conexión con el servidor";
             }
 
-            if (mysql == null)
+            if (errorBd == null)
             {
                 return "ocurrió un error inesperado";
             }
 
-            switch (mysql.Number)
+            if (ErroresBd.SinPermiso(errorBd))
             {
-                case 1142:  // sin permiso sobre la tabla
-                case 1143:  // sin permiso sobre la columna
-                case 1227:  // sin el privilegio
-                case 1370:  // sin permiso para ejecutar
-                    reintentar = false;
-                    return "la cuenta de la base de datos de este equipo no tiene permiso para hacerlo";
-                case 1054:  // columna que no existe
-                case 1146:  // tabla que no existe
-                    reintentar = false;
-                    return "a la base de datos le falta una actualización";
-                case 1205:  // espera de bloqueo agotada
-                case 1213:  // interbloqueo
-                    return "la base de datos estaba ocupada con otro cambio";
-                case 1036:  // tabla de solo lectura
-                case 1290:  // servidor en solo lectura
-                    reintentar = false;
-                    return "la base de datos no admite cambios en este momento";
-                default:
-                    return "el servidor no aceptó la operación";
+                reintentar = false;
+                return "la cuenta de la base de datos de este equipo no tiene permiso para hacerlo";
             }
+
+            if (ErroresBd.NoExiste(errorBd))
+            {
+                reintentar = false;
+                return "a la base de datos le falta una actualización";
+            }
+
+            if (ErroresBd.Ocupada(errorBd))
+            {
+                return "la base de datos estaba ocupada con otro cambio";
+            }
+
+            if (ErroresBd.SoloLectura(errorBd))
+            {
+                reintentar = false;
+                return "la base de datos no admite cambios en este momento";
+            }
+
+            return "el servidor no aceptó la operación";
         }
     }
 }

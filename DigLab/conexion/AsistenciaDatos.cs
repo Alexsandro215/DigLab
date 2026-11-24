@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -440,10 +440,10 @@ namespace DigLab.conexion
         /// <param name="hoyInicio">Si la clase es hoy (la de la tarjeta): su inicio y su fin. Su columna cuenta mientras dura, aunque aun nadie registre.</param>
         public AsistenciaDeClase DeLaClase(int idClase, TimeSpan? hoyInicio, TimeSpan? hoyFin)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 LecturaDeAsistencia lectura = new LecturaDeAsistencia();
-                using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion))
+                using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + "", conexion))
                 {
                     lectura.AhoraServidor = Convert.ToDateTime(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
                     lectura.LeidoEnRelojLocal = DateTime.Now;
@@ -459,22 +459,22 @@ namespace DigLab.conexion
                 ClaseLeida clase;
                 const string MismaTerna = "o.usuarios_idusuarios = c.usuarios_idusuarios AND o.materias_id_materia = c.materias_id_materia "
                     + "AND o.grupos_idgrupos = c.grupos_idgrupos AND o.idclases <> c.idclases AND o.activa = 1";
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT c.usuarios_idusuarios, c.materias_id_materia, c.grupos_idgrupos, c.vigente_desde, c.vigente_hasta,
                            m.nombre_materia, g.nombre_grupo,
                            (SELECT COUNT(*) FROM clases o WHERE " + MismaTerna + @"
-                               AND o.vigente_desde <= DATE_ADD(c.vigente_hasta, INTERVAL 1 DAY)
-                               AND (o.vigente_hasta >= DATE_ADD(c.vigente_hasta, INTERVAL 1 DAY)
-                                    OR (o.vigente_desde = DATE_ADD(c.vigente_hasta, INTERVAL 1 DAY) AND o.idclases > c.idclases))) AS siguen,
-                           (SELECT CAST(GROUP_CONCAT(o.idclases) AS CHAR) FROM clases o WHERE " + MismaTerna + @" AND c.activa = 1
-                               AND o.vigente_hasta = DATE_SUB(c.vigente_desde, INTERVAL 1 DAY)) AS anteriores
+                               AND o.vigente_desde <= DATEADD(DAY, 1, c.vigente_hasta)
+                               AND (o.vigente_hasta >= DATEADD(DAY, 1, c.vigente_hasta)
+                                    OR (o.vigente_desde = DATEADD(DAY, 1, c.vigente_hasta) AND o.idclases > c.idclases))) AS siguen,
+                           (SELECT STRING_AGG(CAST(o.idclases AS NVARCHAR(MAX)), ',') FROM clases o WHERE " + MismaTerna + @" AND c.activa = 1
+                               AND o.vigente_hasta = DATEADD(DAY, -1, c.vigente_desde)) AS anteriores
                     FROM clases c
                     INNER JOIN materias m ON m.id_materia = c.materias_id_materia
                     INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
                     WHERE c.idclases = @Clase", conexion))
                 {
                     comando.Parameters.AddWithValue("@Clase", idClase);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         if (!reader.Read())
                         {
@@ -508,20 +508,20 @@ namespace DigLab.conexion
                 // Las del profesor en esos dias (entra por su indice): las de la clase
                 // y, para los que llegan antes, las de sus otras clases el mismo dia.
                 List<SesionLeida> sesiones = new List<SesionLeida>();
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT ca.idcodigos_accesos, COALESCE(ca.fecha, DATE(ca.hora_registro)) AS dia,
-                           TIME(ca.hora_entrada) AS entrada, TIME(ca.hora_salida) AS salida, ca.laboratorios_idlaboratorios,
+                using (ComandoBd comando = new ComandoBd(@"
+                    SELECT ca.idcodigos_accesos, COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) AS dia,
+                           CAST(ca.hora_entrada AS TIME(0)) AS entrada, CAST(ca.hora_salida AS TIME(0)) AS salida, ca.laboratorios_idlaboratorios,
                            ca.materias_id_materia, ca.grupos_idgrupos
                     FROM codigos_accesos ca
                     WHERE ca.usuarios_idusuarios = @Profesor
-                      AND COALESCE(ca.fecha, DATE(ca.hora_registro)) BETWEEN @Desde AND @Hasta
+                      AND COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) BETWEEN @Desde AND @Hasta
                       AND ca.hora_entrada IS NOT NULL AND ca.hora_salida IS NOT NULL
                     ORDER BY dia, entrada", conexion))
                 {
                     comando.Parameters.AddWithValue("@Profesor", profesor);
                     comando.Parameters.AddWithValue("@Desde", clase.VigenteDesde);
                     comando.Parameters.AddWithValue("@Hasta", hastaHoy);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -1142,10 +1142,10 @@ namespace DigLab.conexion
         /// empezaron, sin filtro de periodo: los ciclos pasados salen de ellas) y E3
         /// (las franjas de las clases activas). Solo lee. Lo demas, LeerElRestoEnLote.
         /// </summary>
-        internal static LecturaDeAsistencia LeerClasesEnLote(MySqlConnection conexion)
+        internal static LecturaDeAsistencia LeerClasesEnLote(ConexionBd conexion)
         {
             LecturaDeAsistencia lectura = new LecturaDeAsistencia();
-            using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion))
+            using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + "", conexion))
             {
                 lectura.AhoraServidor = Convert.ToDateTime(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
                 lectura.LeidoEnRelojLocal = DateTime.Now;
@@ -1155,7 +1155,7 @@ namespace DigLab.conexion
             lectura.ConDadas = Esquema.AsistenciaDada(conexion);
 
             // E1: el periodo se aplica en memoria.
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT c.idclases, c.usuarios_idusuarios, c.materias_id_materia, c.grupos_idgrupos,
                        c.vigente_desde, c.vigente_hasta, m.nombre_materia, g.nombre_grupo,
                        CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS docente
@@ -1163,9 +1163,9 @@ namespace DigLab.conexion
                 INNER JOIN materias m ON m.id_materia = c.materias_id_materia
                 INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
                 INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
-                WHERE c.activa = 1 AND c.vigente_desde <= CURDATE()
+                WHERE c.activa = 1 AND c.vigente_desde <= " + Bd.Hoy + @"
                 ORDER BY c.usuarios_idusuarios, c.idclases", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -1232,7 +1232,7 @@ namespace DigLab.conexion
         /// si el dia siguiente a su ultimo su terna tiene una bitacora o la clase una
         /// asistencia dada. Con los datos de siempre no hay ninguna.
         /// </summary>
-        private static void MarcarDiaSiguiente(MySqlConnection conexion, LecturaDeAsistencia lectura)
+        private static void MarcarDiaSiguiente(ConexionBd conexion, LecturaDeAsistencia lectura)
         {
             List<ClaseLeida> candidatas = lectura.Clases.Where(c => c.CuentaElDiaSiguiente).ToList();
             if (candidatas.Count == 0)
@@ -1241,14 +1241,14 @@ namespace DigLab.conexion
             }
 
             HashSet<int> conRegistro = new HashSet<int>();
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT DISTINCT c.idclases
                 FROM clases c
                 INNER JOIN codigos_accesos s
                         ON s.usuarios_idusuarios = c.usuarios_idusuarios AND s.materias_id_materia = c.materias_id_materia
                        AND s.grupos_idgrupos = c.grupos_idgrupos
-                WHERE c.activa = 1 AND c.vigente_hasta < CURDATE()
-                  AND " + VigenciaFranjas.DiaDeSesion("s") + @" = DATE_ADD(c.vigente_hasta, INTERVAL 1 DAY)
+                WHERE c.activa = 1 AND c.vigente_hasta < " + Bd.Hoy + @"
+                  AND " + VigenciaFranjas.DiaDeSesion("s") + @" = DATEADD(DAY, 1, c.vigente_hasta)
                   AND EXISTS (SELECT 1 FROM registros_bitacoras rb WHERE rb.fk_codigo_accesos = s.idcodigos_accesos)"
                 + (lectura.ConDadas ? @"
                 UNION
@@ -1257,11 +1257,11 @@ namespace DigLab.conexion
                 INNER JOIN clases o ON o.usuarios_idusuarios = c.usuarios_idusuarios AND o.materias_id_materia = c.materias_id_materia
                        AND o.grupos_idgrupos = c.grupos_idgrupos AND o.activa = 1
                        AND (o.idclases = c.idclases OR o.vigente_hasta = c.vigente_hasta)
-                INNER JOIN asistencias_dadas d ON d.fk_clase = o.idclases AND d.activa = 1 AND d.fecha = DATE_ADD(c.vigente_hasta, INTERVAL 1 DAY)
-                WHERE c.activa = 1 AND c.vigente_hasta < CURDATE()" : ""), conexion))
+                INNER JOIN asistencias_dadas d ON d.fk_clase = o.idclases AND d.activa = 1 AND d.fecha = DATEADD(DAY, 1, c.vigente_hasta)
+                WHERE c.activa = 1 AND c.vigente_hasta < " + Bd.Hoy + @"" : ""), conexion))
             {
                 comando.CommandTimeout = 60;
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1283,7 +1283,7 @@ namespace DigLab.conexion
         /// (bitacoras con sus banderas), E7 (estudiantes con bitacoras o asistencias
         /// dadas) y E11 (las asistencias dadas, db/22). Solo lee. CalcularTodas lo cuenta.
         /// </summary>
-        internal static void LeerElRestoEnLote(MySqlConnection conexion, LecturaDeAsistencia lectura, DateTime desdeLectura, DateTime hastaLectura)
+        internal static void LeerElRestoEnLote(ConexionBd conexion, LecturaDeAsistencia lectura, DateTime desdeLectura, DateTime hastaLectura)
         {
             lectura.DesdeLectura = desdeLectura.Date;
             lectura.HastaLectura = hastaLectura.Date;
@@ -1291,9 +1291,9 @@ namespace DigLab.conexion
             // E2: todas las sesiones, por profesor, en el orden de DeLaClase (dia y
             // entrada) con desempate por id.
             List<SesionLeida> sesiones = new List<SesionLeida>();
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT ca.idcodigos_accesos, " + VigenciaFranjas.DiaDeSesion("ca") + @" AS dia,
-                       TIME(ca.hora_entrada) AS entrada, TIME(ca.hora_salida) AS salida,
+                       CAST(ca.hora_entrada AS TIME(0)) AS entrada, CAST(ca.hora_salida AS TIME(0)) AS salida,
                        ca.laboratorios_idlaboratorios, ca.materias_id_materia, ca.grupos_idgrupos, ca.usuarios_idusuarios,
                        CASE WHEN " + HorariosDatos.CondicionUsoLibre + @" THEN 1 ELSE 0 END AS uso_libre
                 FROM codigos_accesos ca
@@ -1303,7 +1303,7 @@ namespace DigLab.conexion
                 comando.CommandTimeout = 60;
                 comando.Parameters.AddWithValue("@Desde", lectura.DesdeLectura);
                 comando.Parameters.AddWithValue("@Hasta", lectura.HastaLectura);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1339,7 +1339,7 @@ namespace DigLab.conexion
             lectura.Modos = ModosDeAcceso.LeerTodos(conexion);
 
             // E6: las banderas en un entero (los textos de las fallas no hacen falta aqui).
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT rb.idregistros_bitacoras, rb.fk_codigo_accesos, rb.fk_usuario, rb.registrado_en, "
                 + "(CASE WHEN (" + Consultas.CondicionConFalla + ") THEN " + BitacoraLeida.BanderaConFalla + " ELSE 0 END)"
                 + " + (CASE WHEN " + Consultas.CondicionFallaEn("red") + " THEN " + BitacoraLeida.BanderaRed + " ELSE 0 END)"
@@ -1357,7 +1357,7 @@ namespace DigLab.conexion
                 comando.CommandTimeout = 60;
                 comando.Parameters.AddWithValue("@Desde", lectura.DesdeLectura);
                 comando.Parameters.AddWithValue("@Hasta", lectura.HastaLectura);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1380,10 +1380,10 @@ namespace DigLab.conexion
             string conBitacora = "rb.fk_usuario AS id FROM registros_bitacoras rb "
                 + "INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos "
                 + "WHERE " + VigenciaFranjas.DiaDeSesion("ca") + " BETWEEN @Desde AND @Hasta";
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT u.idusuarios, u.numero_identificador,
                        CONCAT_WS(' ', u.apellido_paterno, u.apellido_materno, u.nombre) AS nombre,
-                       " + (Esquema.TieneBajas(conexion) ? "IF(u.activo = 1, 1, 0)" : "1") + @" AS activo,
+                       " + (Esquema.TieneBajas(conexion) ? "CASE WHEN u.activo = 1 THEN 1 ELSE 0 END" : "1") + @" AS activo,
                        cg.grupos_idgrupos, g.nombre_grupo
                 FROM (" + (lectura.ConDadas
                     ? "SELECT " + conBitacora + " UNION SELECT d.fk_alumno FROM asistencias_dadas d WHERE d.activa = 1 AND d.fecha BETWEEN @Desde AND @Hasta"
@@ -1401,7 +1401,7 @@ namespace DigLab.conexion
                 comando.CommandTimeout = 60;
                 comando.Parameters.AddWithValue("@Desde", lectura.DesdeLectura);
                 comando.Parameters.AddWithValue("@Hasta", lectura.HastaLectura);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1560,10 +1560,10 @@ namespace DigLab.conexion
         /// con VigenciaFranjas.SeDaEn), con la vigencia de su clase y la suya propia
         /// (db/20): las de un profesor (DeLaClase), o las de todos con null (E3).
         /// </summary>
-        private static List<FranjaLeida> LeerFranjas(MySqlConnection conexion, int? profesor)
+        private static List<FranjaLeida> LeerFranjas(ConexionBd conexion, int? profesor)
         {
             List<FranjaLeida> franjas = new List<FranjaLeida>();
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT h.idhorarios, h.laboratorios_idlaboratorios, h.dia_semana, h.hora_inicio, h.hora_fin,
                        c.materias_id_materia, c.grupos_idgrupos, c.vigente_desde, c.vigente_hasta,
                        " + VigenciaFranjas.Columnas(Esquema.VigenciaDeFranjas(conexion)) + @",
@@ -1577,7 +1577,7 @@ namespace DigLab.conexion
                     comando.Parameters.AddWithValue("@Profesor", profesor.Value);
                 }
 
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1609,10 +1609,10 @@ namespace DigLab.conexion
         /// mirar si su clase sigue activa: las de un profesor (DeLaClase), o las de
         /// todos con null (E4).
         /// </summary>
-        private static List<ExcepcionLeida> LeerExcepciones(MySqlConnection conexion, int? profesor, DateTime desde, DateTime hasta)
+        private static List<ExcepcionLeida> LeerExcepciones(ConexionBd conexion, int? profesor, DateTime desde, DateTime hasta)
         {
             List<ExcepcionLeida> excepciones = new List<ExcepcionLeida>();
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT x.tipo, x.horarios_idhorarios, x.fecha, x.laboratorios_idlaboratorios, x.hora_inicio, x.hora_fin,
                        c.materias_id_materia, c.grupos_idgrupos, x.idhorario_excepciones, c.idclases, c.usuarios_idusuarios
                 FROM horario_excepciones x
@@ -1627,7 +1627,7 @@ namespace DigLab.conexion
 
                 comando.Parameters.AddWithValue("@Desde", desde.Date);
                 comando.Parameters.AddWithValue("@Hasta", hasta.Date);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1671,7 +1671,7 @@ namespace DigLab.conexion
                 : enOtra.Contains(alumno) && !enLaClase.Contains(alumno);
         }
 
-        private static List<BitacoraLeida> LeerBitacoras(MySqlConnection conexion, List<int> sesiones, bool conRetiro)
+        private static List<BitacoraLeida> LeerBitacoras(ConexionBd conexion, List<int> sesiones, bool conRetiro)
         {
             List<BitacoraLeida> bitacoras = new List<BitacoraLeida>();
             if (sesiones.Count == 0)
@@ -1679,12 +1679,12 @@ namespace DigLab.conexion
                 return bitacoras;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT rb.idregistros_bitacoras, rb.fk_codigo_accesos, rb.fk_usuario, rb.registrado_en, "
-                + (conRetiro ? "(ar.fk_bitacora IS NOT NULL)" : "0") + " AS retirada FROM registros_bitacoras rb "
+                + (conRetiro ? "CASE WHEN ar.fk_bitacora IS NOT NULL THEN 1 ELSE 0 END" : "0") + " AS retirada FROM registros_bitacoras rb "
                 + (conRetiro ? "LEFT JOIN asistencias_retiradas ar ON ar.fk_bitacora = rb.idregistros_bitacoras " : "")
                 + "WHERE rb.fk_codigo_accesos IN (" + string.Join(",", sesiones.Select(i => i.ToString(CultureInfo.InvariantCulture))) + ")", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -1717,7 +1717,7 @@ namespace DigLab.conexion
                 SELECT o.idclases FROM clases o INNER JOIN clases c ON c.idclases = @Clase
                  WHERE o.usuarios_idusuarios = c.usuarios_idusuarios AND o.materias_id_materia = c.materias_id_materia
                    AND o.grupos_idgrupos = c.grupos_idgrupos AND o.idclases <> c.idclases AND o.activa = 1 AND c.activa = 1
-                   AND c.vigente_desde = CURDATE() AND o.vigente_hasta = DATE_SUB(c.vigente_desde, INTERVAL 1 DAY)))";
+                   AND c.vigente_desde = " + Bd.Hoy + @" AND o.vigente_hasta = DATEADD(DAY, -1, c.vigente_desde)))";
 
         /// <summary>
         /// Quita (o devuelve) la asistencia de hoy de un alumno que registro su
@@ -1742,7 +1742,7 @@ namespace DigLab.conexion
 
             string lista = string.Join(",", bitacoras.Select(i => i.ToString(CultureInfo.InvariantCulture)));
             int anuladas = 0;
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.AsistenciaRetirable(conexion))
                 {
@@ -1757,11 +1757,11 @@ namespace DigLab.conexion
                 }
 
                 // Que sean bitacoras de hoy de ese alumno, en sesiones de este profesor.
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT COUNT(*) FROM registros_bitacoras rb "
                     + "INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos "
                     + "WHERE rb.idregistros_bitacoras IN (" + lista + ") AND rb.fk_usuario = @Alumno "
-                    + "AND ca.usuarios_idusuarios = @Profesor AND COALESCE(ca.fecha, DATE(ca.hora_registro)) = CURDATE()", conexion))
+                    + "AND ca.usuarios_idusuarios = @Profesor AND COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) = " + Bd.Hoy + "", conexion))
                 {
                     comando.Parameters.AddWithValue("@Alumno", idAlumno);
                     comando.Parameters.AddWithValue("@Profesor", idProfesor);
@@ -1772,11 +1772,12 @@ namespace DigLab.conexion
                 }
 
                 bool anularDada = quitar && Esquema.AsistenciaDada(conexion);
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
-                    using (MySqlCommand comando = new MySqlCommand(quitar
-                        ? "INSERT IGNORE INTO asistencias_retiradas (fk_bitacora, fk_profesor, retirada_en) SELECT idregistros_bitacoras, @Profesor, NOW() "
-                          + "FROM registros_bitacoras WHERE idregistros_bitacoras IN (" + lista + ")"
+                    using (ComandoBd comando = new ComandoBd(quitar
+                        ? "INSERT INTO asistencias_retiradas (fk_bitacora, fk_profesor, retirada_en) SELECT rb.idregistros_bitacoras, @Profesor, " + Bd.Ahora + " "
+                          + "FROM registros_bitacoras rb WHERE rb.idregistros_bitacoras IN (" + lista + ") "
+                          + "AND NOT EXISTS (SELECT 1 FROM asistencias_retiradas ar WITH (UPDLOCK, HOLDLOCK) WHERE ar.fk_bitacora = rb.idregistros_bitacoras)"
                         : "DELETE FROM asistencias_retiradas WHERE fk_bitacora IN (" + lista + ")", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Profesor", idProfesor);
@@ -1786,10 +1787,10 @@ namespace DigLab.conexion
                     // Registro su bitacora y no esta en el salon: tampoco le cuenta la que se le dio.
                     if (anularDada)
                     {
-                        using (MySqlCommand comando = new MySqlCommand(@"
+                        using (ComandoBd comando = new ComandoBd(@"
                             UPDATE asistencias_dadas
-                               SET activa = NULL, anulada_en = NOW(), anulada_por = @Profesor
-                             WHERE " + DeEstaClaseODeLaDeAntes + @" AND fk_alumno = @Alumno AND fecha = CURDATE() AND activa = 1", conexion, transaccion))
+                               SET activa = NULL, anulada_en = " + Bd.Ahora + @", anulada_por = @Profesor
+                             WHERE " + DeEstaClaseODeLaDeAntes + @" AND fk_alumno = @Alumno AND fecha = " + Bd.Hoy + @" AND activa = 1", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Profesor", idProfesor);
                             comando.Parameters.AddWithValue("@Clase", idClase);
@@ -1817,7 +1818,7 @@ namespace DigLab.conexion
         {
             Permisos.Exigir("Dar asistencia");
             PreparacionDar preparacion = new PreparacionDar();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.AsistenciaDada(conexion))
                 {
@@ -1835,7 +1836,7 @@ namespace DigLab.conexion
                 preparacion.Inicio = bloque.Inicio;
                 preparacion.Fin = bloque.Fin;
                 preparacion.LaboratorioId = bloque.LaboratorioId;
-                using (MySqlCommand comando = new MySqlCommand("SELECT nombre_laboratorio FROM laboratorios WHERE idlaboratorios = @Lab", conexion))
+                using (ComandoBd comando = new ComandoBd("SELECT nombre_laboratorio FROM laboratorios WHERE idlaboratorios = @Lab", conexion))
                 {
                     comando.Parameters.AddWithValue("@Lab", bloque.LaboratorioId);
                     object nombre = comando.ExecuteScalar();
@@ -1847,7 +1848,7 @@ namespace DigLab.conexion
                 {
                     preparacion.Equipos = Consultas.EquiposDelLaboratorio(conexion, bloque.LaboratorioId);
                 }
-                catch (MySqlException ex)
+                catch (SqlException ex)
                 {
                     Log.Aviso("Dar asistencia: no se pudieron leer los equipos del laboratorio " + bloque.LaboratorioId + ": " + ex.Message);
                 }
@@ -1855,17 +1856,17 @@ namespace DigLab.conexion
                 if (Esquema.EquiposSinInternet(conexion))
                 {
                     List<string> avisos = new List<string>();
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         SELECT rb.equipos_sin_internet
                         FROM registros_bitacoras rb
                         INNER JOIN codigos_accesos s ON s.idcodigos_accesos = rb.fk_codigo_accesos
                         INNER JOIN clases c ON c.idclases = @Clase
-                        WHERE s.fecha = CURDATE() AND s.usuarios_idusuarios = c.usuarios_idusuarios
+                        WHERE s.fecha = " + Bd.Hoy + @" AND s.usuarios_idusuarios = c.usuarios_idusuarios
                           AND s.materias_id_materia = c.materias_id_materia AND s.grupos_idgrupos = c.grupos_idgrupos
                           AND rb.equipos_sin_internet IS NOT NULL AND rb.equipos_sin_internet <> ''", conexion))
                     {
                         comando.Parameters.AddWithValue("@Clase", idClase);
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             while (reader.Read())
                             {
@@ -1899,31 +1900,30 @@ namespace DigLab.conexion
                 return null;
             }
 
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 bool conBajas = Esquema.TieneBajas(conexion);
                 bool conDadas = Esquema.AsistenciaDada(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT u.idusuarios, u.numero_identificador,
+                using (ComandoBd comando = new ComandoBd(@"
+                    SELECT TOP 1 u.idusuarios, u.numero_identificador,
                            CONCAT_WS(' ', u.apellido_paterno, u.apellido_materno, u.nombre) AS nombre,
-                           u.fk_tipo_usuario, " + (conBajas ? "IF(u.activo = 1, 1, 0)" : "1") + @" AS activo,
+                           u.fk_tipo_usuario, " + (conBajas ? "CASE WHEN u.activo = 1 THEN 1 ELSE 0 END" : "1") + @" AS activo,
                            (SELECT COUNT(*) FROM registros_bitacoras rb
                               INNER JOIN codigos_accesos s ON s.idcodigos_accesos = rb.fk_codigo_accesos
                               INNER JOIN clases c ON c.idclases = @Clase
-                             WHERE rb.fk_usuario = u.idusuarios AND s.fecha = CURDATE()
+                             WHERE rb.fk_usuario = u.idusuarios AND s.fecha = " + Bd.Hoy + @"
                                AND s.usuarios_idusuarios = c.usuarios_idusuarios AND s.materias_id_materia = c.materias_id_materia
                                AND s.grupos_idgrupos = c.grupos_idgrupos) AS bitacoras_hoy,
                            " + (conDadas
                                 ? @"(SELECT COUNT(*) FROM asistencias_dadas d
-                             WHERE " + DeEstaClaseODeLaDeAntes + @" AND d.fecha = CURDATE() AND d.fk_alumno = u.idusuarios AND d.activa = 1)"
+                             WHERE " + DeEstaClaseODeLaDeAntes + @" AND d.fecha = " + Bd.Hoy + @" AND d.fk_alumno = u.idusuarios AND d.activa = 1)"
                                 : "0") + @" AS dada_hoy
                     FROM usuarios u
-                    WHERE u.numero_identificador = @Matricula
-                    LIMIT 1", conexion))
+                    WHERE u.numero_identificador = @Matricula", conexion))
                 {
                     comando.Parameters.AddWithValue("@Clase", idClase);
                     comando.Parameters.AddWithValue("@Matricula", matricula);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         if (!reader.Read())
                         {
@@ -1985,7 +1985,7 @@ namespace DigLab.conexion
                 equipo = equipo.Substring(0, AsistenciasDadas.LargoEquipo).TrimEnd();
             }
 
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.AsistenciaDada(conexion))
                 {
@@ -2002,8 +2002,8 @@ namespace DigLab.conexion
 
                 // El UNIQUE solo ve esta clase: con "Ahora mismo" pudo darsela hoy en la de
                 // antes de su terna, y esa ya cuenta en esta (DadasQueCuentan).
-                using (MySqlCommand comando = new MySqlCommand(
-                    "SELECT COUNT(*) FROM asistencias_dadas WHERE " + DeEstaClaseODeLaDeAntes + " AND fk_alumno = @Alumno AND fecha = CURDATE() AND activa = 1", conexion))
+                using (ComandoBd comando = new ComandoBd(
+                    "SELECT COUNT(*) FROM asistencias_dadas WHERE " + DeEstaClaseODeLaDeAntes + " AND fk_alumno = @Alumno AND fecha = " + Bd.Hoy + " AND activa = 1", conexion))
                 {
                     comando.Parameters.AddWithValue("@Clase", idClase);
                     comando.Parameters.AddWithValue("@Alumno", idAlumno);
@@ -2019,22 +2019,22 @@ namespace DigLab.conexion
                 // segundo en que termina la clase ya no se da.
                 try
                 {
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         INSERT INTO asistencias_dadas
                             (fk_clase, fecha, fk_alumno, fk_codigo_accesos, fk_profesor, dada_en, motivo, numero_computadora, comentario, dada_desde, activa)
-                        SELECT c.idclases, ca.fecha, u.idusuarios, ca.idcodigos_accesos, @Profesor, NOW(), @Motivo, @Equipo, @Comentario, @Desde, 1
+                        SELECT c.idclases, ca.fecha, u.idusuarios, ca.idcodigos_accesos, @Profesor, " + Bd.Ahora + @", @Motivo, @Equipo, @Comentario, @Desde, 1
                         FROM codigos_accesos ca
                         INNER JOIN clases c   ON c.idclases = @Clase
                         INNER JOIN usuarios u ON u.idusuarios = @Alumno AND u.fk_tipo_usuario = 1" + (conBajas ? " AND u.activo = 1" : "") + @"
                         INNER JOIN usuarios p ON p.idusuarios = @Profesor" + (conBajas ? " AND p.activo = 1" : "") + @"
-                        WHERE ca.idcodigos_accesos = @Sesion AND ca.fecha = CURDATE()
-                          AND NOW() >= TIMESTAMP(ca.fecha, ca.hora_entrada) AND NOW() < TIMESTAMP(ca.fecha, ca.hora_salida)
+                        WHERE ca.idcodigos_accesos = @Sesion AND ca.fecha = " + Bd.Hoy + @"
+                          AND " + Bd.Ahora + @" >= DATEADD(SECOND, DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), ca.hora_entrada), CAST(ca.fecha AS DATETIME2(0))) AND " + Bd.Ahora + @" < DATEADD(SECOND, DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), ca.hora_salida), CAST(ca.fecha AS DATETIME2(0)))
                           AND ca.usuarios_idusuarios = @Profesor AND c.usuarios_idusuarios = @Profesor
                           AND ca.materias_id_materia = c.materias_id_materia AND ca.grupos_idgrupos = c.grupos_idgrupos
-                          AND c.activa = 1 AND CURDATE() BETWEEN c.vigente_desde AND c.vigente_hasta
+                          AND c.activa = 1 AND " + Bd.Hoy + @" BETWEEN c.vigente_desde AND c.vigente_hasta
                           AND NOT EXISTS (SELECT 1 FROM registros_bitacoras rb
                                           INNER JOIN codigos_accesos s ON s.idcodigos_accesos = rb.fk_codigo_accesos
-                                          WHERE rb.fk_usuario = u.idusuarios AND s.fecha = CURDATE()
+                                          WHERE rb.fk_usuario = u.idusuarios AND s.fecha = " + Bd.Hoy + @"
                                             AND s.usuarios_idusuarios = c.usuarios_idusuarios AND s.materias_id_materia = c.materias_id_materia
                                             AND s.grupos_idgrupos = c.grupos_idgrupos)", conexion))
                     {
@@ -2054,7 +2054,7 @@ namespace DigLab.conexion
                         }
                     }
                 }
-                catch (MySqlException ex) when (ex.Number == 1062)
+                catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
                 {
                     return "Ya le diste la asistencia hoy en esta clase.";
                 }
@@ -2069,33 +2069,33 @@ namespace DigLab.conexion
         /// la asistencia (db/17), hoy ya registro. Un SELECT de subconsultas sin FROM
         /// (vale en MariaDB 5.5 porque no lleva WHERE).
         /// </summary>
-        private static string PorQueNoSeDio(MySqlConnection conexion, int idClase, int idAlumno, int sesion, SesionAgenda bloque, bool conBajas)
+        private static string PorQueNoSeDio(ConexionBd conexion, int idClase, int idAlumno, int sesion, SesionAgenda bloque, bool conBajas)
         {
             const string Terna = "s.usuarios_idusuarios = c.usuarios_idusuarios AND s.materias_id_materia = c.materias_id_materia AND s.grupos_idgrupos = c.grupos_idgrupos";
             bool conRetiro = Esquema.AsistenciaRetirable(conexion);
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT (SELECT COUNT(*) FROM codigos_accesos ca
-                         WHERE ca.idcodigos_accesos = @Sesion AND ca.fecha = CURDATE()
-                           AND NOW() >= TIMESTAMP(ca.fecha, ca.hora_entrada) AND NOW() < TIMESTAMP(ca.fecha, ca.hora_salida)) AS en_curso,
-                       (SELECT TIME(ca.hora_salida) FROM codigos_accesos ca WHERE ca.idcodigos_accesos = @Sesion) AS salida,
+                         WHERE ca.idcodigos_accesos = @Sesion AND ca.fecha = " + Bd.Hoy + @"
+                           AND " + Bd.Ahora + @" >= DATEADD(SECOND, DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), ca.hora_entrada), CAST(ca.fecha AS DATETIME2(0))) AND " + Bd.Ahora + @" < DATEADD(SECOND, DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), ca.hora_salida), CAST(ca.fecha AS DATETIME2(0)))) AS en_curso,
+                       (SELECT CAST(ca.hora_salida AS TIME(0)) FROM codigos_accesos ca WHERE ca.idcodigos_accesos = @Sesion) AS salida,
                        (SELECT COUNT(*) FROM usuarios u
                          WHERE u.idusuarios = @Alumno AND u.fk_tipo_usuario = 1" + (conBajas ? " AND u.activo = 1" : "") + @") AS estudiante_activo,
                        (SELECT COUNT(*) FROM registros_bitacoras rb
                           INNER JOIN codigos_accesos s ON s.idcodigos_accesos = rb.fk_codigo_accesos
                           INNER JOIN clases c ON c.idclases = @Clase
-                         WHERE rb.fk_usuario = @Alumno AND s.fecha = CURDATE() AND " + Terna + @") AS bitacoras_hoy,
+                         WHERE rb.fk_usuario = @Alumno AND s.fecha = " + Bd.Hoy + @" AND " + Terna + @") AS bitacoras_hoy,
                        " + (conRetiro
                             ? @"(SELECT COUNT(*) FROM asistencias_retiradas ar
                           INNER JOIN registros_bitacoras rb ON rb.idregistros_bitacoras = ar.fk_bitacora
                           INNER JOIN codigos_accesos s ON s.idcodigos_accesos = rb.fk_codigo_accesos
                           INNER JOIN clases c ON c.idclases = @Clase
-                         WHERE rb.fk_usuario = @Alumno AND s.fecha = CURDATE() AND " + Terna + ")"
+                         WHERE rb.fk_usuario = @Alumno AND s.fecha = " + Bd.Hoy + @" AND " + Terna + ")"
                             : "0") + " AS retiradas_hoy", conexion))
             {
                 comando.Parameters.AddWithValue("@Sesion", sesion);
                 comando.Parameters.AddWithValue("@Alumno", idAlumno);
                 comando.Parameters.AddWithValue("@Clase", idClase);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (reader.Read())
                     {
@@ -2138,7 +2138,7 @@ namespace DigLab.conexion
         public string QuitarLaQueDiste(int idClase, int idProfesor, int idAlumno)
         {
             Permisos.Exigir("Quitar una asistencia dada");
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.AsistenciaDada(conexion))
                 {
@@ -2152,14 +2152,13 @@ namespace DigLab.conexion
                 }
 
                 // La ventana del bloque se leyo hace un momento en esta misma conexion. En
-                // segundos: un TimeSpan llega como texto ('0 09:30:00.000000') y CURTIME()
-                // se compararia con el como texto.
-                using (MySqlCommand comando = new MySqlCommand(@"
+                // segundos desde la medianoche (en MySQL un TimeSpan llegaba como texto).
+                using (ComandoBd comando = new ComandoBd(@"
                     UPDATE asistencias_dadas
-                       SET activa = NULL, anulada_en = NOW(), anulada_por = @Profesor
-                     WHERE " + DeEstaClaseODeLaDeAntes + @" AND fk_alumno = @Alumno AND fecha = CURDATE() AND activa = 1
+                       SET activa = NULL, anulada_en = " + Bd.Ahora + @", anulada_por = @Profesor
+                     WHERE " + DeEstaClaseODeLaDeAntes + @" AND fk_alumno = @Alumno AND fecha = " + Bd.Hoy + @" AND activa = 1
                        AND fk_profesor = @Profesor
-                       AND TIME_TO_SEC(CURTIME()) >= @Inicio AND TIME_TO_SEC(CURTIME()) < @Fin", conexion))
+                       AND " + Bd.Segundos(Bd.HoraActual) + @" >= @Inicio AND " + Bd.Segundos(Bd.HoraActual) + @" < @Fin", conexion))
                 {
                     comando.Parameters.AddWithValue("@Profesor", idProfesor);
                     comando.Parameters.AddWithValue("@Clase", idClase);
@@ -2169,8 +2168,8 @@ namespace DigLab.conexion
                     if (comando.ExecuteNonQuery() == 0)
                     {
                         // Si aun la tiene, es que la clase termino entre las dos sentencias.
-                        using (MySqlCommand sigue = new MySqlCommand(
-                            "SELECT COUNT(*) FROM asistencias_dadas WHERE " + DeEstaClaseODeLaDeAntes + " AND fk_alumno = @Alumno AND fecha = CURDATE() AND activa = 1 AND fk_profesor = @Profesor",
+                        using (ComandoBd sigue = new ComandoBd(
+                            "SELECT COUNT(*) FROM asistencias_dadas WHERE " + DeEstaClaseODeLaDeAntes + " AND fk_alumno = @Alumno AND fecha = " + Bd.Hoy + " AND activa = 1 AND fk_profesor = @Profesor",
                             conexion))
                         {
                             sigue.Parameters.AddWithValue("@Profesor", idProfesor);
@@ -2195,12 +2194,12 @@ namespace DigLab.conexion
         /// agrupan por ClaseId y cada grupo pasa por AplicarDadas). Una consulta;
         /// quien llama ya sabe que la base tiene db/22 (Esquema.AsistenciaDada).
         /// </summary>
-        internal static List<AsistenciaDada> LeerDadas(MySqlConnection conexion, int? idClase, DateTime desde, DateTime hasta)
+        internal static List<AsistenciaDada> LeerDadas(ConexionBd conexion, int? idClase, DateTime desde, DateTime hasta)
         {
             List<AsistenciaDada> dadas = new List<AsistenciaDada>();
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT d.idasistencias_dadas, d.fk_clase, d.fecha, d.fk_alumno, d.fk_codigo_accesos, d.fk_profesor, d.dada_en, d.motivo,
-                       d.numero_computadora, d.comentario, TIME(ca.hora_entrada) AS entrada, TIME(ca.hora_salida) AS salida,
+                       d.numero_computadora, d.comentario, CAST(ca.hora_entrada AS TIME(0)) AS entrada, CAST(ca.hora_salida AS TIME(0)) AS salida,
                        ca.laboratorios_idlaboratorios AS lab
                 FROM asistencias_dadas d
                 INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = d.fk_codigo_accesos
@@ -2213,7 +2212,7 @@ namespace DigLab.conexion
 
                 comando.Parameters.AddWithValue("@Desde", desde.Date);
                 comando.Parameters.AddWithValue("@Hasta", hasta.Date);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -2226,7 +2225,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Una fila con las columnas de LeerDadas (por nombre).</summary>
-        internal static AsistenciaDada LeerDada(MySqlDataReader reader)
+        internal static AsistenciaDada LeerDada(LectorBd reader)
         {
             int equipo = reader.GetOrdinal("numero_computadora");
             int comentario = reader.GetOrdinal("comentario");
@@ -2312,7 +2311,7 @@ namespace DigLab.conexion
         /// usuarios_numero_identificador guarda el id). Si tiene varias filas con
         /// grupo, queda la de mayor id (la ultima en el ORDER BY), como en E7.
         /// </summary>
-        private static Dictionary<int, int> LeerGrupos(MySqlConnection conexion, List<int> alumnos)
+        private static Dictionary<int, int> LeerGrupos(ConexionBd conexion, List<int> alumnos)
         {
             Dictionary<int, int> grupos = new Dictionary<int, int>();
             if (alumnos.Count == 0)
@@ -2320,10 +2319,10 @@ namespace DigLab.conexion
                 return grupos;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT usuarios_numero_identificador, grupos_idgrupos FROM carrera_grupo_semestre WHERE grupos_idgrupos IS NOT NULL AND usuarios_numero_identificador IN ("
                 + string.Join(",", alumnos.Select(i => i.ToString(CultureInfo.InvariantCulture))) + ") ORDER BY idcarrera_grupo_semestre", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -2338,7 +2337,7 @@ namespace DigLab.conexion
         /// Matricula y "Apellidos Nombre" de las cuentas de alumno de esos ids; las
         /// demas no salen (Calcular las deja fuera de la lista).
         /// </summary>
-        private static Dictionary<int, EstudianteLeido> LeerNombres(MySqlConnection conexion, List<int> ids)
+        private static Dictionary<int, EstudianteLeido> LeerNombres(ConexionBd conexion, List<int> ids)
         {
             Dictionary<int, EstudianteLeido> estudiantes = new Dictionary<int, EstudianteLeido>();
             if (ids.Count == 0)
@@ -2346,10 +2345,10 @@ namespace DigLab.conexion
                 return estudiantes;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idusuarios, numero_identificador, CONCAT_WS(' ', apellido_paterno, apellido_materno, nombre) FROM usuarios "
                 + "WHERE fk_tipo_usuario = 1 AND idusuarios IN (" + string.Join(",", ids.Select(i => i.ToString(CultureInfo.InvariantCulture))) + ")", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {

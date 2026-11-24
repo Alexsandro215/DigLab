@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -37,19 +37,19 @@ namespace DigLab.conexion
             + "Hasta aplicarla cada clase sigue con su propio codigo.");
 
         /// <summary>True si usuarios tiene activo y baja_en (db/08_migracion_bajas.sql).</summary>
-        public static bool TieneBajas(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool TieneBajas(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return Bajas.Existe(conexion, transaccion);
         }
 
         /// <summary>True si cada profesor tiene un codigo para todas sus clases (db/09_codigo_por_profesor.sql).</summary>
-        public static bool CodigoPorProfesor(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool CodigoPorProfesor(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return CodigosDeProfesor.Existe(conexion, transaccion);
         }
 
         /// <summary>True si laboratorios tiene activo (db/08_migracion_bajas.sql).</summary>
-        public static bool LaboratoriosDesactivables(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool LaboratoriosDesactivables(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return LaboratoriosActivos.Existe(conexion, transaccion);
         }
@@ -63,13 +63,13 @@ namespace DigLab.conexion
             + "Hasta aplicarla no se sabe cuando llego al servidor una bitacora que se subio desde la cola.");
 
         /// <summary>True si la bitacora guarda los equipos de alrededor sin internet (db/10_red_y_autoregistro.sql).</summary>
-        public static bool EquiposSinInternet(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool EquiposSinInternet(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return AvisosSinInternet.Existe(conexion, transaccion);
         }
 
         /// <summary>True si la bitacora guarda cuando llego al servidor (db/10_red_y_autoregistro.sql).</summary>
-        public static bool HoraDeLlegada(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool HoraDeLlegada(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return Llegadas.Existe(conexion, transaccion);
         }
@@ -79,7 +79,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla todos los laboratorios usan el codigo fijo de cada profesor y el administrador no puede cambiarlo.");
 
         /// <summary>True si cada laboratorio guarda como entran los alumnos a sus clases (db/11_modo_de_acceso.sql).</summary>
-        public static bool ModoDeAcceso(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool ModoDeAcceso(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return ColumnaModo.Existe(conexion, transaccion);
         }
@@ -89,7 +89,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla el color de cada profesor sale solo y no se puede elegir.");
 
         /// <summary>True si se guarda el color elegido para cada profesor (db/12_color_profesor.sql).</summary>
-        public static bool ColorDeProfesor(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool ColorDeProfesor(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return ColumnaColor.Existe(conexion, transaccion);
         }
@@ -100,7 +100,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla, \"Olvidaste tu contrasena?\" solo funciona en los equipos con UrlRecuperacion en DigLab.exe.config.");
 
         /// <summary>True si la base guarda los ajustes de toda la escuela (db/13_recuperacion_contrasena.sql).</summary>
-        public static bool Ajustes(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool Ajustes(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaAjustes.Existe(conexion, transaccion);
         }
@@ -121,13 +121,13 @@ namespace DigLab.conexion
         /// True si la base guarda que docente esta enlazado con su numero de
         /// empleado del SIIA y quien espera que lo enlacen (db/24_docentes_siia.sql).
         /// </summary>
-        public static bool EnlacesSiia(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool EnlacesSiia(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return ColumnaEnlaceSiia.Existe(conexion, transaccion) && TablaSolicitudesSiia.Existe(conexion, transaccion);
         }
 
         /// <summary>True si la base guarda los codigos de "Olvidaste tu contrasena?" (db/13_recuperacion_contrasena.sql).</summary>
-        public static bool Recuperacion(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool Recuperacion(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaRecuperacion.Existe(conexion, transaccion);
         }
@@ -139,7 +139,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla el profesor no puede reportar fallas desde su panel.");
 
         /// <summary>True si el profesor puede reportar fallas de su clase en curso (db/15_reportes_profesor.sql).</summary>
-        public static bool ReportesDeProfesor(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool ReportesDeProfesor(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaReportesProfesor.Existe(conexion, transaccion);
         }
@@ -151,7 +151,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla el profesor no puede quitar la asistencia a quien registro sin estar en el salon.");
 
         /// <summary>True si el profesor puede quitar asistencias durante su clase (db/17_asistencia_retirada.sql).</summary>
-        public static bool AsistenciaRetirable(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool AsistenciaRetirable(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaAsistenciasRetiradas.Existe(conexion, transaccion);
         }
@@ -167,7 +167,7 @@ namespace DigLab.conexion
         /// True si el profesor puede dar la asistencia, durante su clase, a quien no
         /// pudo registrar su bitacora, y las listas la cuentan (db/22_asistencia_dada.sql).
         /// </summary>
-        public static bool AsistenciaDada(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool AsistenciaDada(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaAsistenciasDadas.Existe(conexion, transaccion);
         }
@@ -180,7 +180,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla, las pestanas Configuraciones y Aplicacion solo lo explican.");
 
         /// <summary>True si estan las tablas de las configuraciones de horario (db/16_ciclo_preliminar.sql).</summary>
-        public static bool CicloPreliminar(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool CicloPreliminar(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablasCicloPreliminar.Existe(conexion, transaccion);
         }
@@ -195,7 +195,7 @@ namespace DigLab.conexion
         /// True si se pueden guardar varias configuraciones de horario con nombre,
         /// prepararlas y aplicarlas (db/23_horarios_guardados.sql, sobre la 16).
         /// </summary>
-        public static bool HorariosGuardados(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool HorariosGuardados(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaGuardados.Existe(conexion, transaccion);
         }
@@ -211,7 +211,7 @@ namespace DigLab.conexion
         /// Solo desde las pantallas del profesor: con la sesion de un encargado
         /// escribiria en su log que falta la 19, y no seria cierto.
         /// </summary>
-        public static bool PersonalizacionDeClases(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool PersonalizacionDeClases(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaPersonalizacion.Existe(conexion, transaccion);
         }
@@ -221,7 +221,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla cada franja vale toda la vigencia de su clase y cambiarla reescribe las semanas pasadas.");
 
         /// <summary>True si cada franja puede tener su propia vigencia (db/20_vigencia_franjas.sql).</summary>
-        public static bool VigenciaDeFranjas(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool VigenciaDeFranjas(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return ColumnaVigenciaFranja.Existe(conexion, transaccion);
         }
@@ -235,7 +235,7 @@ namespace DigLab.conexion
             + "en la base de quien ni cuando, y no hay alertas de cambios de horario.");
 
         /// <summary>True si la base guarda quien cambio que y cuando (db/21_historial_cambios.sql).</summary>
-        public static bool HistorialDeCambios(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool HistorialDeCambios(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaHistorial.Existe(conexion, transaccion);
         }
@@ -252,7 +252,7 @@ namespace DigLab.conexion
         /// True si la base guarda las horas que faltan por asignar en el horario en
         /// uso (db/25_horas_por_asignar.sql): reemplazar una clase y "Falta asignar".
         /// </summary>
-        public static bool HorasPorAsignar(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool HorasPorAsignar(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaPorAsignar.Existe(conexion, transaccion);
         }
@@ -265,7 +265,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla, lo reportado se queda en naranja y en Alertas y no se puede dar por resuelto.");
 
         /// <summary>True si se pueden dar por resueltas las fallas reportadas (db/26_fallas_resueltas.sql).</summary>
-        public static bool FallasResueltas(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool FallasResueltas(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaFallasResueltas.Existe(conexion, transaccion);
         }
@@ -278,7 +278,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla, en este equipo no vale ninguna suspensión de acceso y no se puede suspender a nadie.");
 
         /// <summary>True si se puede suspender el acceso de un estudiante y este equipo lo ve (db/27_suspensiones.sql).</summary>
-        public static bool Suspensiones(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool Suspensiones(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaSuspensiones.Existe(conexion, transaccion);
         }
@@ -291,7 +291,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla, este equipo solo acepta la memoria de emergencia que se autorizó al instalarlo.");
 
         /// <summary>True si las memorias de emergencia se registran en la base y este equipo las ve (db/28_memorias_emergencia.sql).</summary>
-        public static bool MemoriasEmergencia(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool MemoriasEmergencia(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaMemoriasEmergencia.Existe(conexion, transaccion);
         }
@@ -301,7 +301,7 @@ namespace DigLab.conexion
             + "falta db/29_actualizaciones.sql. Hasta aplicarla, DigLab no busca versiones nuevas en la base.");
 
         /// <summary>True si las versiones de DigLab se publican en la base y este equipo las ve (db/29_actualizaciones.sql).</summary>
-        public static bool Actualizaciones(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool Actualizaciones(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaActualizaciones.Existe(conexion, transaccion);
         }
@@ -311,7 +311,7 @@ namespace DigLab.conexion
             + "db/29_actualizaciones.sql. Hasta entonces, «Actualizar ya» no llega a los equipos (se actualizan solos en 10 minutos).");
 
         /// <summary>True si la administracion puede mandar ordenes a los equipos ("actualizar ya") y este equipo las ve (db/29).</summary>
-        public static bool OrdenesEquipos(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool OrdenesEquipos(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaOrdenesEquipos.Existe(conexion, transaccion);
         }
@@ -321,7 +321,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla, los equipos no dejan su estado y Mantenimiento (en Laboratorios) no los ve.");
 
         /// <summary>True si cada equipo del laboratorio deja su estado en la base (db/30_equipos.sql).</summary>
-        public static bool EquiposEstado(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool EquiposEstado(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaEquiposEstado.Existe(conexion, transaccion);
         }
@@ -331,7 +331,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla, el kiosco no se puede quitar desde la administración.");
 
         /// <summary>True si la administracion puede quitar el kiosco de un laboratorio y este equipo lo ve (db/30).</summary>
-        public static bool KioscoPorLaboratorio(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool KioscoPorLaboratorio(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaKioscoPorLaboratorio.Existe(conexion, transaccion);
         }
@@ -349,7 +349,7 @@ namespace DigLab.conexion
             + "Hasta aplicarla, una suspension vale en todos los laboratorios.");
 
         /// <summary>True si una suspension puede valer solo en los laboratorios de un grupo (db/31).</summary>
-        public static bool SuspensionesPorGrupo(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool SuspensionesPorGrupo(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return ColumnaSuspensionPorGrupo.Existe(conexion, transaccion);
         }
@@ -359,19 +359,19 @@ namespace DigLab.conexion
             + "Hasta aplicarla, las plantillas de horario son de toda la escuela.");
 
         /// <summary>True si cada plantilla de horario es de un grupo de laboratorios (db/31, fase 3: Proximo ciclo por grupo).</summary>
-        public static bool PlantillasPorGrupo(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool PlantillasPorGrupo(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return ColumnaPlantillasPorGrupo.Existe(conexion, transaccion);
         }
 
         /// <summary>True si hay grupos de laboratorios con sus administradores (db/31_grupos.sql, 2026-11-23).</summary>
-        public static bool Grupos(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool Grupos(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return TablaGrupos.Existe(conexion, transaccion);
         }
 
         /// <summary>True si se puede elegir, por laboratorio, reiniciar o suspender al terminar cada clase (db/30, 2026-11-23).</summary>
-        public static bool AlTerminarLaClase(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool AlTerminarLaClase(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return ColumnaAlTerminar.Existe(conexion, transaccion);
         }
@@ -386,7 +386,7 @@ namespace DigLab.conexion
         /// laboratorio sin codigos. Una vez visto, no se vuelve a preguntar; si
         /// falta, no se pregunta otra vez con esa cuenta hasta pasado un minuto.
         /// </summary>
-        public static bool UsoLibre(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool UsoLibre(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             string cuenta = CuentaDe(conexion);
             lock (candadoTipo)
@@ -403,9 +403,9 @@ namespace DigLab.conexion
             }
 
             int nulas;
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT COUNT(*) FROM information_schema.COLUMNS " +
-                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'codigos_accesos' AND IS_NULLABLE = 'YES' " +
+                "WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'codigos_accesos' AND IS_NULLABLE = 'YES' " +
                 "AND COLUMN_NAME IN ('usuarios_idusuarios', 'materias_id_materia', 'grupos_idgrupos')", conexion, transaccion))
             {
                 nulas = Convert.ToInt32(comando.ExecuteScalar());
@@ -441,7 +441,7 @@ namespace DigLab.conexion
         /// abran a la vez dos paneles y un equipo. El si lo recuerda siempre; el
         /// no, un minuto con esa cuenta.
         /// </summary>
-        public static bool SesionesUnicas(MySqlConnection conexion)
+        public static bool SesionesUnicas(ConexionBd conexion)
         {
             string cuenta = CuentaDe(conexion);
             lock (candadoTipo)
@@ -458,10 +458,12 @@ namespace DigLab.conexion
             }
 
             int unicos;
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT COUNT(DISTINCT COLUMN_NAME) FROM information_schema.STATISTICS " +
-                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'codigos_accesos' AND NON_UNIQUE = 0 " +
-                "AND SEQ_IN_INDEX = 1 AND COLUMN_NAME IN ('horarios_idhorarios', 'horario_excepciones_id')", conexion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT COUNT(DISTINCT c.name) FROM sys.indexes i " +
+                "INNER JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal = 1 " +
+                "INNER JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id " +
+                "WHERE i.object_id = OBJECT_ID('dbo.codigos_accesos') AND i.is_unique = 1 " +
+                "AND c.name IN ('horarios_idhorarios', 'horario_excepciones_id')", conexion))
             {
                 unicos = Convert.ToInt32(comando.ExecuteScalar());
             }
@@ -489,7 +491,7 @@ namespace DigLab.conexion
         /// de los equipos (db/07). Una vez visto, no se vuelve a preguntar; si
         /// falta, no se pregunta otra vez con esa cuenta hasta pasado un minuto.
         /// </summary>
-        public static bool AlumnoPorDefecto(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool AlumnoPorDefecto(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             string cuenta = CuentaDe(conexion);
             lock (candadoTipo)
@@ -506,15 +508,15 @@ namespace DigLab.conexion
             }
 
             object defecto;
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS " +
-                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuarios' AND COLUMN_NAME = 'fk_tipo_usuario'", conexion, transaccion))
+                "WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'usuarios' AND COLUMN_NAME = 'fk_tipo_usuario'", conexion, transaccion))
             {
                 defecto = comando.ExecuteScalar();
             }
 
-            // MariaDB 10.2.7 y posteriores ponen comillas a los valores por defecto de texto; un numero sale tal cual.
-            bool es1 = defecto != null && defecto != DBNull.Value && defecto.ToString().Trim('\'') == "1";
+            // SQL Server lo da entre parentesis: "((1))" (MariaDB 10.2.7 y posteriores, con comillas).
+            bool es1 = defecto != null && defecto != DBNull.Value && defecto.ToString().Trim('\'', '(', ')', ' ') == "1";
             lock (candadoTipo)
             {
                 alumnoPorDefecto = es1;
@@ -539,7 +541,7 @@ namespace DigLab.conexion
         /// nuevo. Una vez visto, no se vuelve a preguntar; si falta, no se pregunta
         /// otra vez con esa cuenta hasta pasado un minuto.
         /// </summary>
-        public static bool CarreraSinGrupo(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool CarreraSinGrupo(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             string cuenta = CuentaDe(conexion);
             lock (candadoTipo)
@@ -556,9 +558,9 @@ namespace DigLab.conexion
             }
 
             int obligatorias;
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT COUNT(*) FROM information_schema.COLUMNS " +
-                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'carrera_grupo_semestre' " +
+                "WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'carrera_grupo_semestre' " +
                 "AND COLUMN_NAME IN ('grupos_idgrupos', 'semestres_idsemestres') AND IS_NULLABLE = 'NO'", conexion, transaccion))
             {
                 obligatorias = Convert.ToInt32(comando.ExecuteScalar());
@@ -595,7 +597,7 @@ namespace DigLab.conexion
         /// vez visto, no se vuelve a preguntar; si falta, no se pregunta otra vez
         /// con esa cuenta hasta pasado un minuto.
         /// </summary>
-        public static bool TipoEncargado(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool TipoEncargado(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             string cuenta = CuentaDe(conexion);
             lock (candadoTipo)
@@ -612,8 +614,8 @@ namespace DigLab.conexion
             }
 
             bool hayCatalogo;
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tipo_usuarios'", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'tipo_usuarios'", conexion, transaccion))
             {
                 hayCatalogo = Convert.ToInt32(comando.ExecuteScalar()) > 0;
             }
@@ -621,7 +623,7 @@ namespace DigLab.conexion
             bool listo = !hayCatalogo;
             if (hayCatalogo)
             {
-                using (MySqlCommand comando = new MySqlCommand("SELECT COUNT(*) FROM tipo_usuarios WHERE idtipo_usuarios = 4", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd("SELECT COUNT(*) FROM tipo_usuarios WHERE idtipo_usuarios = 4", conexion, transaccion))
                 {
                     listo = Convert.ToInt32(comando.ExecuteScalar()) > 0;
                 }
@@ -647,17 +649,17 @@ namespace DigLab.conexion
         }
 
         /// <summary>
-        /// La cuenta de MySQL de una conexion ("usuario@servidor:puerto/base").
+        /// La cuenta de la base de una conexion ("usuario@servidor/base").
         /// Lo que se ve en information_schema depende de sus permisos, y un mismo
         /// proceso pasa por varias: la del equipo y, mientras entra un encargado
         /// de laboratorio, la de solo consulta (Conexion.UsarCuentaDeSesion).
         /// </summary>
-        internal static string CuentaDe(MySqlConnection conexion)
+        internal static string CuentaDe(ConexionBd conexion)
         {
             try
             {
-                MySqlConnectionStringBuilder datos = new MySqlConnectionStringBuilder(conexion.ConnectionString);
-                return (datos.UserID ?? "") + "@" + (datos.Server ?? "") + ":" + datos.Port + "/" + (conexion.Database ?? "");
+                SqlConnectionStringBuilder datos = new SqlConnectionStringBuilder(conexion.ConnectionString);
+                return (datos.IntegratedSecurity ? "(windows)" : datos.UserID ?? "") + "@" + (datos.DataSource ?? "") + "/" + (conexion.Database ?? "");
             }
             catch (Exception)
             {
@@ -712,7 +714,7 @@ namespace DigLab.conexion
                 this.aviso = aviso;
             }
 
-            public bool Existe(MySqlConnection conexion, MySqlTransaction transaccion)
+            public bool Existe(ConexionBd conexion, TransaccionBd transaccion)
             {
                 string cuenta = CuentaDe(conexion);
                 lock (candado)
@@ -729,9 +731,9 @@ namespace DigLab.conexion
                 }
 
                 bool hay;
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT COUNT(*) FROM information_schema.COLUMNS " +
-                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @Tabla AND COLUMN_NAME = @Columna", conexion, transaccion))
+                    "WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = @Tabla AND COLUMN_NAME = @Columna", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Tabla", tabla);
                     comando.Parameters.AddWithValue("@Columna", nombre);

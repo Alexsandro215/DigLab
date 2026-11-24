@@ -5,7 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -101,7 +101,7 @@ namespace DigLab.conexion
         /// la pantalla del alumno pase al modo sin conexion. Los errores de
         /// conexion si se propagan, como los de cualquier consulta.
         /// </summary>
-        public static ModoCodigo Leer(MySqlConnection conexion, int idLaboratorio, MySqlTransaction transaccion = null)
+        public static ModoCodigo Leer(ConexionBd conexion, int idLaboratorio, TransaccionBd transaccion = null)
         {
             try
             {
@@ -110,14 +110,14 @@ namespace DigLab.conexion
                     return ModoCodigo.Fijo;
                 }
 
-                using (MySqlCommand comando = new MySqlCommand("SELECT modo_codigo FROM laboratorios WHERE idlaboratorios = @Lab", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd("SELECT modo_codigo FROM laboratorios WHERE idlaboratorios = @Lab", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio);
                     object valor = comando.ExecuteScalar();
                     return valor == null || valor == DBNull.Value ? ModoCodigo.Fijo : Desde(Convert.ToString(valor, CultureInfo.InvariantCulture));
                 }
             }
-            catch (MySqlException ex) when (EsDeEsquema(ex))
+            catch (SqlException ex) when (EsDeEsquema(ex))
             {
                 Avisar(ex);
                 return ModoCodigo.Fijo;
@@ -125,7 +125,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>El modo de todos los laboratorios (los que no salgan son Fijo).</summary>
-        public static Dictionary<int, ModoCodigo> LeerTodos(MySqlConnection conexion)
+        public static Dictionary<int, ModoCodigo> LeerTodos(ConexionBd conexion)
         {
             Dictionary<int, ModoCodigo> modos = new Dictionary<int, ModoCodigo>();
             try
@@ -135,8 +135,8 @@ namespace DigLab.conexion
                     return modos;
                 }
 
-                using (MySqlCommand comando = new MySqlCommand("SELECT idlaboratorios, modo_codigo FROM laboratorios", conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (ComandoBd comando = new ComandoBd("SELECT idlaboratorios, modo_codigo FROM laboratorios", conexion))
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -144,7 +144,7 @@ namespace DigLab.conexion
                     }
                 }
             }
-            catch (MySqlException ex) when (EsDeEsquema(ex))
+            catch (SqlException ex) when (EsDeEsquema(ex))
             {
                 Avisar(ex);
                 modos.Clear();
@@ -197,7 +197,7 @@ namespace DigLab.conexion
         /// forma llegan a ser mas. Null sin db/13, sin ese ajuste o con un valor
         /// raro: entonces vale la de la mayoria (General).
         /// </summary>
-        public static ModoCodigo? LeerGeneral(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static ModoCodigo? LeerGeneral(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return LeerAjustes(conexion, transaccion).General;
         }
@@ -208,7 +208,7 @@ namespace DigLab.conexion
         /// si esta cuenta no ve la tabla o con un error de esquema, los dos en
         /// null. Recuerda lo leido de los docentes (CodigosSoloResponsables.Activa).
         /// </summary>
-        public static AjustesDeCodigos LeerAjustes(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static AjustesDeCodigos LeerAjustes(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             AjustesDeCodigos ajustes = new AjustesDeCodigos();
             try
@@ -221,12 +221,12 @@ namespace DigLab.conexion
 
                 string general = "";
                 string soloResponsables = "";
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT clave, valor FROM configuracion WHERE clave IN (@General, @Solo)", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@General", ClaveGeneral);
                     comando.Parameters.AddWithValue("@Solo", CodigosSoloResponsables.Clave);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -247,7 +247,7 @@ namespace DigLab.conexion
                 ajustes.SoloResponsables = CodigosSoloResponsables.Desde(soloResponsables);
                 CodigosSoloResponsables.Recordar(ajustes.SoloResponsables.Value);
             }
-            catch (MySqlException ex) when (EsDeEsquema(ex))
+            catch (SqlException ex) when (EsDeEsquema(ex))
             {
                 // Sin poder leerla se queda lo ultimo que se supo de los docentes.
                 ajustes = new AjustesDeCodigos();
@@ -279,12 +279,12 @@ namespace DigLab.conexion
         }
 
         /// <summary>Columna o tabla que no esta, o sin permiso para leerla.</summary>
-        private static bool EsDeEsquema(MySqlException ex)
+        private static bool EsDeEsquema(SqlException ex)
         {
-            return ex.Number == 1054 || ex.Number == 1142 || ex.Number == 1143 || ex.Number == 1146;
+            return ErroresBd.SinPermisoONoExiste(ex);
         }
 
-        private static void Avisar(MySqlException ex)
+        private static void Avisar(SqlException ex)
         {
             lock (candado)
             {
@@ -402,7 +402,7 @@ namespace DigLab.conexion
         /// ni ninguna clase o profesor como codigo fijo: asi "es de otro
         /// laboratorio" solo tiene una lectura.
         /// </summary>
-        public static string NuevoLibre(MySqlConnection conexion, DateTime fecha, MySqlTransaction transaccion = null)
+        public static string NuevoLibre(ConexionBd conexion, DateTime fecha, TransaccionBd transaccion = null)
         {
             string fijos = Esquema.CodigoPorProfesor(conexion, transaccion)
                 ? " + (SELECT COUNT(*) FROM usuarios WHERE codigo_clase = @Codigo)"
@@ -410,7 +410,7 @@ namespace DigLab.conexion
             for (int intento = 0; intento < 30; intento++)
             {
                 string codigo = Generar();
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT (SELECT COUNT(*) FROM codigos_accesos WHERE codigo = @Codigo AND fecha = @Fecha)"
                     + " + (SELECT COUNT(*) FROM clases WHERE codigo = @Codigo)" + fijos, conexion, transaccion))
                 {
@@ -465,7 +465,7 @@ namespace DigLab.conexion
         /// Null sin db/13, si no hay y este usuario no puede crearlo, o si el
         /// guardado no sirve: entonces la sesion lleva un codigo al azar, como antes.
         /// </summary>
-        public static byte[] Secreto(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static byte[] Secreto(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             string llave = conexion.DataSource + "/" + conexion.Database;
             lock (candado)
@@ -508,8 +508,9 @@ namespace DigLab.conexion
 
                     try
                     {
-                        using (MySqlCommand comando = new MySqlCommand(
-                            "INSERT IGNORE INTO configuracion (clave, valor) VALUES (@Clave, @Valor)", conexion, transaccion))
+                        using (ComandoBd comando = new ComandoBd(
+                            "INSERT INTO configuracion (clave, valor) SELECT @Clave, @Valor "
+                            + "WHERE NOT EXISTS (SELECT 1 FROM configuracion WITH (UPDLOCK, HOLDLOCK) WHERE clave = @Clave)", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Clave", ClaveSecreto);
                             comando.Parameters.AddWithValue("@Valor", Convert.ToBase64String(nuevo));
@@ -519,7 +520,7 @@ namespace DigLab.conexion
                             }
                         }
                     }
-                    catch (MySqlException ex) when (ex.Number == 1142 || ex.Number == 1143)
+                    catch (SqlException ex) when (ErroresBd.SinPermiso(ex))
                     {
                         // El usuario de los equipos: lo creara el administrador.
                         Avisar("aun no hay secreto y este usuario de MySQL no puede crearlo; lo crea el administrador al elegir "
@@ -554,16 +555,16 @@ namespace DigLab.conexion
                 Avisar("el secreto guardado en configuracion no sirve");
                 return null;
             }
-            catch (MySqlException ex) when (ex.Number == 1054 || ex.Number == 1142 || ex.Number == 1143 || ex.Number == 1146)
+            catch (SqlException ex) when (ErroresBd.SinPermisoONoExiste(ex))
             {
                 Avisar("no se pudo leer el secreto (" + ex.Number + ": " + ex.Message + ")");
                 return null;
             }
         }
 
-        private static string LeerSecreto(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static string LeerSecreto(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand("SELECT valor FROM configuracion WHERE clave = @Clave", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("SELECT valor FROM configuracion WHERE clave = @Clave", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Clave", ClaveSecreto);
                 object valor = comando.ExecuteScalar();
@@ -644,8 +645,8 @@ namespace DigLab.conexion
         /// dia, esten o no activas, vigentes o canceladas: el codigo de una clase
         /// no debe cambiar porque otra se desactive. Null sin secreto.
         /// </summary>
-        public static Dictionary<DateTime, Dictionary<string, string>> DeLaboratorio(MySqlConnection conexion, int idLaboratorio, DateTime desde, DateTime hasta,
-            MySqlTransaction transaccion = null)
+        public static Dictionary<DateTime, Dictionary<string, string>> DeLaboratorio(ConexionBd conexion, int idLaboratorio, DateTime desde, DateTime hasta,
+            TransaccionBd transaccion = null)
         {
             byte[] secreto = Secreto(conexion, transaccion);
             if (secreto == null)
@@ -655,11 +656,11 @@ namespace DigLab.conexion
 
             // Dia de la semana (1 = lunes) e id de cada franja del laboratorio.
             List<KeyValuePair<int, int>> franjas = new List<KeyValuePair<int, int>>();
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idhorarios, dia_semana FROM horarios WHERE laboratorios_idlaboratorios = @Lab", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Lab", idLaboratorio);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -669,14 +670,14 @@ namespace DigLab.conexion
             }
 
             List<KeyValuePair<DateTime, int>> extras = new List<KeyValuePair<DateTime, int>>();
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idhorario_excepciones, fecha FROM horario_excepciones "
                 + "WHERE tipo = 'extra' AND laboratorios_idlaboratorios = @Lab AND fecha BETWEEN @Desde AND @Hasta", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Lab", idLaboratorio);
                 comando.Parameters.AddWithValue("@Desde", desde.Date);
                 comando.Parameters.AddWithValue("@Hasta", hasta.Date);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -702,7 +703,7 @@ namespace DigLab.conexion
         /// que DeLaboratorio de ese dia, pero de todos en dos consultas (el panel
         /// en vivo, con CodigosSoloResponsables, lo pide cada 30 s). Null sin secreto.
         /// </summary>
-        public static Dictionary<int, Dictionary<string, string>> DelDiaDe(MySqlConnection conexion, DateTime fecha, ICollection<int> laboratorios)
+        public static Dictionary<int, Dictionary<string, string>> DelDiaDe(ConexionBd conexion, DateTime fecha, ICollection<int> laboratorios)
         {
             if (laboratorios == null || laboratorios.Count == 0)
             {
@@ -719,11 +720,11 @@ namespace DigLab.conexion
             Dictionary<int, List<int>> franjas = laboratorios.Distinct().ToDictionary(id => id, id => new List<int>());
             Dictionary<int, List<int>> extras = laboratorios.Distinct().ToDictionary(id => id, id => new List<int>());
             int diaSemana = ((int)fecha.DayOfWeek + 6) % 7 + 1;
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idhorarios, laboratorios_idlaboratorios FROM horarios WHERE dia_semana = @Dia AND laboratorios_idlaboratorios IN (" + labs + ")", conexion))
             {
                 comando.Parameters.AddWithValue("@Dia", diaSemana);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -732,12 +733,12 @@ namespace DigLab.conexion
                 }
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idhorario_excepciones, laboratorios_idlaboratorios FROM horario_excepciones "
                 + "WHERE tipo = 'extra' AND fecha = @Fecha AND laboratorios_idlaboratorios IN (" + labs + ")", conexion))
             {
                 comando.Parameters.AddWithValue("@Fecha", fecha.Date);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -754,13 +755,13 @@ namespace DigLab.conexion
         /// esta ahora. Null sin secreto, si ya no existe o si la franja no es de
         /// ese dia de la semana.
         /// </summary>
-        public static string De(MySqlConnection conexion, bool esExtra, int id, DateTime fecha, MySqlTransaction transaccion = null)
+        public static string De(ConexionBd conexion, bool esExtra, int id, DateTime fecha, TransaccionBd transaccion = null)
         {
             int laboratorio;
             return De(conexion, esExtra, id, fecha, transaccion, out laboratorio);
         }
 
-        private static string De(MySqlConnection conexion, bool esExtra, int id, DateTime fecha, MySqlTransaction transaccion, out int laboratorio)
+        private static string De(ConexionBd conexion, bool esExtra, int id, DateTime fecha, TransaccionBd transaccion, out int laboratorio)
         {
             laboratorio = 0;
             if (Secreto(conexion, transaccion) == null)
@@ -769,7 +770,7 @@ namespace DigLab.conexion
             }
 
             object leido;
-            using (MySqlCommand comando = new MySqlCommand(esExtra
+            using (ComandoBd comando = new ComandoBd(esExtra
                 ? "SELECT laboratorios_idlaboratorios FROM horario_excepciones WHERE idhorario_excepciones = @Id AND tipo = 'extra'"
                 : "SELECT laboratorios_idlaboratorios FROM horarios WHERE idhorarios = @Id", conexion, transaccion))
             {
@@ -796,7 +797,7 @@ namespace DigLab.conexion
         /// clases seguidas con el mismo codigo podrian mandar al alumno a la
         /// equivocada. Null tambien sin secreto.
         /// </summary>
-        public static string ParaSesion(MySqlConnection conexion, bool esExtra, int id, DateTime fecha)
+        public static string ParaSesion(ConexionBd conexion, bool esExtra, int id, DateTime fecha)
         {
             int laboratorio;
             string codigo = De(conexion, esExtra, id, fecha, null, out laboratorio);
@@ -805,7 +806,7 @@ namespace DigLab.conexion
                 return null;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT COUNT(*) FROM codigos_accesos WHERE codigo = @Codigo AND fecha = @Fecha AND laboratorios_idlaboratorios = @Lab", conexion))
             {
                 comando.Parameters.AddWithValue("@Codigo", codigo);

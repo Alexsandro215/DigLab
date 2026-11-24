@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -386,7 +386,7 @@ namespace DigLab.conexion
                 }
             }
 
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 // 2. En curso y sin nadie desde hace un rato.
                 foreach (SesionAgenda s in EnCursoSinRegistro(conexion, hoy, calendario.Ahora, conDigLab))
@@ -445,7 +445,7 @@ namespace DigLab.conexion
                         resultado.Alertas.Add(porEnlazar);
                     }
                 }
-                catch (MySqlException ex)
+                catch (SqlException ex)
                 {
                     Log.Error("Alertas: leer los docentes por enlazar con el SIIA", ex);
                 }
@@ -461,7 +461,7 @@ namespace DigLab.conexion
         /// cuentan en el titulo, van en el detalle y, con cada reporte nuevo, la
         /// alerta vuelve a ser nueva (su Momento es el ultimo reporte). Sin la 15, nada.
         /// </summary>
-        private static void SumarReportesDelProfesor(MySqlConnection conexion, List<Alerta> fallas, DateTime desde, DateTime hasta,
+        private static void SumarReportesDelProfesor(ConexionBd conexion, List<Alerta> fallas, DateTime desde, DateTime hasta,
             Dictionary<int, string> activos)
         {
             if (!Esquema.ReportesDeProfesor(conexion))
@@ -469,17 +469,17 @@ namespace DigLab.conexion
                 return;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT ca.laboratorios_idlaboratorios AS lab_id, DATE_FORMAT(COALESCE(ca.fecha, DATE(ca.hora_registro)), '%Y-%m-%d') AS dia,
-                       rp.numero_computadora, rp.area, rp.falla, DATE_FORMAT(rp.registrado_en, '%Y-%m-%d %H:%i:%s') AS cuando
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT ca.laboratorios_idlaboratorios AS lab_id, CONVERT(CHAR(10), COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)), 23) AS dia,
+                       rp.numero_computadora, rp.area, rp.falla, CONVERT(CHAR(19), rp.registrado_en, 120) AS cuando
                 FROM reportes_profesor rp
                 INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rp.fk_codigo_accesos
-                WHERE COALESCE(ca.fecha, DATE(ca.hora_registro)) BETWEEN @Desde AND @Hasta" + ReportesProfesorDatos.SoloSinResolver(conexion) + @"
+                WHERE COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) BETWEEN @Desde AND @Hasta" + ReportesProfesorDatos.SoloSinResolver(conexion) + @"
                 ORDER BY rp.registrado_en, rp.idreportes_profesor", conexion))
             {
                 comando.Parameters.AddWithValue("@Desde", desde.Date);
                 comando.Parameters.AddWithValue("@Hasta", hasta.Date);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -534,7 +534,7 @@ namespace DigLab.conexion
         /// bitacoras a la vez.
         /// </param>
         /// <param name="conDigLab">Los laboratorios que ya usan DigLab (de los activos).</param>
-        private static List<SesionAgenda> EnCursoSinRegistro(MySqlConnection conexion, PanoramaLaboratorios hoy, DateTime ahora, Dictionary<int, string> conDigLab)
+        private static List<SesionAgenda> EnCursoSinRegistro(ConexionBd conexion, PanoramaLaboratorios hoy, DateTime ahora, Dictionary<int, string> conDigLab)
         {
             TimeSpan hora = ahora.TimeOfDay;
             TimeSpan espera = TimeSpan.FromMinutes(MinutosSinRegistro);
@@ -574,16 +574,16 @@ namespace DigLab.conexion
         /// antes hasta 10 despues del inicio de la siguiente (el tiempo de llenarla),
         /// como en Faltas: con el codigo unico, los que llegaron antes quedan ahi.
         /// </summary>
-        private static bool LlegaronAntes(MySqlConnection conexion, int idSesion, DateTime inicio)
+        private static bool LlegaronAntes(ConexionBd conexion, int idSesion, DateTime inicio)
         {
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT COUNT(DISTINCT rb.fk_usuario) FROM registros_bitacoras rb
                 WHERE rb.fk_codigo_accesos = @Sesion
-                  AND rb.registrado_en >= CAST(@Desde AS DATETIME) AND rb.registrado_en < CAST(@Hasta AS DATETIME)", conexion))
+                  AND rb.registrado_en >= @Desde AND rb.registrado_en < @Hasta", conexion))
             {
                 comando.Parameters.AddWithValue("@Sesion", idSesion);
-                comando.Parameters.AddWithValue("@Desde", inicio.AddMinutes(-HorariosDatos.MargenAntesDelInicioMinutos).ToString(FormatoFecha, CultureInfo.InvariantCulture));
-                comando.Parameters.AddWithValue("@Hasta", inicio.AddMinutes(10).ToString(FormatoFecha, CultureInfo.InvariantCulture));
+                comando.Parameters.AddWithValue("@Desde", inicio.AddMinutes(-HorariosDatos.MargenAntesDelInicioMinutos));
+                comando.Parameters.AddWithValue("@Hasta", inicio.AddMinutes(10));
                 return Convert.ToInt32(comando.ExecuteScalar()) > 0;
             }
         }
@@ -594,15 +594,10 @@ namespace DigLab.conexion
         /// (db/10) y cuando llego el ultimo reporte. Cuenta por sesion primero (como
         /// la lista de Bitacoras: un alumno, una vez por sesion) y luego suma.
         /// </summary>
-        private static List<Alerta> LeerFallas(MySqlConnection conexion, DateTime desde, DateTime hasta, Dictionary<int, string> activos)
+        private static List<Alerta> LeerFallas(ConexionBd conexion, DateTime desde, DateTime hasta, Dictionary<int, string> activos)
         {
             bool conAviso = Esquema.EquiposSinInternet(conexion);
             bool conLlegada = Esquema.HoraDeLlegada(conexion);
-            using (MySqlCommand largo = new MySqlCommand("SET SESSION group_concat_max_len = 1048576", conexion))
-            {
-                largo.ExecuteNonQuery();
-            }
-
             // Lo ya resuelto (db/26) no avisa: ni sus fallas ni los equipos sin internet que aviso.
             bool conResueltas = Esquema.FallasResueltas(conexion);
             string sinResolver = conResueltas ? " AND " + Consultas.BitacoraSinResolver : "";
@@ -611,38 +606,39 @@ namespace DigLab.conexion
             string reporta = conAviso ? "(" + falla + " OR (rb.equipos_sin_internet <> ''" + sinResolver + "))" : falla;
             string cuando = conLlegada ? "COALESCE(rb.recibido_en, rb.registrado_en)" : "rb.registrado_en";
             string sql = @"
-                SELECT s.lab_id, DATE_FORMAT(s.dia, '%Y-%m-%d') AS dia, SUM(s.alumnos) AS bitacoras, SUM(s.con_fallas) AS con_fallas,
+                SELECT s.lab_id, CONVERT(CHAR(10), s.dia, 23) AS dia, SUM(s.alumnos) AS bitacoras, SUM(s.con_fallas) AS con_fallas,
                        SUM(s.red) AS red, SUM(s.hardware) AS hardware, SUM(s.software) AS software,
-                       DATE_FORMAT(MAX(s.ultima), '%Y-%m-%d %H:%i:%s') AS ultima,
-                       COALESCE(CAST(GROUP_CONCAT(NULLIF(s.equipos, '') SEPARATOR ', ') AS CHAR), '') AS equipos"
+                       CONVERT(CHAR(19), MAX(s.ultima), 120) AS ultima,
+                       COALESCE(STRING_AGG(NULLIF(s.equipos, ''), ', '), '') AS equipos"
                     + (conAviso ? @",
-                       COALESCE(CAST(GROUP_CONCAT(NULLIF(s.sin_internet, '') SEPARATOR '|') AS CHAR), '') AS sin_internet" : "") + @"
+                       COALESCE(STRING_AGG(NULLIF(s.sin_internet, ''), '|'), '') AS sin_internet" : "") + @"
                 FROM (
                     SELECT ca.idcodigos_accesos, ca.laboratorios_idlaboratorios AS lab_id,
-                           COALESCE(ca.fecha, DATE(ca.hora_registro)) AS dia,
+                           COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) AS dia,
                            COUNT(DISTINCT rb.fk_usuario) AS alumnos,
                            COUNT(DISTINCT CASE WHEN " + falla + @" THEN rb.fk_usuario END) AS con_fallas,
                            COUNT(DISTINCT CASE WHEN " + Consultas.CondicionFallaEn("red") + sinResolver + @" THEN rb.fk_usuario END) AS red,
                            COUNT(DISTINCT CASE WHEN " + Consultas.CondicionFallaEn("hardware") + sinResolver + @" THEN rb.fk_usuario END) AS hardware,
                            COUNT(DISTINCT CASE WHEN " + Consultas.CondicionFallaEn("software") + sinResolver + @" THEN rb.fk_usuario END) AS software,
                            MAX(CASE WHEN " + reporta + " THEN " + cuando + @" END) AS ultima,
-                           CAST(GROUP_CONCAT(DISTINCT CASE WHEN " + falla + @" THEN rb.numero_computadora END ORDER BY rb.numero_computadora SEPARATOR ', ') AS CHAR) AS equipos"
+                           STRING_AGG(CAST(CASE WHEN " + falla + @" THEN rb.numero_computadora END AS NVARCHAR(MAX)), ', ')
+                               WITHIN GROUP (ORDER BY rb.numero_computadora) AS equipos"
                     + (conAviso ? @",
-                           CAST(GROUP_CONCAT(" + sinInternet + @" SEPARATOR '|') AS CHAR) AS sin_internet" : "") + @"
+                           STRING_AGG(CAST(" + sinInternet + @" AS NVARCHAR(MAX)), '|') AS sin_internet" : "") + @"
                     FROM codigos_accesos ca
-                    INNER JOIN registros_bitacoras rb ON rb.fk_codigo_accesos = ca.idcodigos_accesos
-                    WHERE COALESCE(ca.fecha, DATE(ca.hora_registro)) BETWEEN @Desde AND @Hasta
+                    INNER JOIN registros_bitacoras rb ON rb.fk_codigo_accesos = ca.idcodigos_accesos" + Consultas.UnirResueltas(conexion) + @"
+                    WHERE COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) BETWEEN @Desde AND @Hasta
                     GROUP BY ca.idcodigos_accesos, ca.laboratorios_idlaboratorios, ca.fecha, ca.hora_registro
                 ) s
                 GROUP BY s.lab_id, s.dia
                 HAVING SUM(s.con_fallas) > 0" + (conAviso ? " OR MAX(COALESCE(s.sin_internet, '')) <> ''" : "");
 
             List<Alerta> alertas = new List<Alerta>();
-            using (MySqlCommand comando = new MySqlCommand(sql, conexion))
+            using (ComandoBd comando = new ComandoBd(sql, conexion))
             {
                 comando.Parameters.AddWithValue("@Desde", desde.Date);
                 comando.Parameters.AddWithValue("@Hasta", hasta.Date);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -734,14 +730,14 @@ namespace DigLab.conexion
                 return LeerVistasDelEquipo(usuario) ?? (ahoraServidor.HasValue ? ahoraServidor.Value.Date : (DateTime?)null);
             }
 
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.Ajustes(conexion))
                 {
                     return null;
                 }
 
-                using (MySqlCommand comando = new MySqlCommand("SELECT valor FROM configuracion WHERE clave = @Clave", conexion))
+                using (ComandoBd comando = new ComandoBd("SELECT valor FROM configuracion WHERE clave = @Clave", conexion))
                 {
                     comando.Parameters.AddWithValue("@Clave", ClaveVistas(usuario));
                     object valor = comando.ExecuteScalar();
@@ -770,15 +766,15 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     if (!Esquema.Ajustes(conexion))
                     {
                         return false;
                     }
 
-                    using (MySqlCommand comando = new MySqlCommand(
-                        "INSERT INTO configuracion (clave, valor) VALUES (@Clave, @Valor) ON DUPLICATE KEY UPDATE valor = VALUES(valor)", conexion))
+                    using (ComandoBd comando = new ComandoBd(
+                        Bd.GuardarConfiguracion, conexion))
                     {
                         comando.Parameters.AddWithValue("@Clave", ClaveVistas(usuario));
                         comando.Parameters.AddWithValue("@Valor", hasta.ToString(FormatoFecha, CultureInfo.InvariantCulture));
@@ -787,7 +783,7 @@ namespace DigLab.conexion
                     }
                 }
             }
-            catch (MySqlException ex) when (ex.Number == 1142 || ex.Number == 1143 || ex.Number == 1146)
+            catch (SqlException ex) when (ErroresBd.SinPermisoONoExiste(ex))
             {
                 Log.Aviso("No se pudo guardar hasta cuando se vieron las alertas: " + ex.Message);
                 return false;

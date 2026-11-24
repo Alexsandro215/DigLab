@@ -245,7 +245,7 @@ namespace DigLab.Configurador
             string texto = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
                 + "<connectionStrings>\r\n"
                 + "  <!-- Cifrada para este equipo (DigLab-Setup.exe): en otra computadora no sirve. -->\r\n"
-                + "  <add name=\"DigLab\" connectionString=\"" + SecurityElement.Escape(CadenaCifrada.Cifrar(cadena)) + "\" providerName=\"MySql.Data.MySqlClient\" />\r\n"
+                + "  <add name=\"DigLab\" connectionString=\"" + SecurityElement.Escape(CadenaCifrada.Cifrar(cadena)) + "\" providerName=\"System.Data.SqlClient\" />\r\n"
                 + "</connectionStrings>\r\n";
             File.WriteAllText(RutaConexion(destino), texto, new UTF8Encoding(false));
         }
@@ -265,7 +265,9 @@ namespace DigLab.Configurador
 
             try
             {
-                return CadenaCifrada.Descifrar(guardada);
+                string cadena = CadenaCifrada.EstaCifrada(guardada) ? CadenaCifrada.Descifrar(guardada) : guardada;
+                // La de DigLab 1.x, de MySQL, no le sirve a SQL Server: como si no hubiera.
+                return EsDeMySql(cadena) ? null : cadena;
             }
             catch (System.Security.Cryptography.CryptographicException)
             {
@@ -277,7 +279,34 @@ namespace DigLab.Configurador
         public static bool ConexionEnClaro(string destino)
         {
             string guardada = ConexionGuardada(destino);
-            return guardada != null && !CadenaCifrada.EstaCifrada(guardada);
+            return guardada != null && !CadenaCifrada.EstaCifrada(guardada) && !EsDeMySql(guardada);
+        }
+
+        /// <summary>
+        /// Una cadena de MySQL (DigLab 1.x): con Port, SslMode o CharSet, que SQL Server no
+        /// entiende. Al actualizar a DigLab 2 el Setup vuelve a pedir la base.
+        /// </summary>
+        public static bool EsDeMySql(string cadena)
+        {
+            System.Data.Common.DbConnectionStringBuilder leida = new System.Data.Common.DbConnectionStringBuilder();
+            try
+            {
+                leida.ConnectionString = cadena ?? "";
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+
+            foreach (string clave in new[] { "port", "sslmode", "allowpublickeyretrieval", "charset", "treattinyasboolean" })
+            {
+                if (leida.ContainsKey(clave))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Lo que dice el archivo, tal cual (cifrado o no), o null si no hay o es la plantilla.</summary>

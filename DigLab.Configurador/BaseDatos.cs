@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Data.Common;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.Configurador
 {
@@ -32,18 +31,18 @@ namespace DigLab.Configurador
             string clave = Environment.GetEnvironmentVariable(VarClave) ?? "";
             Salida.Secreto(clave);
             // Con el constructor de cadenas y no pegando trozos: una contrasena con ';'
-            // o comillas partia la cadena y el equipo se quedaba sin conexion.
-            DbConnectionStringBuilder cadena = new DbConnectionStringBuilder();
-            cadena["Database"] = (Environment.GetEnvironmentVariable(VarBase) ?? "").Trim();
-            cadena["Server"] = servidor.Trim();
+            // o comillas partia la cadena y el equipo se quedaba sin conexion. SQL Server
+            // lleva el puerto pegado al servidor ("servidor,1433"); sin puerto, el de
+            // siempre o el de la instancia ("servidor\INSTANCIA"). Cifrada, aceptando el
+            // certificado que tenga el servidor (el que SQL Server se hace solo).
+            SqlConnectionStringBuilder cadena = new SqlConnectionStringBuilder();
             string puerto = (Environment.GetEnvironmentVariable(VarPuerto) ?? "").Trim();
-            if (puerto.Length > 0)
-            {
-                cadena["Port"] = puerto;
-            }
-
-            cadena["User Id"] = (Environment.GetEnvironmentVariable(VarUsuario) ?? "").Trim();
-            cadena["Password"] = clave;
+            cadena.DataSource = servidor.Trim() + (puerto.Length > 0 && servidor.IndexOf(',') < 0 ? "," + puerto : "");
+            cadena.InitialCatalog = (Environment.GetEnvironmentVariable(VarBase) ?? "").Trim();
+            cadena.UserID = (Environment.GetEnvironmentVariable(VarUsuario) ?? "").Trim();
+            cadena.Password = clave;
+            cadena.Encrypt = true;
+            cadena.TrustServerCertificate = true;
             return cadena.ConnectionString;
         }
 
@@ -82,12 +81,12 @@ namespace DigLab.Configurador
         public static List<string> Laboratorios(string cadena)
         {
             List<string> nombres = new List<string>();
-            using (MySqlConnection conexion = new MySqlConnection(cadena + ";Connection Timeout=8"))
-            using (MySqlCommand consulta = conexion.CreateCommand())
+            using (SqlConnection conexion = new SqlConnection(ConTiempo(cadena)))
+            using (SqlCommand consulta = conexion.CreateCommand())
             {
                 conexion.Open();
                 consulta.CommandText = "SELECT nombre_laboratorio FROM laboratorios ORDER BY idlaboratorios";
-                using (MySqlDataReader lector = consulta.ExecuteReader())
+                using (SqlDataReader lector = consulta.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -107,8 +106,8 @@ namespace DigLab.Configurador
         {
             try
             {
-                using (MySqlConnection conexion = new MySqlConnection(cadena + ";Connection Timeout=8"))
-                using (MySqlCommand consulta = conexion.CreateCommand())
+                using (SqlConnection conexion = new SqlConnection(ConTiempo(cadena)))
+                using (SqlCommand consulta = conexion.CreateCommand())
                 {
                     conexion.Open();
                     consulta.CommandText = "SELECT COUNT(*) FROM memorias_emergencia WHERE quitada_en IS NULL";
@@ -121,17 +120,32 @@ namespace DigLab.Configurador
             }
         }
 
+        /// <summary>La cadena con 8 s para conectar (la del asistente no lo dice).</summary>
+        private static string ConTiempo(string cadena)
+        {
+            SqlConnectionStringBuilder constructor = new SqlConnectionStringBuilder(cadena);
+            constructor.ConnectTimeout = 8;
+            return constructor.ConnectionString;
+        }
+
+        /// <summary>Usuario o contrasena mal, o la cuenta no puede abrir la base (SQL Server 18456, 4060, 916).</summary>
         private static bool EsAccesoDenegado(Exception ex)
         {
             for (Exception e = ex; e != null; e = e.InnerException)
             {
-                MySqlException mysql = e as MySqlException;
-                if (mysql != null && mysql.Number == 1045)
+                SqlException errorBd = e as SqlException;
+                if (errorBd != null)
                 {
-                    return true;
+                    foreach (SqlError error in errorBd.Errors)
+                    {
+                        if (error.Number == 18456 || error.Number == 4060 || error.Number == 916)
+                        {
+                            return true;
+                        }
+                    }
                 }
 
-                if (e.Message.IndexOf("Access denied", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (e.Message.IndexOf("Login failed", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return true;
                 }

@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 using DigLab.conexion;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.Infraestructura
 {
@@ -95,7 +95,7 @@ namespace DigLab.Infraestructura
                 return false;
             }
 
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return ActualizacionesDatos.HayOrdenDeActualizar(conexion, LaboratorioEquipo.Id);
             }
@@ -124,7 +124,7 @@ namespace DigLab.Infraestructura
         /// <summary>La version publicada mas nueva que la instalada, o null. Lanza si no hay servidor.</summary>
         public static VersionPublicada BuscarNueva()
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 VersionPublicada ultima = ActualizacionesDatos.UltimaVigente(conexion);
                 return ultima != null && ultima.Numero > ActualizacionesDatos.VersionInstalada ? ultima : null;
@@ -214,7 +214,7 @@ namespace DigLab.Infraestructura
             VersionPublicada nueva;
             try
             {
-                using (MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     if (!Esquema.Actualizaciones(conexion))
                     {

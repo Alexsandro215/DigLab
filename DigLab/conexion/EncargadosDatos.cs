@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -44,13 +44,13 @@ namespace DigLab.conexion
         public List<EncargadoInfo> Listar()
         {
             List<EncargadoInfo> lista = new List<EncargadoInfo>();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 AltaDisponible = Esquema.TipoEncargado(conexion);
                 PuedenEntrar = true;
                 if (Esquema.Ajustes(conexion))
                 {
-                    using (MySqlCommand comando = new MySqlCommand(
+                    using (ComandoBd comando = new ComandoBd(
                         "SELECT COUNT(*) FROM configuracion WHERE clave = 'consulta_clave' AND valor IS NOT NULL AND valor <> ''", conexion))
                     {
                         PuedenEntrar = System.Convert.ToInt32(comando.ExecuteScalar()) > 0;
@@ -60,7 +60,7 @@ namespace DigLab.conexion
                 {
                     PuedenEntrar = false;
                 }
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT u.idusuarios, u.numero_identificador, u.nombre, u.apellido_paterno, u.apellido_materno, u.correo,
                            " + ColumnasEstado(conexion) + @"
                     FROM usuarios u
@@ -68,7 +68,7 @@ namespace DigLab.conexion
                     ORDER BY u.apellido_paterno, u.apellido_materno, u.nombre", conexion))
                 {
                     comando.Parameters.AddWithValue("@Tipo", TipoUsuario);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {

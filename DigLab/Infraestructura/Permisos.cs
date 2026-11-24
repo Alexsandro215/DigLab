@@ -4,7 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using DigLab.conexion;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.Infraestructura
 {
@@ -480,36 +480,43 @@ namespace DigLab.Infraestructura
                 return Clase.Explicado;
             }
 
-            MySqlException mysql = null;
-            for (Exception e = ex; e != null && mysql == null; e = e.InnerException)
+            SqlException errorBd = null;
+            for (Exception e = ex; e != null && errorBd == null; e = e.InnerException)
             {
-                mysql = e as MySqlException;
+                errorBd = e as SqlException;
             }
 
-            if (mysql == null && (ex is System.IO.IOException || ex is UnauthorizedAccessException))
+            if (errorBd == null && (ex is System.IO.IOException || ex is UnauthorizedAccessException))
             {
                 // Sin la base de por medio: un archivo que Windows no dejo escribir.
                 return Clase.Archivo;
             }
 
-            if (mysql != null)
+            if (errorBd != null)
             {
-                switch (mysql.Number)
+                if (ErroresBd.SinPermiso(errorBd))
                 {
-                    case 1142:
-                    case 1143:
-                        return Clase.SinPermiso;
-                    case 1044:
-                    case 1045:
-                        return Clase.CuentaRechazada;
-                    case 1054:
-                    case 1146:
-                        return Clase.FaltaMigracion;
-                    case 1205:
-                    case 1213:
-                        return Clase.Ocupada;
-                    case 1290:
-                        return Clase.SoloLectura;
+                    return Clase.SinPermiso;
+                }
+
+                if (ErroresBd.AccesoDenegado(errorBd))
+                {
+                    return Clase.CuentaRechazada;
+                }
+
+                if (ErroresBd.NoExiste(errorBd))
+                {
+                    return Clase.FaltaMigracion;
+                }
+
+                if (ErroresBd.Ocupada(errorBd))
+                {
+                    return Clase.Ocupada;
+                }
+
+                if (ErroresBd.SoloLectura(errorBd))
+                {
+                    return Clase.SoloLectura;
                 }
             }
 
@@ -518,7 +525,7 @@ namespace DigLab.Infraestructura
                 return Clase.SinConexion;
             }
 
-            return mysql != null ? Clase.Servidor : Clase.Inesperado;
+            return errorBd != null ? Clase.Servidor : Clase.Inesperado;
         }
 
         private static string Causa(Clase clase)

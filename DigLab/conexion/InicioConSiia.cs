@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -85,7 +85,7 @@ namespace DigLab.conexion
         /// Como esta en Ajustes, leido con esa conexion. Apagado si la base no
         /// tiene la tabla configuracion (falta db/13): todo como antes.
         /// </summary>
-        public static ConfiguracionSiia Leer(MySqlConnection conexion)
+        public static ConfiguracionSiia Leer(ConexionBd conexion)
         {
             if (conexion == null || !Esquema.Ajustes(conexion))
             {
@@ -97,7 +97,7 @@ namespace DigLab.conexion
             string url = "";
             string recuperar = "";
             string pagina = "";
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT clave, valor FROM configuracion WHERE clave IN (@Docentes, @Estudiantes, @Url, @Recuperar, @Pagina)", conexion))
             {
                 comando.Parameters.AddWithValue("@Docentes", AjustesDatos.SiiaActivo);
@@ -105,7 +105,7 @@ namespace DigLab.conexion
                 comando.Parameters.AddWithValue("@Url", AjustesDatos.SiiaUrl);
                 comando.Parameters.AddWithValue("@Recuperar", AjustesDatos.SiiaRecuperarUrl);
                 comando.Parameters.AddWithValue("@Pagina", AjustesDatos.SiiaPaginaUrl);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -151,7 +151,7 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     return Leer(conexion);
                 }
@@ -166,8 +166,8 @@ namespace DigLab.conexion
         /// <summary>El tipo de la cuenta de DigLab con ese numero (TiposUsuario), o 0 si no hay. Lanza si no se puede leer.</summary>
         public static int TipoDeCuenta(string numeroIdentificador)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT fk_tipo_usuario FROM usuarios WHERE numero_identificador = @Numero", conexion))
             {
                 comando.Parameters.AddWithValue("@Numero", numeroIdentificador ?? "");

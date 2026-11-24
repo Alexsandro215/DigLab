@@ -45,7 +45,7 @@ echo $aviso !== ''
     : "Sale sin el pie del aviso de privacidad: no hay aviso_privacidad_url en config.php (o no es una dirección http(s) completa).\n";
 
 try {
-    bd()->query('SELECT 1 FROM recuperacion_contrasena LIMIT 1');
+    bd()->query('SELECT TOP 1 1 FROM recuperacion_contrasena');
     echo "La base responde y tiene la tabla recuperacion_contrasena (db/13).\n";
 } catch (Throwable $e) {
     fwrite(STDERR, 'La base no responde o no sirve: ' . ($e instanceof PDOException ? problema_de_base($e) : 'error inesperado.')

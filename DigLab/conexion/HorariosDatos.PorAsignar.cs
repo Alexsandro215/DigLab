@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -153,7 +153,7 @@ namespace DigLab.conexion
         /// <summary>True si la base tiene horas_por_asignar (db/25) y esta cuenta la ve.</summary>
         public bool HorasPorAsignarDisponible()
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 return Esquema.HorasPorAsignar(conexion);
             }
@@ -165,7 +165,7 @@ namespace DigLab.conexion
         /// </summary>
         public List<HoraPorAsignar> LeerHorasPorAsignar()
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.HorasPorAsignar(conexion))
                 {
@@ -173,7 +173,7 @@ namespace DigLab.conexion
                 }
 
                 List<HoraPorAsignar> lista = new List<HoraPorAsignar>();
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT p.idhoras_por_asignar, p.clases_idclases, p.minutos, p.minutos_originales, p.laboratorio_id, l.nombre_laboratorio,
                            p.dia_semana, p.hora_inicio, p.hora_fin, p.desde, p.motivo, p.creada_en,
                            m.nombre_materia, g.nombre_grupo, c.usuarios_idusuarios,
@@ -184,11 +184,11 @@ namespace DigLab.conexion
                     INNER JOIN grupos g       ON g.idgrupos = c.grupos_idgrupos
                     LEFT JOIN usuarios u      ON u.idusuarios = c.usuarios_idusuarios
                     LEFT JOIN laboratorios l  ON l.idlaboratorios = p.laboratorio_id
-                    WHERE p.estado = @Pendiente AND p.minutos > 0 AND c.activa = 1 AND c.vigente_hasta >= CURDATE()
+                    WHERE p.estado = @Pendiente AND p.minutos > 0 AND c.activa = 1 AND c.vigente_hasta >= " + Bd.Hoy + @"
                     ORDER BY p.creada_en, p.idhoras_por_asignar", conexion))
                 {
                     comando.Parameters.AddWithValue("@Pendiente", EstadoPendiente);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -235,7 +235,7 @@ namespace DigLab.conexion
         /// </summary>
         public PlanReemplazo PlanDeReemplazo(int? franjaQueCambia, int idClase, int idLaboratorio, int diaSemana, TimeSpan inicio, TimeSpan fin, DateTime? desde)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 VentanaDeReemplazo ventana = Ventana(conexion, null, franjaQueCambia, idClase, desde);
                 PlanReemplazo plan = new PlanReemplazo();
@@ -264,8 +264,8 @@ namespace DigLab.conexion
         public ResultadoReemplazo PonerClaseReemplazando(int idClase, int idLaboratorio, int diaSemana, TimeSpan inicio, TimeSpan fin, DateTime? desde)
         {
             Permisos.Exigir("Crear una franja del horario (reemplazando)");
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirPorAsignar(conexion, transaccion);
                 VentanaDeReemplazo ventana = Ventana(conexion, transaccion, null, idClase, desde);
@@ -324,8 +324,8 @@ namespace DigLab.conexion
         public ResultadoReemplazo CambiarFranjaReemplazando(int idFranja, int idClase, int idLaboratorio, int diaSemana, TimeSpan inicio, TimeSpan fin, DateTime desde)
         {
             Permisos.Exigir("Editar una franja del horario (reemplazando)");
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirPorAsignar(conexion, transaccion);
                 FranjaGuardada vieja = LeerFranjaGuardada(conexion, transaccion, idFranja);
@@ -379,8 +379,8 @@ namespace DigLab.conexion
         public void QuitarFranjaDesde(int idFranja, DateTime desde, bool porAsignar)
         {
             Permisos.Exigir("Borrar una franja del horario");
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 FranjaGuardada franja = LeerFranjaGuardada(conexion, transaccion, idFranja);
                 QuitarFranjaDesdeEn(conexion, transaccion, idFranja, desde, null);
@@ -399,8 +399,8 @@ namespace DigLab.conexion
         public void BorrarFranja(int idFranja, bool porAsignar)
         {
             Permisos.Exigir("Borrar una franja del horario");
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 FranjaGuardada franja = LeerFranjaGuardada(conexion, transaccion, idFranja);
                 bool conHistoria = false;
@@ -434,8 +434,8 @@ namespace DigLab.conexion
         public void YaNoHaceFalta(int idPorAsignar)
         {
             Permisos.Exigir("Dar por resueltas unas horas por asignar");
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirPorAsignar(conexion, transaccion);
                 Pendiente pendiente = LeerPendientes(conexion, transaccion, "p.idhoras_por_asignar = @Id",
@@ -446,8 +446,8 @@ namespace DigLab.conexion
                 }
 
                 int? quien = IdDeLaSesion(conexion, transaccion);
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    UPDATE horas_por_asignar SET estado = @Estado, resuelta_en = NOW(), resuelta_por = @Quien
+                using (ComandoBd comando = new ComandoBd(@"
+                    UPDATE horas_por_asignar SET estado = @Estado, resuelta_en = " + Bd.Ahora + @", resuelta_por = @Quien
                      WHERE idhoras_por_asignar = @Id AND estado = @Pendiente", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Estado", EstadoNoHaceFalta);
@@ -497,7 +497,7 @@ namespace DigLab.conexion
             public string Problema;
         }
 
-        private static VentanaDeReemplazo Ventana(MySqlConnection conexion, MySqlTransaction transaccion, int? franjaQueCambia, int idClase, DateTime? desde)
+        private static VentanaDeReemplazo Ventana(ConexionBd conexion, TransaccionBd transaccion, int? franjaQueCambia, int idClase, DateTime? desde)
         {
             VentanaDeReemplazo v = new VentanaDeReemplazo();
             v.Hoy = Hoy(conexion, transaccion);
@@ -561,7 +561,7 @@ namespace DigLab.conexion
         /// y que aun se dan desde el corte: las que ya terminaron no se tocan (si
         /// chocan, siguen chocando, como antes).
         /// </summary>
-        private static List<FranjaReemplazada> QueSeReemplaza(MySqlConnection conexion, MySqlTransaction transaccion, int? excluir, VentanaDeReemplazo v,
+        private static List<FranjaReemplazada> QueSeReemplaza(ConexionBd conexion, TransaccionBd transaccion, int? excluir, VentanaDeReemplazo v,
             int idLaboratorio, int diaSemana, TimeSpan inicio, TimeSpan fin)
         {
             List<FranjaReemplazada> lista = new List<FranjaReemplazada>();
@@ -573,12 +573,13 @@ namespace DigLab.conexion
             string cruce = "c.vigente_desde <= @Hasta AND c.vigente_hasta >= @Desde";
             if (v.ConVigencia)
             {
-                string desdeComun = "GREATEST(DATE(@Desde), " + VigenciaFranjas.Desde(true) + ")";
-                string hastaComun = "LEAST(DATE(@Hasta), " + VigenciaFranjas.Hasta(true) + ")";
-                cruce = "DATE(DATE_ADD(" + desdeComun + ", INTERVAL MOD(@Dia + 6 - WEEKDAY(" + desdeComun + "), 7) DAY)) <= DATE(" + hastaComun + ")";
+                // El primer dia de la semana @Dia desde que las dos vigencias empiezan, antes de que alguna termine.
+                string desdeComun = Bd.Mayor("CAST(@Desde AS DATE)", VigenciaFranjas.Desde(true));
+                string hastaComun = Bd.Menor("CAST(@Hasta AS DATE)", VigenciaFranjas.Hasta(true));
+                cruce = "DATEADD(DAY, (@Dia + 6 - " + Bd.DiaSemana(desdeComun) + ") % 7, " + desdeComun + ") <= " + hastaComun;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT h.idhorarios, h.clases_idclases, h.hora_inicio, h.hora_fin, l.nombre_laboratorio, m.nombre_materia, g.nombre_grupo,
                        CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor
                 FROM horarios h
@@ -603,7 +604,7 @@ namespace DigLab.conexion
                 comando.Parameters.AddWithValue("@Desde", v.Desde);
                 comando.Parameters.AddWithValue("@Hasta", v.Hasta);
                 comando.Parameters.AddWithValue("@Corte", v.Corte);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -653,7 +654,7 @@ namespace DigLab.conexion
         /// puede. La vista previa (PlanDeReemplazo) lo dice antes de pedir
         /// confirmacion, y Recortar con el mismo texto antes de escribir.
         /// </summary>
-        private static string ProblemaAlRecortar(MySqlConnection conexion, MySqlTransaction transaccion, List<FranjaReemplazada> quitadas, VentanaDeReemplazo v,
+        private static string ProblemaAlRecortar(ConexionBd conexion, TransaccionBd transaccion, List<FranjaReemplazada> quitadas, VentanaDeReemplazo v,
             int idLaboratorio, TimeSpan inicio, TimeSpan fin)
         {
             foreach (FranjaReemplazada q in quitadas)
@@ -750,7 +751,7 @@ namespace DigLab.conexion
         /// siendo un solo lote. Sus restos caben en el de antes (ProblemaAlRecortar)
         /// y se quedan con el. Devuelve sus fechas.
         /// </summary>
-        private static List<DateTime> CopiarCanceladas(MySqlConnection conexion, MySqlTransaction transaccion, int deFranja, int aFranja, DateTime desde)
+        private static List<DateTime> CopiarCanceladas(ConexionBd conexion, TransaccionBd transaccion, int deFranja, int aFranja, DateTime desde)
         {
             List<DateTime> fechas = CanceladasDesde(conexion, transaccion, deFranja, desde).Select(x => x.Fecha).ToList();
             if (fechas.Count == 0)
@@ -758,7 +759,7 @@ namespace DigLab.conexion
                 return fechas;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 INSERT INTO horario_excepciones (tipo, fecha, horarios_idhorarios, motivo, creada_por, creada_en)
                 SELECT 'cancelada', x.fecha, @A, x.motivo, x.creada_por, x.creada_en
                 FROM horario_excepciones x
@@ -783,7 +784,7 @@ namespace DigLab.conexion
         /// mismo que dijo la vista previa). Si se parte en dos, el trozo de despues
         /// se lleva tambien las cancelaciones del de antes (CopiarCanceladas).
         /// </summary>
-        private static void Recortar(MySqlConnection conexion, MySqlTransaction transaccion, List<FranjaReemplazada> quitadas, VentanaDeReemplazo v,
+        private static void Recortar(ConexionBd conexion, TransaccionBd transaccion, List<FranjaReemplazada> quitadas, VentanaDeReemplazo v,
             int idLaboratorio, TimeSpan inicio, TimeSpan fin, string quienEntra, int? quien)
         {
             string problema = ProblemaAlRecortar(conexion, transaccion, quitadas, v, idLaboratorio, inicio, fin);
@@ -851,7 +852,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Las horas de una franja que se quita para darlas en otro horario ('quitada').</summary>
-        private static void PendienteDeQuitar(MySqlConnection conexion, MySqlTransaction transaccion, FranjaGuardada franja, DateTime desde)
+        private static void PendienteDeQuitar(ConexionBd conexion, TransaccionBd transaccion, FranjaGuardada franja, DateTime desde)
         {
             ClaseInfo clase = LeerClaseEn(conexion, transaccion, franja.ClaseId);
             InsertarPendiente(conexion, transaccion, franja.ClaseId, MinutosEntre(franja.Inicio, franja.Fin), franja.LaboratorioId, franja.DiaSemana,
@@ -860,7 +861,7 @@ namespace DigLab.conexion
                 "se quitaron con «Quitar horas» para darlas en otro horario");
         }
 
-        private static void InsertarPendiente(MySqlConnection conexion, MySqlTransaction transaccion, int idClase, int minutos, int idLaboratorio, int diaSemana,
+        private static void InsertarPendiente(ConexionBd conexion, TransaccionBd transaccion, int idClase, int minutos, int idLaboratorio, int diaSemana,
             TimeSpan inicio, TimeSpan fin, DateTime desde, string motivo, int? quien, string clase, string porque)
         {
             if (minutos <= 0)
@@ -869,11 +870,11 @@ namespace DigLab.conexion
             }
 
             int id;
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 INSERT INTO horas_por_asignar (clases_idclases, minutos, minutos_originales, laboratorio_id, dia_semana, hora_inicio, hora_fin, desde,
                                                motivo, creada_en, creada_por, estado)
-                VALUES (@Clase, @Minutos, @Minutos, @Lab, @Dia, @Inicio, @Fin, @Desde, @Motivo, NOW(), @Quien, @Pendiente);
-                SELECT LAST_INSERT_ID();", conexion, transaccion))
+                VALUES (@Clase, @Minutos, @Minutos, @Lab, @Dia, @Inicio, @Fin, @Desde, @Motivo, " + Bd.Ahora + @", @Quien, @Pendiente);
+                SELECT CAST(SCOPE_IDENTITY() AS INT);", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Clase", idClase);
                 comando.Parameters.AddWithValue("@Minutos", minutos);
@@ -913,13 +914,13 @@ namespace DigLab.conexion
         /// Sin un renglon por cada una en el historial: Aplicar deja uno solo con
         /// todo el horario. Quien llama sabe que hay db/25.
         /// </summary>
-        internal static void InsertarPendienteDePlantilla(MySqlConnection conexion, MySqlTransaction transaccion, int idClase, int minutos, int minutosOriginales,
+        internal static void InsertarPendienteDePlantilla(ConexionBd conexion, TransaccionBd transaccion, int idClase, int minutos, int minutosOriginales,
             int idLaboratorio, int diaSemana, TimeSpan inicio, TimeSpan fin, DateTime desde, string motivo, int quien)
         {
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 INSERT INTO horas_por_asignar (clases_idclases, minutos, minutos_originales, laboratorio_id, dia_semana, hora_inicio, hora_fin, desde,
                                                motivo, creada_en, creada_por, estado)
-                VALUES (@Clase, @Minutos, @Originales, @Lab, @Dia, @Inicio, @Fin, @Desde, @Motivo, NOW(), @Quien, @Pendiente)", conexion, transaccion))
+                VALUES (@Clase, @Minutos, @Originales, @Lab, @Dia, @Inicio, @Fin, @Desde, @Motivo, " + Bd.Ahora + @", @Quien, @Pendiente)", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Clase", idClase);
                 comando.Parameters.AddWithValue("@Minutos", minutos);
@@ -948,25 +949,24 @@ namespace DigLab.conexion
             public string Donde = "";
         }
 
-        private static List<Pendiente> LeerPendientes(MySqlConnection conexion, MySqlTransaction transaccion, string condicion, Action<MySqlCommand> parametros)
+        private static List<Pendiente> LeerPendientes(ConexionBd conexion, TransaccionBd transaccion, string condicion, Action<ComandoBd> parametros)
         {
             List<Pendiente> lista = new List<Pendiente>();
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT p.idhoras_por_asignar, p.clases_idclases, p.minutos, p.laboratorio_id, p.desde, p.dia_semana, p.hora_inicio, p.hora_fin,
                        l.nombre_laboratorio, m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor
-                FROM horas_por_asignar p
+                FROM horas_por_asignar p WITH (UPDLOCK, HOLDLOCK)
                 LEFT JOIN clases c       ON c.idclases = p.clases_idclases
                 LEFT JOIN materias m     ON m.id_materia = c.materias_id_materia
                 LEFT JOIN grupos g       ON g.idgrupos = c.grupos_idgrupos
                 LEFT JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
                 LEFT JOIN laboratorios l ON l.idlaboratorios = p.laboratorio_id
                 WHERE p.estado = @Pendiente AND p.minutos > 0 AND " + condicion + @"
-                ORDER BY p.creada_en, p.idhoras_por_asignar
-                FOR UPDATE", conexion, transaccion))
+                ORDER BY p.creada_en, p.idhoras_por_asignar", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Pendiente", EstadoPendiente);
                 parametros(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -994,7 +994,7 @@ namespace DigLab.conexion
         /// antiguo a lo mas nuevo: lo que llega a cero queda 'asignada'. Devuelve
         /// cuantos minutos bajaron; queFaltan, lo que le sigue faltando. Sin db/25, 0.
         /// </summary>
-        private static int Asignar(MySqlConnection conexion, MySqlTransaction transaccion, ClaseInfo clase, int minutos, string donde, int? quien, out int queFaltan)
+        private static int Asignar(ConexionBd conexion, TransaccionBd transaccion, ClaseInfo clase, int minutos, string donde, int? quien, out int queFaltan)
         {
             queFaltan = 0;
             if (clase == null || minutos <= 0 || !Esquema.HorasPorAsignar(conexion, transaccion))
@@ -1018,8 +1018,8 @@ namespace DigLab.conexion
                 quedan -= baja;
                 bajaron += baja;
                 queFaltan += resto;
-                using (MySqlCommand comando = new MySqlCommand(resto == 0
-                    ? "UPDATE horas_por_asignar SET minutos = 0, estado = @Asignada, resuelta_en = NOW(), resuelta_por = @Quien WHERE idhoras_por_asignar = @Id"
+                using (ComandoBd comando = new ComandoBd(resto == 0
+                    ? "UPDATE horas_por_asignar SET minutos = 0, estado = @Asignada, resuelta_en = " + Bd.Ahora + ", resuelta_por = @Quien WHERE idhoras_por_asignar = @Id"
                     : "UPDATE horas_por_asignar SET minutos = @Resto WHERE idhoras_por_asignar = @Id", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Asignada", EstadoAsignada);
@@ -1048,7 +1048,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>El id de quien tiene la sesion abierta (como HistorialCambios.Anotar), o null.</summary>
-        private static int? IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static int? IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
             string usuario = Datos_User.getUser();
             if (string.IsNullOrWhiteSpace(usuario))
@@ -1056,7 +1056,7 @@ namespace DigLab.conexion
                 return null;
             }
 
-            using (MySqlCommand comando = new MySqlCommand("SELECT idusuarios FROM usuarios WHERE numero_identificador = @Usuario LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Usuario", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Usuario", usuario.Trim());
                 object valor = comando.ExecuteScalar();
@@ -1065,7 +1065,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Sin db/25 no se reemplaza nada (la pantalla no deberia llegar aqui).</summary>
-        private static void ExigirPorAsignar(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static void ExigirPorAsignar(ConexionBd conexion, TransaccionBd transaccion)
         {
             if (!Esquema.HorasPorAsignar(conexion, transaccion))
             {

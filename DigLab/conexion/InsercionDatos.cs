@@ -1,4 +1,4 @@
-﻿using MySql.Data.MySqlClient;
+﻿using System.Data.SqlClient;
 using DigLab.conexion;
 using DigLab.Infraestructura;
 using System;
@@ -29,11 +29,11 @@ namespace DigLab
                 string consulta = "INSERT INTO usuarios (nombre, apellido_paterno, apellido_materno, numero_identificador, password, fk_tipo_usuario, correo) " +
                                   "VALUES (@Nombre, @ApellidoPaterno, @ApellidoMaterno, @Matricula, @Password, @TipoUsuario, @correo)";
 
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     if (conexion != null)
                     {
-                        using (MySqlCommand mysqlcomand = new MySqlCommand(consulta, conexion))
+                        using (ComandoBd mysqlcomand = new ComandoBd(consulta, conexion))
                         {
                             mysqlcomand.Parameters.AddWithValue("@Nombre", nombre);
                             mysqlcomand.Parameters.AddWithValue("@ApellidoPaterno", apellidoPaterno);

@@ -6,7 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -1309,7 +1309,7 @@ namespace DigLab.conexion
                 }
             }
 
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 string cuenta = Esquema.CuentaDe(conexion) + AlcanceDeSesion.Firma;
                 foreach (LecturaEstadisticas previa in previas)
@@ -1353,7 +1353,7 @@ namespace DigLab.conexion
         {
             try
             {
-                using (MySqlConnection sinAbrir = new MySqlConnection(Conexion.CadenaDelEquipo()))
+                using (ConexionBd sinAbrir = new ConexionBd(Conexion.CadenaDelEquipo()))
                 {
                     return (Conexion.ConCuentaDeSesion ? "solo consulta|" : "equipo|") + Esquema.CuentaDe(sinAbrir) + AlcanceDeSesion.Firma;
                 }
@@ -1447,7 +1447,7 @@ namespace DigLab.conexion
             return esCiclo ? desde.Date : PrimerDiaQueCuenta(desde, hasta, hoy);
         }
 
-        private static LecturaEstadisticas LeerDeLaBase(MySqlConnection conexion, string cuenta, PeriodoElegido periodo)
+        private static LecturaEstadisticas LeerDeLaBase(ConexionBd conexion, string cuenta, PeriodoElegido periodo)
         {
             Stopwatch reloj = Stopwatch.StartNew();
             // Dos vueltas como mucho: si entre E0 y el calendario cambia el dia del
@@ -1519,15 +1519,15 @@ namespace DigLab.conexion
         }
 
         /// <summary>E0: el reloj del servidor y "Este ciclo" (e0_reloj_ciclo_rev.sql). Devuelve NOW().</summary>
-        private static DateTime LeerReloj(MySqlConnection conexion, LecturaEstadisticas lectura)
+        private static DateTime LeerReloj(ConexionBd conexion, LecturaEstadisticas lectura)
         {
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT NOW() AS ahora,
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT " + Bd.Ahora + @" AS ahora,
                        (SELECT MIN(c.vigente_desde) FROM clases c
-                         WHERE c.activa = 1 AND c.vigente_desde <= CURDATE() AND c.vigente_hasta >= CURDATE()) AS ciclo_desde,
+                         WHERE c.activa = 1 AND c.vigente_desde <= " + Bd.Hoy + @" AND c.vigente_hasta >= " + Bd.Hoy + @") AS ciclo_desde,
                        (SELECT MAX(c.vigente_hasta) FROM clases c
-                         WHERE c.activa = 1 AND c.vigente_desde <= CURDATE() AND c.vigente_hasta >= CURDATE()) AS ciclo_hasta", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+                         WHERE c.activa = 1 AND c.vigente_desde <= " + Bd.Hoy + @" AND c.vigente_hasta >= " + Bd.Hoy + @") AS ciclo_hasta", conexion))
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 reader.Read();
                 lectura.CicloDesde = FechaONula(reader["ciclo_desde"]);
@@ -1545,7 +1545,7 @@ namespace DigLab.conexion
         /// solo con db/23): entonces los ciclos se llaman por sus meses y Periodo no ensena
         /// plantillas, sin ningun error.
         /// </summary>
-        private static List<CicloPreliminar> LeerAplicadas(MySqlConnection conexion)
+        private static List<CicloPreliminar> LeerAplicadas(ConexionBd conexion)
         {
             List<CicloPreliminar> aplicadas = new List<CicloPreliminar>();
             if (!Esquema.CicloPreliminar(conexion) || !Esquema.HorariosGuardados(conexion))
@@ -1555,13 +1555,13 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT cp.idciclo, cp.nombre, DATE_FORMAT(cp.desde, '%Y-%m-%d') AS desde, DATE_FORMAT(cp.hasta, '%Y-%m-%d') AS hasta,
-                           DATE_FORMAT(cp.fin_anterior, '%Y-%m-%d') AS fin_anterior
+                using (ComandoBd comando = new ComandoBd(@"
+                    SELECT cp.idciclo, cp.nombre, CONVERT(CHAR(10), cp.desde, 23) AS desde, CONVERT(CHAR(10), cp.hasta, 23) AS hasta,
+                           CONVERT(CHAR(10), cp.fin_anterior, 23) AS fin_anterior
                     FROM ciclos_preliminares cp
                     WHERE cp.estado = 'publicado' AND cp.desde IS NOT NULL" + AlcanceDeSesion.PlantillasSql("cp") + @"
                     ORDER BY cp.publicado_en, cp.idciclo", conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1583,7 +1583,7 @@ namespace DigLab.conexion
                     }
                 }
             }
-            catch (MySqlException ex)
+            catch (SqlException ex)
             {
                 bool avisar;
                 lock (candado)
@@ -1608,13 +1608,13 @@ namespace DigLab.conexion
         /// CicloPreliminar.SinClasesHoy). Una cuenta que no pueda leerlo las ve como por
         /// sus fechas: solo cambia el "(en curso)" de hoy.
         /// </summary>
-        private static void MarcarDadasDeBaja(MySqlConnection conexion, List<CicloPreliminar> aplicadas, DateTime hoy)
+        private static void MarcarDadasDeBaja(ConexionBd conexion, List<CicloPreliminar> aplicadas, DateTime hoy)
         {
             try
             {
                 CicloPreliminarDatos.MarcarSinClasesHoy(conexion, aplicadas, hoy);
             }
-            catch (MySqlException ex)
+            catch (SqlException ex)
             {
                 Log.Aviso("Estadisticas: no se pudo ver si las plantillas aplicadas siguen en uso (" + ex.Number.ToString(Inv) + ").");
             }
@@ -1686,11 +1686,11 @@ namespace DigLab.conexion
         }
 
         /// <summary>E5, con EmpezoEl del calendario.</summary>
-        private static void LeerLaboratorios(MySqlConnection conexion, LecturaEstadisticas lectura, bool desactivables)
+        private static void LeerLaboratorios(ConexionBd conexion, LecturaEstadisticas lectura, bool desactivables)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idlaboratorios, nombre_laboratorio, " + (desactivables ? "IF(activo = 0, 0, 1)" : "1") + " AS activo FROM laboratorios", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT idlaboratorios, nombre_laboratorio, " + (desactivables ? "CASE WHEN activo = 0 THEN 0 ELSE 1 END" : "1") + " AS activo FROM laboratorios", conexion))
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -1759,15 +1759,15 @@ namespace DigLab.conexion
         }
 
         /// <summary>E8: los reportes de docentes de [DesdeLectura, HastaLectura] (db/15).</summary>
-        private static void LeerReportesDocentes(MySqlConnection conexion, LecturaEstadisticas lectura)
+        private static void LeerReportesDocentes(ConexionBd conexion, LecturaEstadisticas lectura)
         {
             // Si ya se dio por resuelto (db/26): la columna "Por resolver" de Equipos.
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT rp.idreportes_profesor, rp.fk_codigo_accesos, rp.fk_usuario,
                        NULLIF(TRIM(COALESCE(rp.numero_computadora, '')), '') AS equipo, rp.area, rp.falla,
-                       DATE_FORMAT(rp.registrado_en, '%Y-%m-%d %H:%i:%s') AS registrado_en,
+                       CONVERT(CHAR(19), rp.registrado_en, 120) AS registrado_en,
                        ca.laboratorios_idlaboratorios AS lab, " + VigenciaFranjas.DiaDeSesion("ca") + @" AS dia, "
-                + (lectura.ConResueltas ? "IF(fr.idfallas_resueltas IS NULL, 0, 1)" : "0") + @" AS resuelta
+                + (lectura.ConResueltas ? "CASE WHEN fr.idfallas_resueltas IS NULL THEN 0 ELSE 1 END" : "0") + @" AS resuelta
                 FROM reportes_profesor rp
                 INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rp.fk_codigo_accesos "
                 + (lectura.ConResueltas ? "LEFT JOIN fallas_resueltas fr ON fr.origen = 'docente' AND fr.registro_id = rp.idreportes_profesor " : "") + @"
@@ -1777,7 +1777,7 @@ namespace DigLab.conexion
                 comando.CommandTimeout = 60;
                 comando.Parameters.AddWithValue("@Desde", lectura.DesdeLectura.Date);
                 comando.Parameters.AddWithValue("@Hasta", lectura.HastaLectura.Date);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1809,17 +1809,17 @@ namespace DigLab.conexion
         /// los seis textos (para "Lo ultimo que reportaron"), la lista y cuando. Sin
         /// db/10, sin la lista ni el OR, y la hora es solo registrado_en.
         /// </summary>
-        private static void LeerDetalles(MySqlConnection conexion, LecturaEstadisticas lectura, bool conLlegada)
+        private static void LeerDetalles(ConexionBd conexion, LecturaEstadisticas lectura, bool conLlegada)
         {
             string falla = "(" + Consultas.CondicionConFalla + ")";
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT rb.idregistros_bitacoras AS id, rb.fk_codigo_accesos AS sesion, TRIM(COALESCE(rb.numero_computadora, '')) AS equipo, "
                 + "CASE WHEN " + falla + " THEN 1 ELSE 0 END AS con_falla, "
                 + "rb.falla_red, rb.comentarios_red, rb.falla_hardware, rb.comentarios_hardware, rb.falla_software, rb.comentarios_software, "
                 + (lectura.ConAvisos ? "NULLIF(TRIM(COALESCE(rb.equipos_sin_internet, '')), '')" : "NULL") + " AS sin_internet, "
-                + "DATE_FORMAT(" + (conLlegada ? "COALESCE(rb.registrado_en, rb.recibido_en)" : "rb.registrado_en") + ", '%Y-%m-%d %H:%i:%s') AS cuando, "
+                + "CONVERT(CHAR(19), " + (conLlegada ? "COALESCE(rb.registrado_en, rb.recibido_en)" : "rb.registrado_en") + ", 120) AS cuando, "
                 // Si ya se dio por resuelto lo que reporta (db/26), su falla y su aviso: "Por resolver" de Equipos.
-                + (lectura.ConResueltas ? "IF(fr.idfallas_resueltas IS NULL, 0, 1)" : "0") + " AS resuelta "
+                + (lectura.ConResueltas ? "CASE WHEN fr.idfallas_resueltas IS NULL THEN 0 ELSE 1 END" : "0") + " AS resuelta "
                 + "FROM registros_bitacoras rb "
                 + "INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos "
                 + (lectura.ConResueltas ? "LEFT JOIN fallas_resueltas fr ON fr.origen = 'bitacora' AND fr.registro_id = rb.idregistros_bitacoras " : "")
@@ -1831,7 +1831,7 @@ namespace DigLab.conexion
                 comando.Parameters.AddWithValue("@Desde", lectura.DesdeLectura.Date);
                 comando.Parameters.AddWithValue("@Hasta", lectura.HastaLectura.Date);
                 DataTable tabla = new DataTable();
-                using (MySqlDataAdapter adaptador = new MySqlDataAdapter(comando))
+                using (AdaptadorBd adaptador = new AdaptadorBd(comando))
                 {
                     adaptador.Fill(tabla);
                 }

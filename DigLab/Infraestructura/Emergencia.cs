@@ -7,7 +7,7 @@ using System.Linq;
 using System.Management;
 using System.Text;
 using DigLab.conexion;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.Infraestructura
 {
@@ -124,7 +124,7 @@ namespace DigLab.Infraestructura
             {
                 try
                 {
-                    using (MySqlConnection conexion = new Conexion().GetConexion())
+                    using (ConexionBd conexion = new Conexion().GetConexion())
                     {
                         List<HuellaDeMemoria> deLaBase = MemoriasEmergenciaDatos.HuellasVigentes(conexion);
                         if (deLaBase != null)

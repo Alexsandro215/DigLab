@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using DigLab.conexion;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.Infraestructura
 {
@@ -41,15 +41,15 @@ namespace DigLab.Infraestructura
             string huella;
             try
             {
-                using (MySqlConnection conexion = new Conexion().GetConexion())
-                using (MySqlCommand comando = new MySqlCommand(
-                    @"SELECT u.numero_identificador, u.password
+                using (ConexionBd conexion = new Conexion().GetConexion())
+                using (ComandoBd comando = new ComandoBd(
+                    @"SELECT TOP 1 u.numero_identificador, u.password
                       FROM actualizaciones a JOIN usuarios u ON u.idusuarios = a.publicada_por
                       WHERE a.completa = 1 AND a.retirada_en IS NULL AND u.fk_tipo_usuario = @Admin
-                      ORDER BY a.idactualizaciones DESC LIMIT 1", conexion))
+                      ORDER BY a.idactualizaciones DESC", conexion))
                 {
                     comando.Parameters.AddWithValue("@Admin", TiposUsuario.Administrador);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         if (!lector.Read() || lector.IsDBNull(0) || lector.IsDBNull(1))
                         {
@@ -107,12 +107,12 @@ namespace DigLab.Infraestructura
 
             try
             {
-                using (MySqlConnection conexion = new Conexion().GetConexion())
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ConexionBd conexion = new Conexion().GetConexion())
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT fk_tipo_usuario, password FROM usuarios WHERE numero_identificador = @Numero", conexion))
                 {
                     comando.Parameters.AddWithValue("@Numero", numero);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         origen = "la base";
                         if (!lector.Read() || lector.IsDBNull(1)

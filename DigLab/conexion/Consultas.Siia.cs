@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -61,9 +61,6 @@ namespace DigLab.conexion
         private const string TituloInicio = "Iniciar sesión";
         private const string RevisaComoSeEscriben = "Revisa que estén bien escritos: la contraseña distingue mayúsculas y minúsculas. ";
         private const string PideAsistencia = "No se pudo comprobar tu cuenta con el SIIA. Pide a tu profesor que te dé asistencia.";
-        private const int AltaClaveDuplicada = 1062;
-        private const int AltaSinPermisoTabla = 1142;
-        private const int AltaSinPermisoColumna = 1143;
         // usuarios.nombre y apellidos: VARCHAR(80) en db/01 (100 en la base de la escuela).
         private const int LargoMaximoNombre = 80;
 
@@ -87,7 +84,7 @@ namespace DigLab.conexion
         /// entran como antes (y se anota); los estudiantes no la necesitan. Si no se
         /// puede leer, todo como antes (apagado).
         /// </summary>
-        private static ConfiguracionSiia LeerSiiaParaEntrar(MySqlConnection conexion)
+        private static ConfiguracionSiia LeerSiiaParaEntrar(ConexionBd conexion)
         {
             try
             {
@@ -434,8 +431,8 @@ namespace DigLab.conexion
         {
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ConexionBd conexion = mconexion.GetConexion())
+                using (ComandoBd comando = new ComandoBd(
                     "UPDATE usuarios SET password = @Password WHERE numero_identificador = @Numero AND fk_tipo_usuario = @Tipo"
                     + (tipo == TiposUsuario.Profesor ? " AND siia_enlazado_en IS NOT NULL" : ""), conexion))
                 {
@@ -533,17 +530,17 @@ namespace DigLab.conexion
             string carrera = null;
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (ConexionBd conexion = mconexion.GetConexion())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     // Sin fk_tipo_usuario si la base le da 1 por defecto (db/10): lo
                     // unico que la cuenta de los equipos puede crear (db/07).
                     bool porDefecto = Esquema.AlumnoPorDefecto(conexion, transaccion);
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         INSERT INTO usuarios (numero_identificador, nombre, apellido_paterno, apellido_materno, password"
                         + (porDefecto ? "" : ", fk_tipo_usuario") + @")
                         VALUES (@Numero, @Nombre, @Paterno, @Materno, @Password" + (porDefecto ? "" : ", @Tipo") + @");
-                        SELECT LAST_INSERT_ID();", conexion, transaccion))
+                        SELECT CAST(SCOPE_IDENTITY() AS INT);", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Numero", numero);
                         comando.Parameters.AddWithValue("@Nombre", nombre);
@@ -558,7 +555,7 @@ namespace DigLab.conexion
                     carrera = CarreraDelArea(conexion, transaccion, datos.Area, out idCarrera);
                     if (carrera != null && Esquema.CarreraSinGrupo(conexion, transaccion))
                     {
-                        using (MySqlCommand comando = new MySqlCommand(
+                        using (ComandoBd comando = new ComandoBd(
                             "INSERT INTO carrera_grupo_semestre (usuarios_numero_identificador, carreras_idcarreras, grupos_idgrupos, semestres_idsemestres) "
                             + "VALUES (@Id, @Carrera, NULL, NULL)", conexion, transaccion))
                         {
@@ -585,7 +582,7 @@ namespace DigLab.conexion
                     transaccion.Commit();
                 }
             }
-            catch (MySqlException ex) when (ex.Number == AltaClaveDuplicada)
+            catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
             {
                 // Otro equipo la creo a la vez: se entra con esa (si es de estudiante).
                 Log.Info("SIIA: la cuenta del estudiante '" + numero + "' se creo en otro equipo mientras tanto; se usa esa.");
@@ -600,7 +597,7 @@ namespace DigLab.conexion
                     + MensajeDeFallo.AvisaAlLaboratorio + ".", TituloInicio, MessageBoxIcon.Warning);
                 return 0;
             }
-            catch (MySqlException ex) when (ex.Number == AltaSinPermisoTabla || ex.Number == AltaSinPermisoColumna)
+            catch (SqlException ex) when (ErroresBd.SinPermiso(ex))
             {
                 Log.Error("SIIA: la cuenta del estudiante '" + numero + "' no se pudo crear desde este equipo (permisos de MySQL, db/07 y db/10)", ex);
                 Avisar("Tu contraseña del SIIA es correcta, pero desde este equipo no se puede crear tu cuenta de DigLab."
@@ -626,10 +623,10 @@ namespace DigLab.conexion
         {
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     object id;
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         SELECT u.idusuarios FROM usuarios u
                         WHERE u.numero_identificador = @Numero AND u.fk_tipo_usuario = @Tipo
                           AND NOT EXISTS (SELECT 1 FROM carrera_grupo_semestre x WHERE x.usuarios_numero_identificador = u.idusuarios)", conexion))
@@ -645,7 +642,7 @@ namespace DigLab.conexion
                         return;
                     }
 
-                    using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                    using (TransaccionBd transaccion = conexion.BeginTransaction())
                     {
                         int idCarrera;
                         string carrera = CarreraDelArea(conexion, transaccion, datos.Area, out idCarrera);
@@ -655,11 +652,11 @@ namespace DigLab.conexion
                             return;
                         }
 
-                        // Sin NOT EXISTS, dos equipos a la vez le pondrian dos filas.
-                        using (MySqlCommand comando = new MySqlCommand(@"
+                        // Sin NOT EXISTS (con su bloqueo), dos equipos a la vez le pondrian dos filas.
+                        using (ComandoBd comando = new ComandoBd(@"
                             INSERT INTO carrera_grupo_semestre (usuarios_numero_identificador, carreras_idcarreras, grupos_idgrupos, semestres_idsemestres)
-                            SELECT @Id, @Carrera, NULL, NULL FROM DUAL
-                            WHERE NOT EXISTS (SELECT 1 FROM carrera_grupo_semestre x WHERE x.usuarios_numero_identificador = @Id)", conexion, transaccion))
+                            SELECT @Id, @Carrera, NULL, NULL
+                            WHERE NOT EXISTS (SELECT 1 FROM carrera_grupo_semestre x WITH (UPDLOCK, HOLDLOCK) WHERE x.usuarios_numero_identificador = @Id)", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Id", id);
                             comando.Parameters.AddWithValue("@Carrera", idCarrera);
@@ -697,7 +694,7 @@ namespace DigLab.conexion
         /// letras de distancia: la base de la escuela tiene "Ingeneria en Sistemas
         /// Computacionales" y el SIIA da "INGENIERIA EN SISTEMAS COMPUTACIONALES".
         /// </summary>
-        private static string CarreraDelArea(MySqlConnection conexion, MySqlTransaction transaccion, string area, out int idCarrera)
+        private static string CarreraDelArea(ConexionBd conexion, TransaccionBd transaccion, string area, out int idCarrera)
         {
             idCarrera = 0;
             string buscada = EnlacesSiia.Normalizar(area);
@@ -709,8 +706,8 @@ namespace DigLab.conexion
             List<KeyValuePair<int, string>> iguales = new List<KeyValuePair<int, string>>();
             List<KeyValuePair<int, string>> parecidas = new List<KeyValuePair<int, string>>();
             int maximo = Math.Min(2, buscada.Length / 15);
-            using (MySqlCommand comando = new MySqlCommand("SELECT idcarreras, nombre_carrera FROM carreras", conexion, transaccion))
-            using (MySqlDataReader lector = comando.ExecuteReader())
+            using (ComandoBd comando = new ComandoBd("SELECT idcarreras, nombre_carrera FROM carreras", conexion, transaccion))
+            using (LectorBd lector = comando.ExecuteReader())
             {
                 while (lector.Read())
                 {
@@ -854,7 +851,7 @@ namespace DigLab.conexion
 
             if (necesitaRehash)
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     MigrarContrasena(conexion, numero, secreto, Contrasenas.EsFormatoAntiguo(cuenta.Almacenada));
                 }
@@ -885,16 +882,16 @@ namespace DigLab.conexion
         private CuentaParaEntrar LeerCuenta(string numero)
         {
             CuentaParaEntrar cuenta = new CuentaParaEntrar();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 string columnaActivo = Esquema.TieneBajas(conexion) ? "activo" : "1 AS activo";
-                string columnaEnlace = Esquema.EnlacesSiia(conexion) ? "(siia_enlazado_en IS NOT NULL)" : "0";
-                using (MySqlCommand comando = new MySqlCommand(
+                string columnaEnlace = Esquema.EnlacesSiia(conexion) ? "CASE WHEN siia_enlazado_en IS NOT NULL THEN 1 ELSE 0 END" : "0";
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT fk_tipo_usuario, password, " + columnaActivo + ", " + columnaEnlace + " AS enlazado FROM usuarios WHERE numero_identificador = @Numero",
                     conexion))
                 {
                     comando.Parameters.AddWithValue("@Numero", numero);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         if (lector.Read())
                         {

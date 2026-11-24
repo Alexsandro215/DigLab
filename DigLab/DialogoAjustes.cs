@@ -480,7 +480,7 @@ namespace DigLab
         /// <summary>Si la base tiene db/20 (cada franja con su vigencia). Lanza si no se puede leer.</summary>
         private static bool BaseConDb20()
         {
-            using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return Esquema.VigenciaDeFranjas(conexion);
             }
@@ -1084,7 +1084,7 @@ namespace DigLab
                 bool conEnlaces;
                 try
                 {
-                    using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+                    using (ConexionBd conexion = new Conexion().GetConexion())
                     {
                         conEnlaces = Esquema.EnlacesSiia(conexion);
                     }

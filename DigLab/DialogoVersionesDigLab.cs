@@ -353,7 +353,7 @@ namespace DigLab
             VersionPublicada version;
             try
             {
-                using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     version = ActualizacionesDatos.UltimaVigente(conexion);
                 }

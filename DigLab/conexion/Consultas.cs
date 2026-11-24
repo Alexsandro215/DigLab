@@ -1,7 +1,6 @@
 using DigLab.Infraestructura;
 using Google.Protobuf;
-using MySql.Data.MySqlClient;
-using MySqlX.XDevAPI.Common;
+using System.Data.SqlClient;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -48,7 +47,7 @@ namespace DigLab.conexion
                 ConfiguracionSiia siia = ConfiguracionSiia.Apagada;
                 bool conSiia = false;
 
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     if (conexion == null)
                     {
@@ -58,8 +57,8 @@ namespace DigLab.conexion
                     }
 
                     string columnaActivo = Esquema.TieneBajas(conexion) ? "activo" : "1 AS activo";
-                    string columnaEnlace = Esquema.EnlacesSiia(conexion) ? "(siia_enlazado_en IS NOT NULL)" : "0";
-                    using (MySqlCommand consulta = new MySqlCommand(
+                    string columnaEnlace = Esquema.EnlacesSiia(conexion) ? "CASE WHEN siia_enlazado_en IS NOT NULL THEN 1 ELSE 0 END" : "0";
+                    using (ComandoBd consulta = new ComandoBd(
                         "SELECT fk_tipo_usuario, password, " + columnaActivo + ", " + columnaEnlace + " AS enlazado FROM usuarios WHERE numero_identificador = @NumeroIdentificador",
                         conexion))
                     {
@@ -68,7 +67,7 @@ namespace DigLab.conexion
                         // El lector se cierra aqui a proposito: la migracion del hash
                         // manda un UPDATE por esta misma conexion, y no se puede con
                         // un lector abierto.
-                        using (MySqlDataReader lector = consulta.ExecuteReader())
+                        using (LectorBd lector = consulta.ExecuteReader())
                         {
                             if (lector.Read())
                             {
@@ -206,7 +205,7 @@ namespace DigLab.conexion
         private bool EstaSuspendido(string numeroIdentificador)
         {
             Suspension suspension;
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 suspension = SuspensionesDatos.VigentePorIdentificador(conexion, numeroIdentificador);
             }
@@ -247,14 +246,14 @@ namespace DigLab.conexion
                 return false;
             }
 
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 string columnaActivo = Esquema.TieneBajas(conexion) ? "activo" : "1 AS activo";
-                using (MySqlCommand consulta = new MySqlCommand(
+                using (ComandoBd consulta = new ComandoBd(
                     "SELECT fk_tipo_usuario, password, " + columnaActivo + " FROM usuarios WHERE numero_identificador = @NumeroIdentificador", conexion))
                 {
                     consulta.Parameters.AddWithValue("@NumeroIdentificador", numeroIdentificador ?? "");
-                    using (MySqlDataReader lector = consulta.ExecuteReader())
+                    using (LectorBd lector = consulta.ExecuteReader())
                     {
                         if (!lector.Read())
                         {
@@ -282,11 +281,11 @@ namespace DigLab.conexion
         ///
         /// Sirve tambien para subir las iteraciones mas adelante sin tocar a nadie.
         /// </summary>
-        private static void MigrarContrasena(MySqlConnection conexion, string numeroIdentificador, string contraseña, bool desdeMd5)
+        private static void MigrarContrasena(ConexionBd conexion, string numeroIdentificador, string contraseña, bool desdeMd5)
         {
             try
             {
-                using (MySqlCommand actualizar = new MySqlCommand(
+                using (ComandoBd actualizar = new ComandoBd(
                     "UPDATE usuarios SET password = @Password WHERE numero_identificador = @NumeroIdentificador", conexion))
                 {
                     actualizar.Parameters.AddWithValue("@Password", Contrasenas.Hash(contraseña));
@@ -377,7 +376,7 @@ namespace DigLab.conexion
             try
             {
                 // Conectar a la base de datos
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     if (conexion != null)
                     {
@@ -399,11 +398,11 @@ namespace DigLab.conexion
                 LEFT JOIN grupos AS grupos ON cgs.grupos_idgrupos = grupos.idgrupos
                 WHERE u.numero_identificador = @NumeroIdentificador";
 
-                        using (MySqlCommand mysqlcomand = new MySqlCommand(consulta, conexion))
+                        using (ComandoBd mysqlcomand = new ComandoBd(consulta, conexion))
                         {
                             mysqlcomand.Parameters.AddWithValue("@NumeroIdentificador", numeroIdentificador);
 
-                            using (MySqlDataReader mySqldatareader = mysqlcomand.ExecuteReader())
+                            using (LectorBd mySqldatareader = mysqlcomand.ExecuteReader())
                             {
                                 if (mySqldatareader.Read())
                                 {
@@ -449,10 +448,10 @@ namespace DigLab.conexion
             try
             {
                 // Realizar la consulta para obtener el ID de la carrera a partir de su nombre
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = "SELECT idcarreras FROM carreras WHERE nombre_carrera = @NombreCarrera";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NombreCarrera", nombreCarrera);
                         var resultado = comando.ExecuteScalar();
@@ -477,11 +476,11 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     const string consulta = "SELECT idcarreras, nombre_carrera FROM carreras ORDER BY nombre_carrera";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -527,11 +526,11 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     const string consulta = "SELECT idgrupos, nombre_grupo FROM grupos ORDER BY nombre_grupo";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -558,13 +557,13 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     const string consulta = "SELECT idgrupos, nombre_grupo FROM grupos WHERE Carrera_id = @IdCarrera ORDER BY nombre_grupo";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@IdCarrera", idCarrera);
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             while (reader.Read())
                             {
@@ -593,12 +592,12 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = "SELECT numero_semestre FROM semestres"; // Ajusta esto según el nombre de tu tabla
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             while (reader.Read())
                             {
@@ -622,12 +621,12 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = "SELECT numero_semestre FROM semestres"; // Ajusta esto según el nombre de tu tabla
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             while (reader.Read())
                             {
@@ -651,12 +650,12 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = "SELECT nombre_laboratorio FROM laboratorios"; // Ajusta esto según el nombre de tu tabla
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             while (reader.Read())
                             {
@@ -680,8 +679,8 @@ namespace DigLab.conexion
         /// </summary>
         public DateTime AhoraServidor()
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + "", conexion))
             {
                 return Convert.ToDateTime(comando.ExecuteScalar());
             }
@@ -700,21 +699,20 @@ namespace DigLab.conexion
         /// </summary>
         public VentanaCodigo ObtenerVentanaCodigo(string codigo)
         {
-            const string consulta = @"SELECT idcodigos_accesos,
+            const string consulta = @"SELECT TOP 1 idcodigos_accesos,
                                              codigo,
-                                             TIMESTAMP(fecha, hora_entrada) AS inicio,
-                                             TIMESTAMP(fecha, hora_salida)  AS fin,
-                                             NOW() AS ahora
+                                             DATEADD(SECOND, DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), hora_entrada), CAST(fecha AS DATETIME2(0))) AS inicio,
+                                             DATEADD(SECOND, DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), hora_salida), CAST(fecha AS DATETIME2(0)))  AS fin,
+                                             " + Bd.Ahora + @" AS ahora
                                       FROM codigos_accesos
                                       WHERE codigo = @Codigo
-                                      ORDER BY fecha DESC, hora_entrada DESC, idcodigos_accesos DESC
-                                      LIMIT 1";
+                                      ORDER BY fecha DESC, hora_entrada DESC, idcodigos_accesos DESC";
 
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(consulta, conexion))
             {
                 comando.Parameters.AddWithValue("@Codigo", codigo);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (!reader.Read())
                     {
@@ -791,14 +789,14 @@ namespace DigLab.conexion
                                   ON s.fecha = ca.fecha AND s.idcodigos_accesos <> ca.idcodigos_accesos
                                  AND s.usuarios_idusuarios = ca.usuarios_idusuarios AND s.materias_id_materia = ca.materias_id_materia
                                  AND s.grupos_idgrupos = ca.grupos_idgrupos
-                                 AND TIME(s.hora_entrada) < TIME(ca.hora_salida) AND TIME(s.hora_salida) > TIME(ca.hora_entrada)
+                                 AND CAST(s.hora_entrada AS TIME(0)) < CAST(ca.hora_salida AS TIME(0)) AND CAST(s.hora_salida AS TIME(0)) > CAST(ca.hora_entrada AS TIME(0))
                           INNER JOIN registros_bitacoras rb ON rb.fk_codigo_accesos = s.idcodigos_accesos AND rb.fk_usuario = @IdUsuario
                           LEFT JOIN horarios hs            ON hs.idhorarios = s.horarios_idhorarios
                           LEFT JOIN horario_excepciones xs ON xs.idhorario_excepciones = s.horario_excepciones_id
                           INNER JOIN clases cs             ON cs.idclases = COALESCE(hs.clases_idclases, xs.clases_idclases)
                          WHERE ca.idcodigos_accesos = @IdCodigo AND cs.vigente_hasta < ca.fecha)";
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(consulta, conexion))
             {
                 comando.Parameters.AddWithValue("@IdCodigo", idCodigo);
                 comando.Parameters.AddWithValue("@IdUsuario", idUsuario);
@@ -812,10 +810,10 @@ namespace DigLab.conexion
             int idSemestre = -1;
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = "SELECT idsemestres FROM semestres WHERE numero_semestre = @NombreSemestre";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NombreSemestre", nombreSemestre);
                         var resultado = comando.ExecuteScalar();
@@ -837,10 +835,10 @@ namespace DigLab.conexion
             int idGrupo = -1;
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = "SELECT idgrupos FROM grupos WHERE nombre_grupo = @NombreGrupo";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NombreGrupo", nombreGrupo);
                         var resultado = comando.ExecuteScalar();
@@ -862,10 +860,10 @@ namespace DigLab.conexion
             int idCarrera = -1;
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = "SELECT idcarreras FROM carreras WHERE nombre_carrera = @NombreCarrera";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NombreCarrera", nombreCarrera);
                         var resultado = comando.ExecuteScalar();
@@ -907,11 +905,11 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     const string consulta = "SELECT id_materia, nombre_materia FROM materias ORDER BY nombre_materia";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -938,13 +936,13 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     const string consulta = "SELECT id_materia, nombre_materia FROM materias WHERE idcarreras = @IdCarrera ORDER BY nombre_materia";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@IdCarrera", idCarrera);
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             while (reader.Read())
                             {
@@ -990,11 +988,11 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     const string consulta = "SELECT idlaboratorios, nombre_laboratorio FROM laboratorios ORDER BY nombre_laboratorio";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -1020,10 +1018,10 @@ namespace DigLab.conexion
             int idMateria = -1;
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     const string consulta = "SELECT id_materia FROM materias WHERE nombre_materia = @NombreMateria";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NombreMateria", nombreMateria);
                         object resultado = comando.ExecuteScalar();
@@ -1047,10 +1045,10 @@ namespace DigLab.conexion
             int idLaboratorio = -1;
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     const string consulta = "SELECT idlaboratorios FROM laboratorios WHERE nombre_laboratorio = @NombreLaboratorio";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NombreLaboratorio", nombreLaboratorio);
                         object resultado = comando.ExecuteScalar();
@@ -1075,14 +1073,13 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
-                    const string consulta = @"SELECT cgs.carreras_idcarreras
+                    const string consulta = @"SELECT TOP 1 cgs.carreras_idcarreras
                                               FROM usuarios u
                                               INNER JOIN carrera_grupo_semestre cgs ON cgs.usuarios_numero_identificador = u.idusuarios
-                                              WHERE u.numero_identificador = @NumeroIdentificador
-                                              LIMIT 1";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                                              WHERE u.numero_identificador = @NumeroIdentificador";
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NumeroIdentificador", numeroIdentificador);
                         object resultado = comando.ExecuteScalar();
@@ -1110,16 +1107,16 @@ namespace DigLab.conexion
             string nombreProfesor = "";
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
             
 
                     string consulta = "SELECT nombre, apellido_paterno, apellido_materno FROM usuarios WHERE numero_identificador = @NumeroIdentificador";
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NumeroIdentificador", numeroIdentificador);
                         
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             if (reader.Read())
                             {
@@ -1152,8 +1149,8 @@ namespace DigLab.conexion
         {
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (ConexionBd conexion = mconexion.GetConexion())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     try
                     {
@@ -1161,7 +1158,7 @@ namespace DigLab.conexion
 
                         bool sinGrupo = Esquema.CarreraSinGrupo(conexion, transaccion);
                         int filas;
-                        using (MySqlCommand contar = new MySqlCommand(
+                        using (ComandoBd contar = new ComandoBd(
                             "SELECT COUNT(*) FROM carrera_grupo_semestre WHERE usuarios_numero_identificador = @idUsuarios", conexion, transaccion))
                         {
                             contar.Parameters.AddWithValue("@idUsuarios", idUsuarios);
@@ -1184,7 +1181,7 @@ namespace DigLab.conexion
                         }
                         else
                         {
-                            using (MySqlCommand comando = new MySqlCommand(consulta, conexion, transaccion))
+                            using (ComandoBd comando = new ComandoBd(consulta, conexion, transaccion))
                             {
                                 comando.Parameters.AddWithValue("@idUsuarios", idUsuarios);
                                 comando.Parameters.AddWithValue("@IdCarrera", idCarrera);
@@ -1210,7 +1207,7 @@ namespace DigLab.conexion
                     }
                 }
             }
-            catch (MySqlException ex) when (ex.Number == 1062)
+            catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
             {
                 MessageBox.Show("Ese correo ya lo usa otra cuenta. Escribe otro o déjalo vacío.", "Correo repetido", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
@@ -1228,13 +1225,13 @@ namespace DigLab.conexion
         {
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     ActualizarDatosBasicos(conexion, null, idUsuarios, nombre, apellidoPaterno, apellidoMaterno, correo);
                     return true;
                 }
             }
-            catch (MySqlException ex) when (ex.Number == 1062)
+            catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
             {
                 MessageBox.Show("Ese correo ya lo usa otra cuenta. Escribe otro o déjalo vacío.", "Correo repetido", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
@@ -1253,10 +1250,10 @@ namespace DigLab.conexion
         /// la escuela es UNICO, y con "" el segundo usuario sin correo chocaba con
         /// el primero (lo mismo que UsuariosDatos).
         /// </summary>
-        private static void ActualizarDatosBasicos(MySqlConnection conexion, MySqlTransaction transaccion, string idUsuarios,
+        private static void ActualizarDatosBasicos(ConexionBd conexion, TransaccionBd transaccion, string idUsuarios,
             string nombre, string apellidoPaterno, string apellidoMaterno, string correo)
         {
-            using (MySqlCommand comando = new MySqlCommand(@"UPDATE usuarios
+            using (ComandoBd comando = new ComandoBd(@"UPDATE usuarios
                 SET nombre = @Nombre, apellido_paterno = @ApellidoPaterno, apellido_materno = @ApellidoMaterno, correo = @Correo
                 WHERE idusuarios = @idUsuarios", conexion, transaccion))
             {
@@ -1274,10 +1271,10 @@ public int ObtenerIdPorMatricula(string matricula)
         {
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Matricula";
-                    using (MySqlCommand cmd = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd cmd = new ComandoBd(consulta, conexion))
                     {
                         cmd.Parameters.AddWithValue("@Matricula", matricula);
                         object result = cmd.ExecuteScalar();
@@ -1303,12 +1300,12 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
         {
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     // Primero obtenemos el ID del laboratorio usando el código guardado
                     string consultaId = "SELECT laboratorios_idlaboratorios FROM codigos_accesos WHERE codigo = @Codigo";
                     int idLaboratorio;
-                    using (MySqlCommand cmdId = new MySqlCommand(consultaId, conexion))
+                    using (ComandoBd cmdId = new ComandoBd(consultaId, conexion))
                     {
                         cmdId.Parameters.AddWithValue("@Codigo", codigoLaboratorio);
                         object resultId = cmdId.ExecuteScalar();
@@ -1325,7 +1322,7 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                     // Luego obtenemos el nombre del laboratorio usando el ID obtenido
                     string consultaNombre = "SELECT nombre_laboratorio FROM laboratorios WHERE idLaboratorios = @IdLaboratorio";
                     string nombreLaboratorio;
-                    using (MySqlCommand cmdNombre = new MySqlCommand(consultaNombre, conexion))
+                    using (ComandoBd cmdNombre = new ComandoBd(consultaNombre, conexion))
                     {
                         cmdNombre.Parameters.AddWithValue("@IdLaboratorio", idLaboratorio);
                         object resultNombre = cmdNombre.ExecuteScalar();
@@ -1353,7 +1350,7 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
         {
             try
             {
-                using (MySqlConnection con = mconexion.GetConexion())
+                using (ConexionBd con = mconexion.GetConexion())
                 {
                     string consulta = @"
                 SELECT 
@@ -1368,10 +1365,10 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                 INNER JOIN materias m ON ca.materias_id_materia = m.id_materia
                 WHERE ca.codigo = @Codigo";
 
-                    using (MySqlCommand cmd = new MySqlCommand(consulta, con))
+                    using (ComandoBd cmd = new ComandoBd(consulta, con))
                     {
                         cmd.Parameters.AddWithValue("@Codigo", codigoAcceso);
-                         using (MySqlDataReader reader = cmd.ExecuteReader())
+                         using (LectorBd reader = cmd.ExecuteReader())
                         {
                             if (reader.Read())
                             {
@@ -1411,14 +1408,14 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
 
             try
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     string consulta = @"
                 SELECT 
                     ca.idcodigos_accesos,
                     ca.codigo,
-                    DATE_FORMAT(ca.fecha, '%Y-%m-%d') AS fecha,
-                    DATE_FORMAT(ca.hora_registro, '%Y-%m-%d %H:%i:%s') AS fecha_generacion,
+                    CONVERT(CHAR(10), ca.fecha, 23) AS fecha,
+                    CONVERT(CHAR(19), ca.hora_registro, 120) AS fecha_generacion,
                     ca.hora_entrada,
                     ca.hora_salida,
                     COALESCE(m.nombre_materia, '') AS materia,
@@ -1433,10 +1430,10 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                 WHERE u.numero_identificador = @NumeroIdentificador
                 ORDER BY ca.fecha DESC, ca.hora_entrada DESC, ca.hora_registro DESC";
 
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion))
                     {
                         comando.Parameters.AddWithValue("@NumeroIdentificador", numeroIdentificador);
-                        using (MySqlDataAdapter adapter = new MySqlDataAdapter(comando))
+                        using (AdaptadorBd adapter = new AdaptadorBd(comando))
                         {
                             adapter.Fill(tablaResultado);
                         }
@@ -1463,12 +1460,12 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
 
             try
             {
-                using (MySqlConnection con = mconexion.GetConexion()) // Asumiendo que mconexion.GetConexion() devuelve la conexión
+                using (ConexionBd con = mconexion.GetConexion()) // Asumiendo que mconexion.GetConexion() devuelve la conexión
                 {
                     string consultaIdCodigo = "SELECT idcodigos_accesos FROM codigos_accesos WHERE codigo = @Codigo";
                     string idcodigoAccess;
 
-                    using (MySqlCommand cmdCodigo = new MySqlCommand(consultaIdCodigo, con))
+                    using (ComandoBd cmdCodigo = new ComandoBd(consultaIdCodigo, con))
                     {
                         cmdCodigo.Parameters.AddWithValue("@Codigo", codigo);
                         object resultCodigo = cmdCodigo.ExecuteScalar();
@@ -1491,10 +1488,10 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                 INNER JOIN usuarios u ON rb.fk_usuario = u.idusuarios
                 WHERE rb.fk_codigo_accesos = @IdcodigoAccess";
 
-                    using (MySqlCommand cmdDetalles = new MySqlCommand(consultaDetalles, con))
+                    using (ComandoBd cmdDetalles = new ComandoBd(consultaDetalles, con))
                     {
                         cmdDetalles.Parameters.AddWithValue("@IdcodigoAccess", idcodigoAccess);
-                        MySqlDataAdapter adapter = new MySqlDataAdapter(cmdDetalles);
+                        AdaptadorBd adapter = new AdaptadorBd(cmdDetalles);
                         adapter.Fill(tablaResultado); // Llena el DataTable con los resultados de la consulta
 
                         // Agrega una columna para el nombre completo
@@ -1540,11 +1537,11 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
             {
                 // Dentro del try: este metodo no lanza (quien lo llama no atrapa nada).
                 Permisos.Exigir("Corregir un registro de bitacora");
-                using (MySqlConnection conexion = mconexion.GetConexion())
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (ConexionBd conexion = mconexion.GetConexion())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     string consulta = @"
-                UPDATE registros_bitacoras
+                UPDATE TOP (1) registros_bitacoras
                 SET
                     numero_computadora = @NuevoNumeroComputadora,
                     falla_red = @NuevaFallaRed,
@@ -1555,16 +1552,15 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                     comentarios_software = @NuevoComentarioSoftware
                 WHERE fk_codigo_accesos = @FkCodigoAcceso
                     AND fk_usuario = @FkUsuario
-                    AND IFNULL(numero_computadora, '') = @NumeroOriginal
-                    AND IFNULL(falla_red, '') = @FallaRedOriginal
-                    AND IFNULL(comentarios_red, '') = @ComentarioRedOriginal
-                    AND IFNULL(falla_hardware, '') = @FallaHardwareOriginal
-                    AND IFNULL(comentarios_hardware, '') = @ComentarioHardwareOriginal
-                    AND IFNULL(falla_software, '') = @FallaSoftwareOriginal
-                    AND IFNULL(comentarios_software, '') = @ComentarioSoftwareOriginal
-                LIMIT 1";
+                    AND COALESCE(numero_computadora, '') = @NumeroOriginal
+                    AND COALESCE(falla_red, '') = @FallaRedOriginal
+                    AND COALESCE(comentarios_red, '') = @ComentarioRedOriginal
+                    AND COALESCE(falla_hardware, '') = @FallaHardwareOriginal
+                    AND COALESCE(comentarios_hardware, '') = @ComentarioHardwareOriginal
+                    AND COALESCE(falla_software, '') = @FallaSoftwareOriginal
+                    AND COALESCE(comentarios_software, '') = @ComentarioSoftwareOriginal";
 
-                    using (MySqlCommand comando = new MySqlCommand(consulta, conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd(consulta, conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@NuevoNumeroComputadora", nuevoNumeroComputadora ?? string.Empty);
                         comando.Parameters.AddWithValue("@NuevaFallaRed", nuevaFallaRed ?? string.Empty);
@@ -1636,7 +1632,7 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
         /// de que sesion y solo los campos que cambiaron, antes y despues. Sin
         /// db/21, nada.
         /// </summary>
-        private static void AnotarCorreccion(MySqlConnection conexion, MySqlTransaction transaccion, string fkCodigoAcceso, string fkUsuario,
+        private static void AnotarCorreccion(ConexionBd conexion, TransaccionBd transaccion, string fkCodigoAcceso, string fkUsuario,
             string[] antes, string[] despues)
         {
             if (!HistorialCambios.Activo(conexion, transaccion))
@@ -1671,10 +1667,10 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
             DateTime? dia = null;
             string alumno = "";
             string sesion = "";
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT rb.idregistros_bitacoras, u.numero_identificador,
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT TOP 1 rb.idregistros_bitacoras, u.numero_identificador,
                        CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS alumno,
-                       ca.laboratorios_idlaboratorios AS lab_id, DATE_FORMAT(COALESCE(ca.fecha, DATE(ca.hora_registro)), '%Y-%m-%d') AS dia,
+                       ca.laboratorios_idlaboratorios AS lab_id, CONVERT(CHAR(10), COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)), 23) AS dia,
                        ca.hora_entrada, ca.hora_salida, COALESCE(m.nombre_materia, '') AS materia, COALESCE(g.nombre_grupo, '') AS grupo,
                        COALESCE(l.nombre_laboratorio, '') AS laboratorio
                 FROM registros_bitacoras rb
@@ -1683,12 +1679,11 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                 LEFT JOIN materias m          ON m.id_materia = ca.materias_id_materia
                 LEFT JOIN grupos g            ON g.idgrupos = ca.grupos_idgrupos
                 LEFT JOIN laboratorios l      ON l.idlaboratorios = ca.laboratorios_idlaboratorios
-                WHERE rb.fk_codigo_accesos = @Sesion AND rb.fk_usuario = @Usuario
-                LIMIT 1", conexion, transaccion))
+                WHERE rb.fk_codigo_accesos = @Sesion AND rb.fk_usuario = @Usuario", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Sesion", fkCodigoAcceso);
                 comando.Parameters.AddWithValue("@Usuario", fkUsuario);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (reader.Read())
                     {
@@ -1748,12 +1743,12 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                     return false;
                 }
 
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     // Obtener el ID del código de acceso
                     string consultaIdCodigo = "SELECT idcodigos_accesos FROM codigos_accesos WHERE codigo = @Codigo";
                     int idCodigoAcceso;
-                    using (MySqlCommand cmdIdCodigo = new MySqlCommand(consultaIdCodigo, conexion))
+                    using (ComandoBd cmdIdCodigo = new ComandoBd(consultaIdCodigo, conexion))
                     {
                         cmdIdCodigo.Parameters.AddWithValue("@Codigo", codigoAcceso);
                         object resultIdCodigo = cmdIdCodigo.ExecuteScalar();
@@ -1771,7 +1766,7 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                     // Obtener el ID del laboratorio usando el código de acceso
                     string consultaIdusuario = "SELECT idusuarios FROM usuarios WHERE numero_identificador = @matricula";
                     int idusuario;
-                    using (MySqlCommand cmdIdLaboratorio = new MySqlCommand(consultaIdusuario, conexion))
+                    using (ComandoBd cmdIdLaboratorio = new ComandoBd(consultaIdusuario, conexion))
                     {
                         cmdIdLaboratorio.Parameters.AddWithValue("@matricula", matricula);
                         object resultIdusuario = cmdIdLaboratorio.ExecuteScalar();
@@ -1796,9 +1791,8 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                     string consultaInsertar = @"
                         INSERT INTO registros_bitacoras (fk_codigo_accesos, fk_usuario, numero_computadora, falla_red, comentarios_red, falla_hardware, comentarios_hardware, falla_software, comentarios_software)
                         SELECT @IdCodigoAcceso, @codigo_usuario, @computadora, @fallared, @comentariored, @fallahardware, @comentariohardware, @fallasoftware, @comentariosoftware
-                        FROM DUAL
-                        WHERE NOT EXISTS (SELECT 1 FROM registros_bitacoras WHERE fk_codigo_accesos = @IdCodigoAcceso AND fk_usuario = @codigo_usuario)";
-                    using (MySqlCommand cmdInsertar = new MySqlCommand(consultaInsertar, conexion))
+                        WHERE NOT EXISTS (SELECT 1 FROM registros_bitacoras WITH (UPDLOCK, HOLDLOCK) WHERE fk_codigo_accesos = @IdCodigoAcceso AND fk_usuario = @codigo_usuario)";
+                    using (ComandoBd cmdInsertar = new ComandoBd(consultaInsertar, conexion))
                     {
                         cmdInsertar.Parameters.AddWithValue("@IdCodigoAcceso", idCodigoAcceso);
                         cmdInsertar.Parameters.AddWithValue("@codigo_usuario", idusuario);
@@ -1828,7 +1822,7 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
                     }
                 }
             }
-            catch (MySqlException ex) when (ex.Number == 1062)
+            catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
             {
                 // UNIQUE (fk_codigo_accesos, fk_usuario) en registros_bitacoras:
                 // doble clic en Guardar o segundo intento con el mismo codigo.
@@ -1847,9 +1841,9 @@ public string ObtenerNombreLaboratorioPorCodigo(string codigoLaboratorio)
             try
             {
                 string consulta = "SELECT idusuarios FROM usuarios WHERE numero_identificador = @matricula;";
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {   
-                    using (MySqlCommand cmd = new MySqlCommand(consulta, conexion))
+                    using (ComandoBd cmd = new ComandoBd(consulta, conexion))
                     {
                         cmd.Parameters.AddWithValue("@matricula", matricula);
                         object resultado = cmd.ExecuteScalar();

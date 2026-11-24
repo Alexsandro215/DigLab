@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using DigLab.conexion;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 using DrawingFont = System.Drawing.Font;
 
 namespace DigLab
@@ -330,7 +330,7 @@ namespace DigLab
                 List<EquipoEstado> equipos = EquiposDatos.DelLaboratorio(lab);
                 KioscoDelLaboratorio estado = EquiposDatos.KioscoDe(lab);
                 VersionPublicada ultima;
-                using (MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     ultima = ActualizacionesDatos.UltimaVigente(conexion);
                 }

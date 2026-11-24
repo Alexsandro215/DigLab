@@ -62,5 +62,8 @@ using System.Runtime.InteropServices;
 // grupo, "Equipos y versiones" (versiones de DigLab solo desde el master), suspender en lugar de reiniciar
 // al terminar la clase (al_terminar en db/30), conexiones que se sueltan a los 10 s, bitacora en PDF nueva,
 // contrasenas que otro programa no puede leer, animaciones y lo que encontro la auditoria del 2026-11-23.
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+// 2.0.0: la base pasa de MySQL/MariaDB a SQL Server 2019 (db/sqlserver: esquema, roles y permisos, copia de
+// los datos). Las consultas, en T-SQL; la conexion, con System.Data.SqlClient (conexion/Bd.cs). Una base de
+// DigLab 1.x no sirve: cada equipo se vuelve a instalar con los datos del servidor nuevo.
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]

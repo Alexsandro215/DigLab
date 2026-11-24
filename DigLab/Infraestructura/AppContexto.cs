@@ -1,5 +1,6 @@
 using System;
 using System.Configuration;
+using System.Data.SqlClient;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -614,13 +615,12 @@ namespace DigLab.Infraestructura
             return limpio.ToString().Normalize(System.Text.NormalizationForm.FormC);
         }
 
-        /// <summary>Error 1045 de MySQL (Access denied), en la excepcion o en alguna de las internas.</summary>
+        /// <summary>La cuenta de la base rechazada (usuario o contrasena), en la excepcion o en alguna de las internas.</summary>
         private static bool AccesoDenegado(Exception ex)
         {
             for (Exception e = ex; e != null; e = e.InnerException)
             {
-                MySql.Data.MySqlClient.MySqlException mysql = e as MySql.Data.MySqlClient.MySqlException;
-                if ((mysql != null && mysql.Number == 1045) || e.Message.IndexOf("Access denied", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (ErroresBd.AccesoDenegado(e as SqlException) || e.Message.IndexOf("Login failed", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return true;
                 }

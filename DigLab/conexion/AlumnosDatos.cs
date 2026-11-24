@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -85,14 +85,14 @@ namespace DigLab.conexion
         private List<AlumnoInfo> Leer(int? id)
         {
             List<AlumnoInfo> lista = new List<AlumnoInfo>();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 SuspensionesDisponibles = Esquema.Suspensiones(conexion);
                 // Si un alumno tiene mas de una fila de carrera y grupo (datos
                 // viejos), cuenta la ultima. La fecha de una bitacora es la de su
                 // sesion; las sesiones anteriores a la fase 6 no tienen fecha y se
                 // toma la de su creacion. De su suspension (db/27), la que termina mas tarde.
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT u.idusuarios, u.numero_identificador, u.nombre, u.apellido_paterno, u.apellido_materno, u.correo,
                            " + ColumnasEstado(conexion) + @",
                            cgs.carreras_idcarreras, c.nombre_carrera, cgs.grupos_idgrupos, g.nombre_grupo,
@@ -101,10 +101,10 @@ namespace DigLab.conexion
                            " + (SuspensionesDisponibles ? "su.hasta AS suspendida_hasta, su.razon AS razon_suspension" : "NULL AS suspendida_hasta, NULL AS razon_suspension") + @"
                     FROM usuarios u" + (SuspensionesDisponibles ? @"
                     LEFT JOIN suspensiones su ON su.idsuspensiones =
-                        (SELECT x.idsuspensiones FROM suspensiones x
-                          WHERE x.usuarios_idusuarios = u.idusuarios AND x.levantada_en IS NULL AND x.hasta > NOW()"
+                        (SELECT TOP 1 x.idsuspensiones FROM suspensiones x
+                          WHERE x.usuarios_idusuarios = u.idusuarios AND x.levantada_en IS NULL AND x.hasta > " + Bd.Ahora + @""
                           + SuspensionesDatos.CondicionQueVe("x", SuspensionesDisponibles && Esquema.SuspensionesPorGrupo(conexion)) + @"
-                          ORDER BY x.hasta DESC LIMIT 1)" : "") + @"
+                          ORDER BY x.hasta DESC)" : "") + @"
                     LEFT JOIN carrera_grupo_semestre cgs ON cgs.idcarrera_grupo_semestre =
                         (SELECT MAX(x.idcarrera_grupo_semestre) FROM carrera_grupo_semestre x
                           WHERE x.usuarios_numero_identificador = u.idusuarios)
@@ -114,9 +114,9 @@ namespace DigLab.conexion
                     LEFT JOIN (SELECT rb.fk_usuario, COUNT(*) AS bitacoras,
                                       SUM(CASE WHEN " + Consultas.CondicionFallaPendiente(conexion) + @" THEN 1 ELSE 0 END) AS con_falla,
                                       SUM(CASE WHEN " + Consultas.CondicionYaResuelta(conexion) + @" THEN 1 ELSE 0 END) AS resueltas,
-                                      MAX(COALESCE(ca.fecha, DATE(ca.hora_registro))) AS ultima
+                                      MAX(COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE))) AS ultima
                                  FROM registros_bitacoras rb
-                                 INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos" + (id.HasValue ? @"
+                                 INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos" + Consultas.UnirResueltas(conexion) + (id.HasValue ? @"
                                 WHERE rb.fk_usuario = @Id" : "") + @"
                                 GROUP BY rb.fk_usuario) b ON b.fk_usuario = u.idusuarios
                     WHERE u.fk_tipo_usuario = @Tipo" + (id.HasValue ? " AND u.idusuarios = @Id" : "") + @"
@@ -129,7 +129,7 @@ namespace DigLab.conexion
                         comando.Parameters.AddWithValue("@Id", id.Value);
                     }
 
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -173,17 +173,17 @@ namespace DigLab.conexion
         public DataTable Bitacoras(int idAlumno)
         {
             DataTable tabla = new DataTable();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 string avisos = Esquema.EquiposSinInternet(conexion) ? "COALESCE(rb.equipos_sin_internet, '')" : "''";
                 bool conRetiro = Esquema.AsistenciaRetirable(conexion);
                 bool conResueltas = Esquema.FallasResueltas(conexion);
                 // sin_conexion con IF: TINYINT(1) llegaria como True/False (TreatTinyAsBoolean).
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT rb.idregistros_bitacoras, ca.idcodigos_accesos,
-                           COALESCE(ca.fecha, DATE(ca.hora_registro)) AS fecha,
+                           COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) AS fecha,
                            ca.hora_entrada, ca.hora_salida, ca.horarios_idhorarios, ca.horario_excepciones_id,
-                           IF(" + HorariosDatos.CondicionUsoLibre + @", 1, 0) AS uso_libre,
+                           IIF(" + HorariosDatos.CondicionUsoLibre + @", 1, 0) AS uso_libre,
                            COALESCE(l.nombre_laboratorio, '') AS laboratorio,
                            COALESCE(m.nombre_materia, '') AS materia,
                            COALESCE(g.nombre_grupo, '') AS grupo,
@@ -192,7 +192,7 @@ namespace DigLab.conexion
                            COALESCE(rb.falla_red, '') AS falla_red, COALESCE(rb.comentarios_red, '') AS comentarios_red,
                            COALESCE(rb.falla_hardware, '') AS falla_hardware, COALESCE(rb.comentarios_hardware, '') AS comentarios_hardware,
                            COALESCE(rb.falla_software, '') AS falla_software, COALESCE(rb.comentarios_software, '') AS comentarios_software,
-                           IF(rb.registrado_sin_conexion = 1, 1, 0) AS sin_conexion,
+                           CASE WHEN rb.registrado_sin_conexion = 1 THEN 1 ELSE 0 END AS sin_conexion,
                            rb.registrado_en,
                            CASE WHEN " + Consultas.CondicionConFalla + @" THEN 1 ELSE 0 END AS con_falla,
                            " + avisos + @" AS avisa_sin_internet,
@@ -210,7 +210,7 @@ namespace DigLab.conexion
                     ORDER BY fecha DESC, ca.hora_entrada DESC, rb.idregistros_bitacoras DESC", conexion))
                 {
                     comando.Parameters.AddWithValue("@Id", idAlumno);
-                    using (MySqlDataAdapter adaptador = new MySqlDataAdapter(comando))
+                    using (AdaptadorBd adaptador = new AdaptadorBd(comando))
                     {
                         adaptador.Fill(tabla);
                     }
@@ -227,7 +227,7 @@ namespace DigLab.conexion
         /// </summary>
         public bool AltaDisponible()
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 return Esquema.CarreraSinGrupo(conexion);
             }
@@ -241,12 +241,12 @@ namespace DigLab.conexion
         /// "Crear cuenta" del inicio de sesion tambien pasa por aqui: sin sesion
         /// no es solo consulta, asi que Exigir no la frena.
         /// </summary>
-        protected override void GuardarExtras(MySqlConnection conexion, MySqlTransaction transaccion, int id, DatosUsuario datos)
+        protected override void GuardarExtras(ConexionBd conexion, TransaccionBd transaccion, int id, DatosUsuario datos)
         {
             Permisos.Exigir("Guardar la carrera y el semestre de un alumno");
             DatosAlumno alumno = (DatosAlumno)datos;
             int filas;
-            using (MySqlCommand contar = new MySqlCommand(
+            using (ComandoBd contar = new ComandoBd(
                 "SELECT COUNT(*) FROM carrera_grupo_semestre WHERE usuarios_numero_identificador = @Id", conexion, transaccion))
             {
                 contar.Parameters.AddWithValue("@Id", id);
@@ -269,7 +269,7 @@ namespace DigLab.conexion
                 : "UPDATE carrera_grupo_semestre SET carreras_idcarreras = @Carrera, semestres_idsemestres = "
                   + (sinGrupo ? "@Semestre" : "COALESCE(@Semestre, semestres_idsemestres)") + " " +
                   "WHERE usuarios_numero_identificador = @Id";
-            using (MySqlCommand comando = new MySqlCommand(consulta, conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(consulta, conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
                 comando.Parameters.AddWithValue("@Carrera", alumno.CarreraId);

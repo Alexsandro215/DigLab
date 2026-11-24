@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -66,7 +66,7 @@ namespace DigLab.conexion
         public List<LaboratorioInfo> Listar()
         {
             List<LaboratorioInfo> lista = new List<LaboratorioInfo>();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 DesactivacionDisponible = Esquema.LaboratoriosDesactivables(conexion);
                 ModosDisponibles = Esquema.ModoDeAcceso(conexion);
@@ -76,7 +76,7 @@ namespace DigLab.conexion
                 GeneralGuardada = ModosDisponibles ? ajustes.General : null;
                 DocentesSinCodigos = ajustes.SoloResponsables;
                 bool conVigencia = Esquema.VigenciaDeFranjas(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT l.idlaboratorios, l.nombre_laboratorio, " + (DesactivacionDisponible ? "l.activo" : "1 AS activo") + @",
                            " + (ModosDisponibles ? "l.modo_codigo" : "'fijo' AS modo_codigo") + @",
                            (SELECT COUNT(*) FROM horarios h INNER JOIN clases c ON c.idclases = h.clases_idclases
@@ -84,17 +84,17 @@ namespace DigLab.conexion
                                AND " + FranjaSinTerminar(conVigencia) + @") AS franjas_vigentes,
                            (SELECT COUNT(*) FROM horarios h WHERE h.laboratorios_idlaboratorios = l.idlaboratorios) AS franjas,
                            (SELECT COUNT(*) FROM codigos_accesos ca WHERE ca.laboratorios_idlaboratorios = l.idlaboratorios) AS sesiones,
-                           (SELECT MAX(COALESCE(ca.fecha, DATE(ca.hora_registro))) FROM codigos_accesos ca
+                           (SELECT MAX(COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE))) FROM codigos_accesos ca
                              WHERE ca.laboratorios_idlaboratorios = l.idlaboratorios) AS ultima,
                            (SELECT COUNT(DISTINCT rb.numero_computadora) FROM registros_bitacoras rb
                              INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos
                              WHERE ca.laboratorios_idlaboratorios = l.idlaboratorios
-                               AND COALESCE(ca.fecha, DATE(ca.hora_registro)) >= CURDATE() - INTERVAL @Dias DAY) AS equipos
+                               AND COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) >= DATEADD(DAY, -@Dias, " + Bd.Hoy + @")) AS equipos
                     FROM laboratorios l
                     ORDER BY l.nombre_laboratorio", conexion))
                 {
                     comando.Parameters.AddWithValue("@Dias", DiasEquiposRecientes);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -128,8 +128,8 @@ namespace DigLab.conexion
         {
             Permisos.Exigir("Dar de alta un laboratorio");
             ModoCodigo modo = ModoCodigo.Fijo;
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ComprobarNombreLibre(conexion, transaccion, nombre, null);
                 // Nace con la forma general de "Codigos de las clases" (sin ella, la
@@ -141,9 +141,9 @@ namespace DigLab.conexion
                 }
 
                 int id;
-                using (MySqlCommand comando = new MySqlCommand((conModo
+                using (ComandoBd comando = new ComandoBd((conModo
                     ? "INSERT INTO laboratorios (nombre_laboratorio, modo_codigo) VALUES (@Nombre, @Modo)"
-                    : "INSERT INTO laboratorios (nombre_laboratorio) VALUES (@Nombre)") + "; SELECT LAST_INSERT_ID();", conexion, transaccion))
+                    : "INSERT INTO laboratorios (nombre_laboratorio) VALUES (@Nombre)") + "; SELECT CAST(SCOPE_IDENTITY() AS INT);", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Nombre", nombre);
                     comando.Parameters.AddWithValue("@Modo", ModosDeAcceso.Valor(modo));
@@ -153,7 +153,7 @@ namespace DigLab.conexion
                 // El de un administrador de grupo va a su grupo (db/31); el del master, a ninguno.
                 if (AlcanceDeSesion.Grupo.HasValue)
                 {
-                    using (MySqlCommand comando = new MySqlCommand(
+                    using (ComandoBd comando = new ComandoBd(
                         "INSERT INTO laboratorios_grupo (laboratorios_idlaboratorios, grupos_idgrupos) VALUES (@Lab, @Grupo)", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Lab", id);
@@ -189,7 +189,7 @@ namespace DigLab.conexion
             Dictionary<int, ModoCodigo> nuevos = new Dictionary<int, ModoCodigo>();
             if (laboratorios == null)
             {
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     foreach (int id in ModosDeAcceso.LeerTodos(conexion).Keys)
                     {
@@ -235,7 +235,7 @@ namespace DigLab.conexion
         public void CambiarModos(ModoCodigo? general, IDictionary<int, ModoCodigo> nuevos, bool? docentesSinCodigos)
         {
             Permisos.Exigir("Cambiar los codigos de las clases");
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.ModoDeAcceso(conexion))
                 {
@@ -260,12 +260,12 @@ namespace DigLab.conexion
                 // (sin guardar, la de la mayoria de los activos).
                 ModoCodigo generalAntes = guardarGeneral ? ModosDeAcceso.General(generalGuardada, ModosDeLosActivos(conexion, null)) : ModoCodigo.Fijo;
                 int conservadas = 0;
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     foreach (IGrouping<ModoCodigo, KeyValuePair<int, ModoCodigo>> grupo in cambian.GroupBy(p => p.Value))
                     {
                         List<int> ids = grupo.Select(p => p.Key).ToList();
-                        using (MySqlCommand comando = new MySqlCommand("UPDATE laboratorios SET modo_codigo = @Modo WHERE idlaboratorios IN ("
+                        using (ComandoBd comando = new ComandoBd("UPDATE laboratorios SET modo_codigo = @Modo WHERE idlaboratorios IN ("
                             + string.Join(",", ids.Select(id => id.ToString(CultureInfo.InvariantCulture))) + ")", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Modo", ModosDeAcceso.Valor(grupo.Key));
@@ -283,8 +283,8 @@ namespace DigLab.conexion
 
                     if (guardarGeneral)
                     {
-                        using (MySqlCommand comando = new MySqlCommand(
-                            "INSERT INTO configuracion (clave, valor) VALUES (@Clave, @Valor) ON DUPLICATE KEY UPDATE valor = VALUES(valor)",
+                        using (ComandoBd comando = new ComandoBd(
+                            Bd.GuardarConfiguracion,
                             conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Clave", ModosDeAcceso.ClaveGeneral);
@@ -295,8 +295,8 @@ namespace DigLab.conexion
 
                     if (guardarDocentes)
                     {
-                        using (MySqlCommand comando = new MySqlCommand(
-                            "INSERT INTO configuracion (clave, valor) VALUES (@Clave, @Valor) ON DUPLICATE KEY UPDATE valor = VALUES(valor)",
+                        using (ComandoBd comando = new ComandoBd(
+                            Bd.GuardarConfiguracion,
                             conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Clave", CodigosSoloResponsables.Clave);
@@ -362,7 +362,7 @@ namespace DigLab.conexion
         /// entrar y otro si cambia la de toda la escuela (generalAntes: la que
         /// valia; null si no se guarda). Sin db/21, nada.
         /// </summary>
-        private static void AnotarFormasDeEntrar(MySqlConnection conexion, MySqlTransaction transaccion, Dictionary<int, ModoCodigo> antes,
+        private static void AnotarFormasDeEntrar(ConexionBd conexion, TransaccionBd transaccion, Dictionary<int, ModoCodigo> antes,
             List<KeyValuePair<int, ModoCodigo>> cambian, ModoCodigo? generalAntes, ModoCodigo? general)
         {
             if (!HistorialCambios.Activo(conexion, transaccion))
@@ -405,7 +405,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Historial (db/21): "Los docentes no ven los codigos" se encendio o se apago. Sin db/21, nada.</summary>
-        private static void AnotarQuienVeLosCodigos(MySqlConnection conexion, MySqlTransaction transaccion, bool docentesSinCodigos)
+        private static void AnotarQuienVeLosCodigos(ConexionBd conexion, TransaccionBd transaccion, bool docentesSinCodigos)
         {
             if (!HistorialCambios.Activo(conexion, transaccion))
             {
@@ -428,9 +428,9 @@ namespace DigLab.conexion
         }
 
         /// <summary>El nombre de un laboratorio, o null si ya no esta.</summary>
-        private static string NombreDe(MySqlConnection conexion, MySqlTransaction transaccion, int id)
+        private static string NombreDe(ConexionBd conexion, TransaccionBd transaccion, int id)
         {
-            using (MySqlCommand comando = new MySqlCommand("SELECT nombre_laboratorio FROM laboratorios WHERE idlaboratorios = @Id", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("SELECT nombre_laboratorio FROM laboratorios WHERE idlaboratorios = @Id", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
                 object nombre = comando.ExecuteScalar();
@@ -443,44 +443,45 @@ namespace DigLab.conexion
         /// sesion extra de esos laboratorios que ya empezo, aun no termina y no
         /// tiene sesion (la misma fila que crearia el primer alumno con ese
         /// codigo). Solo clases activas y vigentes (y franjas que hoy se dan, con
-        /// su propia vigencia, db/20), sin cancelar. IGNORE por si un alumno la
-        /// crea en ese mismo instante (los UNIQUE de la sesion).
+        /// su propia vigencia, db/20), sin cancelar. El NOT EXISTS bloquea (UPDLOCK,
+        /// HOLDLOCK) por si un alumno la crea en ese mismo instante: el alumno espera
+        /// y luego se encuentra con la que se hizo aqui (los UNIQUE de la sesion).
         /// </summary>
-        private static int ConservarElCodigoFijo(MySqlConnection conexion, MySqlTransaction transaccion, IList<int> laboratorios)
+        private static int ConservarElCodigoFijo(ConexionBd conexion, TransaccionBd transaccion, IList<int> laboratorios)
         {
             string labs = string.Join(",", laboratorios.Select(id => id.ToString(CultureInfo.InvariantCulture)));
             string profesorActivo = Esquema.TieneBajas(conexion, transaccion) ? " AND u.activo = 1" : "";
             bool conVigencia = Esquema.VigenciaDeFranjas(conexion, transaccion);
-            string columnas = @"INSERT IGNORE INTO codigos_accesos
+            string columnas = @"INSERT INTO codigos_accesos
                     (codigo, hora_registro, fecha, hora_entrada, hora_salida, materias_id_materia, grupos_idgrupos,
                      laboratorios_idlaboratorios, usuarios_idusuarios, horarios_idhorarios, horario_excepciones_id)";
             string franjas = columnas + @"
-                SELECT c.codigo, NOW(), CURDATE(), h.hora_inicio, h.hora_fin, c.materias_id_materia, c.grupos_idgrupos,
+                SELECT c.codigo, " + Bd.Ahora + @", " + Bd.Hoy + @", h.hora_inicio, h.hora_fin, c.materias_id_materia, c.grupos_idgrupos,
                        h.laboratorios_idlaboratorios, c.usuarios_idusuarios, h.idhorarios, NULL
                 FROM horarios h
                 INNER JOIN clases c   ON c.idclases = h.clases_idclases
                 INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
-                WHERE h.laboratorios_idlaboratorios IN (" + labs + @") AND h.dia_semana = WEEKDAY(CURDATE()) + 1
-                  AND " + VigenciaFranjas.SeDa(conVigencia, "CURDATE()") + profesorActivo + @"
-                  AND CURTIME() >= h.hora_inicio AND CURTIME() <= h.hora_fin
+                WHERE h.laboratorios_idlaboratorios IN (" + labs + @") AND h.dia_semana = " + Bd.DiaDeHoy + @"
+                  AND " + VigenciaFranjas.SeDa(conVigencia, "" + Bd.Hoy + "") + profesorActivo + @"
+                  AND " + Bd.HoraActual + @" >= h.hora_inicio AND " + Bd.HoraActual + @" <= h.hora_fin
                   AND NOT EXISTS (SELECT 1 FROM horario_excepciones xc
-                                  WHERE xc.tipo = 'cancelada' AND xc.horarios_idhorarios = h.idhorarios AND xc.fecha = CURDATE())
-                  AND NOT EXISTS (SELECT 1 FROM codigos_accesos ca WHERE ca.horarios_idhorarios = h.idhorarios AND ca.fecha = CURDATE())";
+                                  WHERE xc.tipo = 'cancelada' AND xc.horarios_idhorarios = h.idhorarios AND xc.fecha = " + Bd.Hoy + @")
+                  AND NOT EXISTS (SELECT 1 FROM codigos_accesos ca WITH (UPDLOCK, HOLDLOCK) WHERE ca.horarios_idhorarios = h.idhorarios AND ca.fecha = " + Bd.Hoy + @")";
             string extras = columnas + @"
-                SELECT c.codigo, NOW(), CURDATE(), x.hora_inicio, x.hora_fin, c.materias_id_materia, c.grupos_idgrupos,
+                SELECT c.codigo, " + Bd.Ahora + @", " + Bd.Hoy + @", x.hora_inicio, x.hora_fin, c.materias_id_materia, c.grupos_idgrupos,
                        x.laboratorios_idlaboratorios, c.usuarios_idusuarios, NULL, x.idhorario_excepciones
                 FROM horario_excepciones x
                 INNER JOIN clases c   ON c.idclases = x.clases_idclases
                 INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
-                WHERE x.tipo = 'extra' AND x.fecha = CURDATE() AND x.laboratorios_idlaboratorios IN (" + labs + @")
-                  AND c.activa = 1 AND CURDATE() BETWEEN c.vigente_desde AND c.vigente_hasta" + profesorActivo + @"
-                  AND CURTIME() >= x.hora_inicio AND CURTIME() <= x.hora_fin
-                  AND NOT EXISTS (SELECT 1 FROM codigos_accesos ca WHERE ca.horario_excepciones_id = x.idhorario_excepciones)";
+                WHERE x.tipo = 'extra' AND x.fecha = " + Bd.Hoy + @" AND x.laboratorios_idlaboratorios IN (" + labs + @")
+                  AND c.activa = 1 AND " + Bd.Hoy + @" BETWEEN c.vigente_desde AND c.vigente_hasta" + profesorActivo + @"
+                  AND " + Bd.HoraActual + @" >= x.hora_inicio AND " + Bd.HoraActual + @" <= x.hora_fin
+                  AND NOT EXISTS (SELECT 1 FROM codigos_accesos ca WITH (UPDLOCK, HOLDLOCK) WHERE ca.horario_excepciones_id = x.idhorario_excepciones)";
 
             int creadas = 0;
             foreach (string sql in new[] { franjas, extras })
             {
-                using (MySqlCommand comando = new MySqlCommand(sql, conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd(sql, conexion, transaccion))
                 {
                     creadas += comando.ExecuteNonQuery();
                 }
@@ -492,13 +493,13 @@ namespace DigLab.conexion
         public void Renombrar(int id, string anterior, string nuevo)
         {
             Permisos.ExigirLaboratorio(id, "Cambiar el nombre de un laboratorio");
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ComprobarNombreLibre(conexion, transaccion, nuevo, id);
                 // El de la base, por si la pantalla se quedo con uno viejo.
                 string antes = NombreDe(conexion, transaccion, id) ?? anterior;
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "UPDATE laboratorios SET nombre_laboratorio = @Nombre WHERE idlaboratorios = @Id", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Nombre", nuevo);
@@ -533,11 +534,11 @@ namespace DigLab.conexion
         public void Borrar(int id)
         {
             Permisos.ExigirLaboratorio(id, "Borrar un laboratorio");
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 string nombre = NombreDe(conexion, transaccion, id);
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     DELETE FROM laboratorios
                      WHERE idlaboratorios = @Id
                        AND NOT EXISTS (SELECT 1 FROM horarios h WHERE h.laboratorios_idlaboratorios = @Id)
@@ -607,10 +608,10 @@ namespace DigLab.conexion
             Log.Info("Laboratorios por " + Quien() + ": deshabilitados [" + string.Join(", ", deshabilitar) + "], habilitados [" + string.Join(", ", habilitar) + "].");
         }
 
-        private void EnUnaTransaccion(Action<MySqlConnection, MySqlTransaction> accion)
+        private void EnUnaTransaccion(Action<ConexionBd, TransaccionBd> accion)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 if (!Esquema.LaboratoriosDesactivables(conexion, transaccion))
                 {
@@ -623,16 +624,16 @@ namespace DigLab.conexion
             }
         }
 
-        private static void EnEstado(MySqlConnection conexion, MySqlTransaction transaccion, int id, bool activo, bool soloSinClases)
+        private static void EnEstado(ConexionBd conexion, TransaccionBd transaccion, int id, bool activo, bool soloSinClases)
         {
             // Como estaba: solo se anota si cambia.
             string nombre = null;
             bool? estaba = null;
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT nombre_laboratorio, activo FROM laboratorios WHERE idlaboratorios = @Id", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (reader.Read())
                     {
@@ -644,9 +645,10 @@ namespace DigLab.conexion
 
             // Una franja terminada (db/20) de una clase que sigue no lo impide:
             // es historia, como las sesiones.
-            using (MySqlCommand comando = new MySqlCommand(!soloSinClases
+            using (ComandoBd comando = new ComandoBd(!soloSinClases
                 ? "UPDATE laboratorios SET activo = @Activo WHERE idlaboratorios = @Id"
-                : @"UPDATE laboratorios l SET l.activo = @Activo
+                : @"UPDATE l SET l.activo = @Activo
+                      FROM laboratorios l
                      WHERE l.idlaboratorios = @Id
                        AND NOT EXISTS (SELECT 1 FROM horarios h INNER JOIN clases c ON c.idclases = h.clases_idclases
                                         WHERE h.laboratorios_idlaboratorios = @Id
@@ -665,7 +667,7 @@ namespace DigLab.conexion
                 return;
             }
 
-            using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + "", conexion, transaccion))
             {
                 LaboratoriosDeshabilitados.Anotar(conexion, transaccion, id, !activo, Convert.ToDateTime(comando.ExecuteScalar(), CultureInfo.InvariantCulture));
             }
@@ -694,14 +696,14 @@ namespace DigLab.conexion
         /// </summary>
         private static string FranjaSinTerminar(bool conVigencia)
         {
-            return "c.activa = 1 AND " + VigenciaFranjas.Hasta(conVigencia) + " >= CURDATE()";
+            return "c.activa = 1 AND " + VigenciaFranjas.Hasta(conVigencia) + " >= " + Bd.Hoy + "";
         }
 
-        private static void ComprobarNombreLibre(MySqlConnection conexion, MySqlTransaction transaccion, string nombre, int? excepto)
+        private static void ComprobarNombreLibre(ConexionBd conexion, TransaccionBd transaccion, string nombre, int? excepto)
         {
             // Con el cotejamiento de la tabla, "Cisco" y "CISCO" son el mismo nombre,
             // igual que para el equipo que busca su laboratorio por nombre.
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT COUNT(*) FROM laboratorios WHERE nombre_laboratorio = @Nombre" + (excepto.HasValue ? " AND idlaboratorios <> @Id" : ""), conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Nombre", nombre);
@@ -721,12 +723,12 @@ namespace DigLab.conexion
         /// Los modos de los laboratorios en uso: la mayoria se cuenta igual que en
         /// el panel, Ajustes y "Codigos de las clases" (los desactivados no cuentan).
         /// </summary>
-        private static List<ModoCodigo> ModosDeLosActivos(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static List<ModoCodigo> ModosDeLosActivos(ConexionBd conexion, TransaccionBd transaccion)
         {
             List<ModoCodigo> modos = new List<ModoCodigo>();
-            using (MySqlCommand comando = new MySqlCommand("SELECT modo_codigo FROM laboratorios"
+            using (ComandoBd comando = new ComandoBd("SELECT modo_codigo FROM laboratorios"
                 + (Esquema.LaboratoriosDesactivables(conexion, transaccion) ? " WHERE activo = 1" : ""), conexion, transaccion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {

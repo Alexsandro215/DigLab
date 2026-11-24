@@ -407,6 +407,24 @@ Pedido: «las actualizaciones ya no serán desde ADMIN, será desde el master; e
   - **Con datos reales, 15 de las 29 clases de DESARROLLO DE SOFTWARE también tienen horas en otros laboratorios**, así que ese laboratorio solo en un grupo no puede aplicar. Con el plan del usuario no pasa: un grupo con todos los laboratorios actuales y otro prestado sin maestros. Si un día se parten, cada grupo debe juntar los laboratorios entre los que rotan las clases. **Decisión del usuario (2026-11-23): se deja así (no aplicar y avisar); si llega a pasar, los administradores lo resuelven entre ellos.** No cree que suceda.
   - Una vez, recién actualizada la VM de la administración (un CPU), el primer inicio de sesión dijo «Sin conexión», porque la red de la VM tardó más de 4 s. El segundo intento entró.
 
+### 1t. DigLab 2.0 en SQL Server 2019 (rama sql-server, 2026-11-24, sin commit)
+
+**Pedido:** el profe pidió pasar la base a "SQL desarrollador" (SQL Server 2019); el usuario pidió simularlo en su PC y, cuando quede bien, pasarle al profe la base y los usuarios que creará ("él se encarga de lo demás").
+
+**Hecho y probado en la simulación** (SQL Server 2019 Developer en la PC de desarrollo; guía para el profe en `db/sqlserver/LEEME.md`):
+
+- `db/sqlserver/`: `instalar_bd.ps1` (crea la base con `Modern_Spanish_CI_AI` y `READ_COMMITTED_SNAPSHOT` y aplica lo demás), `01_esquema.sql` (37 tablas, 80 índices, 52 llaves, con los textos tan largos como en la base de la escuela), `02_seguridad.sql` (roles `rol_diglab_admin/equipo/consulta/api`, sus permisos y el disparador `trg_usuarios_admin_protegido`; los inicios de sesión, comentados al final) y `copiar_datos.ps1` (de MySQL a SQL Server, revisando las llaves al final).
+- DigLab: `DigLab/conexion/Bd.cs` (ConexionBd, ComandoBd, LectorBd, TransaccionBd y AdaptadorBd sobre System.Data.SqlClient, con la forma de MySql.Data; `ErroresBd` con los números de SQL Server; `Bd.Ahora/Hoy/HoraActual` con la hora de México del reloj del servidor). Todas las consultas en T-SQL (LIMIT → TOP, FOR UPDATE → UPDLOCK/HOLDLOCK, ON DUPLICATE → MERGE, GROUP_CONCAT → STRING_AGG, GET_LOCK → sp_getapplock...). Sin MySql.Data. Versión **2.0.0.0**.
+- El Setup (`DigLab.Configurador`): conexión de SQL Server (`servidor,puerto`, cifrada), puerto 1433 por omisión, y al actualizar un equipo con la conexión de MySQL vuelve a pedir la base. La API de PHP (`api/`), en T-SQL, con `bd_driver` (sqlsrv, dblib u odbc).
+- Probado: todas las secciones y pestañas como administrador de grupo, como master y como responsable de laboratorio (con `diglab_consulta`); el kiosco con `diglab_equipo` (alta por el SIIA simulado, panel docente); unos 90 métodos que escriben (clases, franjas, excepciones, plantillas: aplicar, deshacer, ahora mismo, dar de baja; cuentas, grupos, versiones por trozos, memorias, fallas resueltas, cola sin conexión, estado de los equipos); los permisos y el disparador; cada consulta de la API con `diglab_api`.
+
+**Lo que falta:**
+
+- Que el profe instale SQL Server (para producción, Express u otra edición con licencia: la Developer solo es para desarrollo), cree la base y los cuatro inicios de sesión, y copie los datos de la escuela con `copiar_datos.ps1` desde un equipo con DigLab 1.4.
+- Construir el DigLab-Setup.exe 2.0 con los datos del servidor nuevo (`crear_setup.ps1 -Servidor ... -Usuario ...`) y reinstalar cada equipo.
+- Sin probar: importar un horario desde Excel; el Setup 2.0 completo en una VM.
+- Los guiones de `deploy\` siguen siendo de MySQL (sirven para respaldar la base de antes).
+
 ### 1k. Aviso del SIIA en el inicio de sesión (pedido del usuario, 2026-11-07)
 
 En el kiosco, con la entrada de los estudiantes por el SIIA encendida en Ajustes, en lugar del subtítulo gris sale un recuadro verde: «Entra con tu cuenta del SIIA: la misma matrícula y contraseña con las que consultas tus calificaciones.» En el paso del NIP se quita. Sin el SIIA, todo como antes. En los equipos de la administración y de los docentes no cambia.

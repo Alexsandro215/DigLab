@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -45,7 +45,7 @@ namespace DigLab.conexion
             {
                 Permisos.ExigirMaster("Mandar apagar los equipos de todos los laboratorios");
             }
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 if (!Esquema.OrdenesEquipos(conexion))
                 {
@@ -53,12 +53,12 @@ namespace DigLab.conexion
                         + "(la tabla de órdenes a los equipos).");
                 }
 
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     int id;
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         INSERT INTO ordenes_equipos (tipo, laboratorios_idlaboratorios, creada_en, creada_por, caduca_en)
-                        VALUES (@Tipo, @Lab, NOW(), @Por, NOW() + INTERVAL " + MinutosParaApagar + " MINUTE)", conexion, transaccion))
+                        VALUES (@Tipo, @Lab, " + Bd.Ahora + @", @Por, DATEADD(MINUTE, " + MinutosParaApagar + ", " + Bd.Ahora + "))", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Tipo", OrdenApagar);
                         comando.Parameters.AddWithValue("@Lab", idLaboratorio.HasValue ? (object)idLaboratorio.Value : DBNull.Value);
@@ -101,20 +101,20 @@ namespace DigLab.conexion
         {
             try
             {
-                using (MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     // Sin Esquema: aqui no se avisa de lo que falta (seria una linea por minuto en el log).
                     bool conOrdenes = false;
                     bool conEstado = false;
                     bool conKiosco = false;
                     bool conAlTerminar = false;
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         SELECT table_name FROM information_schema.tables
-                        WHERE table_schema = DATABASE() AND table_name IN ('ordenes_equipos', 'equipos_estado', 'laboratorios_kiosco')
+                        WHERE table_schema = 'dbo' AND table_name IN ('ordenes_equipos', 'equipos_estado', 'laboratorios_kiosco')
                         UNION ALL
                         SELECT 'al_terminar' FROM information_schema.columns
-                        WHERE table_schema = DATABASE() AND table_name = 'laboratorios_kiosco' AND column_name = 'al_terminar'", conexion))
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                        WHERE table_schema = 'dbo' AND table_name = 'laboratorios_kiosco' AND column_name = 'al_terminar'", conexion))
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
                         {
@@ -136,20 +136,20 @@ namespace DigLab.conexion
                     // minuto de margen por si el reloj del equipo y el del servidor no van igual.
                     long encendido = (long)(GetTickCount64() / 1000UL);
                     const string DeEsteLaboratorio = "(o.laboratorios_idlaboratorios IS NULL OR o.laboratorios_idlaboratorios = "
-                        + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))";
+                        + "(SELECT TOP 1 l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio))";
                     StringBuilder lineas = new StringBuilder();
                     bool apagar = false;
-                    using (MySqlCommand comando = new MySqlCommand(
-                        "SELECT (SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Apagar AND o.caduca_en > NOW() "
-                        + "AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND AND " + DeEsteLaboratorio + "), "
-                        + "(SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Actualizar AND o.caduca_en > NOW() AND " + DeEsteLaboratorio + "), "
+                    using (ComandoBd comando = new ComandoBd(
+                        "SELECT (SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Apagar AND o.caduca_en > " + Bd.Ahora + " "
+                        + "AND o.creada_en >= DATEADD(SECOND, -CAST(@Encendido AS INT), " + Bd.Ahora + ") AND " + DeEsteLaboratorio + "), "
+                        + "(SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Actualizar AND o.caduca_en > " + Bd.Ahora + " AND " + DeEsteLaboratorio + "), "
                         + (conKiosco
                             ? "(SELECT k.sin_kiosco FROM laboratorios_kiosco k WHERE k.laboratorios_idlaboratorios = "
-                              + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))"
+                              + "(SELECT TOP 1 l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio))"
                             : "NULL") + ", "
                         + (conAlTerminar
                             ? "(SELECT k.al_terminar FROM laboratorios_kiosco k WHERE k.laboratorios_idlaboratorios = "
-                              + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))"
+                              + "(SELECT TOP 1 l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio))"
                             : "NULL"),
                         conexion))
                     {
@@ -157,7 +157,7 @@ namespace DigLab.conexion
                         comando.Parameters.AddWithValue("@Actualizar", ActualizacionesDatos.OrdenActualizar);
                         comando.Parameters.AddWithValue("@Encendido", encendido + 60);
                         comando.Parameters.AddWithValue("@Laboratorio", LaboratorioEquipo.NombreConfigurado ?? "");
-                        using (MySqlDataReader lector = comando.ExecuteReader())
+                        using (LectorBd lector = comando.ExecuteReader())
                         {
                             if (lector.Read())
                             {
@@ -208,10 +208,10 @@ namespace DigLab.conexion
         [DllImport("kernel32.dll")]
         private static extern ulong GetTickCount64();
 
-        private static object IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static object IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Yo LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Yo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Yo", Datos_User.getUser() ?? "");
                 object valor = comando.ExecuteScalar();

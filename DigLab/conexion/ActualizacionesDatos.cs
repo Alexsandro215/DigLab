@@ -1,12 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -161,7 +162,7 @@ namespace DigLab.conexion
         /// <summary>Si la base ya las tiene (db/29) y esta cuenta puede leerlas. Lanza si no hay servidor.</summary>
         public static bool Disponibles()
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return Esquema.Actualizaciones(conexion);
             }
@@ -170,7 +171,7 @@ namespace DigLab.conexion
         /// <summary>Todas (tambien las retiradas), la mas reciente primero. Lanza si no hay servidor.</summary>
         public static List<VersionPublicada> Listar()
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
                 return Leer(conexion, null, false);
@@ -181,7 +182,7 @@ namespace DigLab.conexion
         /// La version vigente mas alta (completa y sin retirar), o null si no hay o la base
         /// no tiene db/29. Lanza si no hay servidor.
         /// </summary>
-        public static VersionPublicada UltimaVigente(MySqlConnection conexion)
+        public static VersionPublicada UltimaVigente(ConexionBd conexion)
         {
             if (!Esquema.Actualizaciones(conexion))
             {
@@ -200,19 +201,18 @@ namespace DigLab.conexion
             return mejor;
         }
 
-        private static List<VersionPublicada> Leer(MySqlConnection conexion, MySqlTransaction transaccion, bool soloVigentes)
+        private static List<VersionPublicada> Leer(ConexionBd conexion, TransaccionBd transaccion, bool soloVigentes)
         {
             List<VersionPublicada> lista = new List<VersionPublicada>();
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT a.idactualizaciones, a.version, a.archivo, a.tamano, a.huella_sha256, a.trozos, a.notas,
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT TOP 50 a.idactualizaciones, a.version, a.archivo, a.tamano, a.huella_sha256, a.trozos, a.notas,
                        a.completa, a.publicada_en, a.retirada_en,
-                       TRIM(CONCAT(IFNULL(u.nombre, ''), ' ', IFNULL(u.apellido_paterno, ''))) AS por
+                       TRIM(CONCAT(COALESCE(u.nombre, ''), ' ', COALESCE(u.apellido_paterno, ''))) AS por
                 FROM actualizaciones a
                 LEFT JOIN usuarios u ON u.idusuarios = a.publicada_por"
                 + (soloVigentes ? " WHERE a.completa = 1 AND a.retirada_en IS NULL" : "") + @"
-                ORDER BY a.idactualizaciones DESC
-                LIMIT 50", conexion, transaccion))
-            using (MySqlDataReader lector = comando.ExecuteReader())
+                ORDER BY a.idactualizaciones DESC", conexion, transaccion))
+            using (LectorBd lector = comando.ExecuteReader())
             {
                 while (lector.Read())
                 {
@@ -285,7 +285,7 @@ namespace DigLab.conexion
 
             int id;
             int trozos;
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
                 VersionPublicada vigente = UltimaVigente(conexion);
@@ -298,9 +298,9 @@ namespace DigLab.conexion
                 int trozo = TamanoDeTrozo(conexion);
                 trozos = (int)((contenido.Length + trozo - 1) / trozo);
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     INSERT INTO actualizaciones (version, archivo, tamano, huella_sha256, trozos, notas, completa, publicada_en, publicada_por)
-                    VALUES (@Version, @Archivo, @Tamano, @Huella, @Trozos, @Notas, 0, NOW(), @Por)", conexion))
+                    VALUES (@Version, @Archivo, @Tamano, @Huella, @Trozos, @Notas, 0, " + Bd.Ahora + @", @Por)", conexion))
                 {
                     comando.Parameters.AddWithValue("@Version", textoVersion);
                     comando.Parameters.AddWithValue("@Archivo", Path.GetFileName(ruta));
@@ -321,13 +321,13 @@ namespace DigLab.conexion
                         int largo = Math.Min(trozo, contenido.Length - desde);
                         byte[] datos = new byte[largo];
                         Buffer.BlockCopy(contenido, desde, datos, 0, largo);
-                        using (MySqlCommand comando = new MySqlCommand(
+                        using (ComandoBd comando = new ComandoBd(
                             "INSERT INTO actualizaciones_trozos (idactualizaciones, numero, datos) VALUES (@Id, @Numero, @Datos)", conexion))
                         {
                             comando.CommandTimeout = Espera;
                             comando.Parameters.AddWithValue("@Id", id);
                             comando.Parameters.AddWithValue("@Numero", numero);
-                            comando.Parameters.Add("@Datos", MySqlDbType.MediumBlob).Value = datos;
+                            comando.Parameters.Add("@Datos", SqlDbType.VarBinary).Value = datos;
                             comando.ExecuteNonQuery();
                         }
 
@@ -337,9 +337,9 @@ namespace DigLab.conexion
                         }
                     }
 
-                    using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                    using (TransaccionBd transaccion = conexion.BeginTransaction())
                     {
-                        using (MySqlCommand comando = new MySqlCommand(
+                        using (ComandoBd comando = new ComandoBd(
                             "UPDATE actualizaciones SET completa = 1 WHERE idactualizaciones = @Id", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Id", id);
@@ -369,11 +369,11 @@ namespace DigLab.conexion
             return id;
         }
 
-        private static void BorrarAMedias(MySqlConnection conexion, int id)
+        private static void BorrarAMedias(ConexionBd conexion, int id)
         {
             try
             {
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "DELETE FROM actualizaciones_trozos WHERE idactualizaciones = @Id; DELETE FROM actualizaciones WHERE idactualizaciones = @Id AND completa = 0",
                     conexion))
                 {
@@ -393,14 +393,14 @@ namespace DigLab.conexion
         public static void Retirar(int id)
         {
             Permisos.ExigirMaster("Retirar la versión de DigLab n.o " + id);
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     string version;
-                    using (MySqlCommand leer = new MySqlCommand(
-                        "SELECT version FROM actualizaciones WHERE idactualizaciones = @Id AND retirada_en IS NULL FOR UPDATE", conexion, transaccion))
+                    using (ComandoBd leer = new ComandoBd(
+                        "SELECT version FROM actualizaciones WITH (UPDLOCK, HOLDLOCK) WHERE idactualizaciones = @Id AND retirada_en IS NULL", conexion, transaccion))
                     {
                         leer.Parameters.AddWithValue("@Id", id);
                         version = Convert.ToString(leer.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -411,8 +411,8 @@ namespace DigLab.conexion
                         throw new ErrorDeDatos("Esa versión ya estaba retirada: alguien más la retiró. Actualiza la lista.");
                     }
 
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        UPDATE actualizaciones SET retirada_en = NOW(), retirada_por = @Por WHERE idactualizaciones = @Id;
+                    using (ComandoBd comando = new ComandoBd(@"
+                        UPDATE actualizaciones SET retirada_en = " + Bd.Ahora + @", retirada_por = @Por WHERE idactualizaciones = @Id;
                         DELETE FROM actualizaciones_trozos WHERE idactualizaciones = @Id;", conexion, transaccion))
                     {
                         comando.CommandTimeout = Espera;
@@ -480,7 +480,7 @@ namespace DigLab.conexion
                 Log.Info("Descarga de DigLab " + Mostrar(version.Numero) + ": sigue desde el trozo " + (desde + 1) + " de " + version.Trozos + ".");
             }
 
-            MySqlConnection conexion = null;
+            ConexionBd conexion = null;
             try
             {
                 using (FileStream archivo = new FileStream(parcial, desde > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read))
@@ -497,7 +497,7 @@ namespace DigLab.conexion
                                     conexion = new Conexion().GetConexion();
                                 }
 
-                                using (MySqlCommand comando = new MySqlCommand(
+                                using (ComandoBd comando = new ComandoBd(
                                     "SELECT datos FROM actualizaciones_trozos WHERE idactualizaciones = @Id AND numero = @Numero", conexion))
                                 {
                                     comando.CommandTimeout = Espera;
@@ -557,7 +557,7 @@ namespace DigLab.conexion
         /// <summary>Lo que se espera antes de reintentar un trozo que fallo: 3 intentos mas.</summary>
         private static readonly int[] PausasEntreIntentos = { 2000, 5000, 15000 };
 
-        private static void CerrarSinFallar(MySqlConnection conexion)
+        private static void CerrarSinFallar(ConexionBd conexion)
         {
             if (conexion == null)
             {
@@ -585,10 +585,10 @@ namespace DigLab.conexion
         public static List<KeyValuePair<int, string>> LaboratoriosHabilitados()
         {
             List<KeyValuePair<int, string>> lista = new List<KeyValuePair<int, string>>();
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idlaboratorios, nombre_laboratorio FROM laboratorios WHERE activo = 1 ORDER BY nombre_laboratorio", conexion))
-            using (MySqlDataReader lector = comando.ExecuteReader())
+            using (LectorBd lector = comando.ExecuteReader())
             {
                 while (lector.Read())
                 {
@@ -613,7 +613,7 @@ namespace DigLab.conexion
             {
                 Permisos.ExigirMaster("Mandar a todos los equipos actualizar DigLab");
             }
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
                 if (!Esquema.OrdenesEquipos(conexion))
@@ -628,12 +628,12 @@ namespace DigLab.conexion
                     throw new ErrorDeDatos("Todavía no hay ninguna versión publicada que instalar.");
                 }
 
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     int id;
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         INSERT INTO ordenes_equipos (tipo, laboratorios_idlaboratorios, creada_en, creada_por, caduca_en)
-                        VALUES (@Tipo, @Lab, NOW(), @Por, NOW() + INTERVAL " + MinutosDeLaOrden + " MINUTE)", conexion, transaccion))
+                        VALUES (@Tipo, @Lab, " + Bd.Ahora + @", @Por, DATEADD(MINUTE, " + MinutosDeLaOrden + ", " + Bd.Ahora + "))", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Tipo", OrdenActualizar);
                         comando.Parameters.AddWithValue("@Lab", idLaboratorio.HasValue ? (object)idLaboratorio.Value : DBNull.Value);
@@ -663,16 +663,16 @@ namespace DigLab.conexion
         /// Si hay una senal vigente de actualizar ya para los equipos de ese laboratorio. False si
         /// la base no tiene la tabla. Lanza si no hay servidor.
         /// </summary>
-        public static bool HayOrdenDeActualizar(MySqlConnection conexion, int idLaboratorio)
+        public static bool HayOrdenDeActualizar(ConexionBd conexion, int idLaboratorio)
         {
             if (!Esquema.OrdenesEquipos(conexion))
             {
                 return false;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT COUNT(*) FROM ordenes_equipos
-                WHERE tipo = @Tipo AND caduca_en > NOW()
+                WHERE tipo = @Tipo AND caduca_en > " + Bd.Ahora + @"
                   AND (laboratorios_idlaboratorios IS NULL OR laboratorios_idlaboratorios = @Lab)", conexion))
             {
                 comando.Parameters.AddWithValue("@Tipo", OrdenActualizar);
@@ -718,21 +718,14 @@ namespace DigLab.conexion
                 : (bytes / 1024.0).ToString("0", CultureInfo.GetCultureInfo("es-MX")) + " KB";
         }
 
-        private static int TamanoDeTrozo(MySqlConnection conexion)
+        /// <summary>
+        /// SQL Server no tiene el tope de MySQL para un paquete (max_allowed_packet): un VARBINARY(MAX)
+        /// admite hasta 2 GB. Se sigue subiendo en trozos del mayor tamano, para que un corte a media
+        /// subida pierda poco y la descarga en los equipos se pueda reanudar.
+        /// </summary>
+        private static int TamanoDeTrozo(ConexionBd conexion)
         {
-            try
-            {
-                using (MySqlCommand comando = new MySqlCommand("SELECT @@max_allowed_packet", conexion))
-                {
-                    long maximo = Convert.ToInt64(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
-                    return (int)Math.Max(TrozoMinimo, Math.Min(TrozoMaximo, maximo / 2 - 4096));
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Aviso("No se pudo leer max_allowed_packet; se sube en trozos de " + TrozoMinimo / 1024 + " KB: " + ex.Message);
-                return TrozoMinimo;
-            }
+            return TrozoMaximo;
         }
 
         private static void TryDelete(string ruta)
@@ -747,7 +740,7 @@ namespace DigLab.conexion
             }
         }
 
-        private static void ExigirTablas(MySqlConnection conexion)
+        private static void ExigirTablas(ConexionBd conexion)
         {
             if (!Esquema.Actualizaciones(conexion))
             {
@@ -755,10 +748,10 @@ namespace DigLab.conexion
             }
         }
 
-        private static object IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static object IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Yo LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Yo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Yo", Datos_User.getUser() ?? "");
                 object valor = comando.ExecuteScalar();

@@ -37,8 +37,8 @@ namespace DigLab.Configurador
             // El diagnostico solo lee, pero va al log: es lo que se pide cuando algo no quedo bien.
             Salida.Preparar(Opcion(opciones, "salida"), (escribe || orden == "diagnostico") && !Sistema.Simular);
 
-            // MySql.Data y lo suyo viajan junto al .exe, pero al desinstalar solo queda el
-            // .exe, y esa orden no los pide.
+            // Las DLL de DigLab viajan junto al .exe, pero al desinstalar solo queda el
+            // .exe, y esa orden no las pide.
             string aqui = AppDomain.CurrentDomain.BaseDirectory;
             AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
             {
@@ -197,6 +197,8 @@ namespace DigLab.Configurador
 
             File.WriteAllText(Archivos.RutaConexion(destino), "<connectionStrings><add name=\"DigLab\" connectionString=\"Database=NOMBRE_BD;Server=SERVIDOR\" /></connectionStrings>");
             ver(Archivos.LeerConexion(destino) == null, "la plantilla no cuenta como conexión");
+            Archivos.EscribirConexion(destino, "Database=teschi_otru;Server=sql.ejemplo;Port=3306;User Id=u;Password=p");
+            ver(Archivos.LeerConexion(destino) == null, "la conexion de MySQL (DigLab 1.x) no cuenta: el Setup vuelve a pedir la base");
 
             Archivos.SoloLectura(destino);
             System.Security.AccessControl.AuthorizationRuleCollection reglas = new DirectoryInfo(destino).GetAccessControl()

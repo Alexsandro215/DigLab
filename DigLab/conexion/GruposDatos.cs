@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -75,25 +75,23 @@ namespace DigLab.conexion
     /// </summary>
     internal static class GruposDatos
     {
-        private const int ErrorClaveDuplicada = 1062;
-
         /// <summary>Lanza ErrorDeDatos si falta db/31.</summary>
         public static MapaDeGrupos Leer()
         {
             MapaDeGrupos mapa = new MapaDeGrupos();
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
                 bool conBajas = Esquema.TieneBajas(conexion);
                 bool laboratoriosConBaja = Esquema.LaboratoriosDesactivables(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT idgrupos_laboratorios, nombre FROM grupos_laboratorios ORDER BY nombre;
                     SELECT l.idlaboratorios, l.nombre_laboratorio, " + (laboratoriosConBaja ? "l.activo" : "1") + @", lg.grupos_idgrupos
                     FROM laboratorios l
                     LEFT JOIN laboratorios_grupo lg ON lg.laboratorios_idlaboratorios = l.idlaboratorios
                     ORDER BY l.nombre_laboratorio;
                     SELECT u.idusuarios, u.numero_identificador,
-                           TRIM(CONCAT(IFNULL(u.nombre, ''), ' ', IFNULL(u.apellido_paterno, ''), ' ', IFNULL(u.apellido_materno, ''))),
+                           TRIM(CONCAT(COALESCE(u.nombre, ''), ' ', COALESCE(u.apellido_paterno, ''), ' ', COALESCE(u.apellido_materno, ''))),
                            u.fk_tipo_usuario, " + (conBajas ? "u.activo" : "1") + @", ug.grupos_idgrupos
                     FROM usuarios u
                     LEFT JOIN usuarios_grupo ug ON ug.usuarios_idusuarios = u.idusuarios
@@ -102,7 +100,7 @@ namespace DigLab.conexion
                 {
                     comando.Parameters.AddWithValue("@Admin", TiposUsuario.Administrador);
                     comando.Parameters.AddWithValue("@Responsable", TiposUsuario.Encargado);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
                         {
@@ -162,11 +160,11 @@ namespace DigLab.conexion
                 return indicadores;
             };
 
-            const string Vigentes = "c.activa = 1 AND c.vigente_desde <= CURDATE() AND c.vigente_hasta >= CURDATE()";
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            const string Vigentes = "c.activa = 1 AND c.vigente_desde <= " + Bd.Hoy + " AND c.vigente_hasta >= " + Bd.Hoy + "";
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 bool conSiia = Esquema.EnlacesSiia(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT h.laboratorios_idlaboratorios, MIN(c.vigente_desde), MAX(c.vigente_hasta)
                     FROM horarios h JOIN clases c ON c.idclases = h.clases_idclases
                     WHERE " + Vigentes + @"
@@ -179,15 +177,15 @@ namespace DigLab.conexion
                           FROM horarios h JOIN clases c ON c.idclases = h.clases_idclases
                           WHERE " + Vigentes + @"
                           GROUP BY h.laboratorios_idlaboratorios) ciclo ON ciclo.lab = ca.laboratorios_idlaboratorios
-                    WHERE COALESCE(ca.fecha, DATE(ca.hora_registro)) >= ciclo.desde
+                    WHERE COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) >= ciclo.desde
                     GROUP BY ca.laboratorios_idlaboratorios;
 
-                    SELECT DISTINCT h.laboratorios_idlaboratorios, c.usuarios_idusuarios, " + (conSiia ? "u.siia_enlazado_en IS NOT NULL" : "0") + @"
+                    SELECT DISTINCT h.laboratorios_idlaboratorios, c.usuarios_idusuarios, " + (conSiia ? "CASE WHEN u.siia_enlazado_en IS NOT NULL THEN 1 ELSE 0 END" : "0") + @"
                     FROM horarios h
                     JOIN clases c ON c.idclases = h.clases_idclases
                     JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
                     WHERE " + Vigentes + ";", conexion))
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -224,23 +222,23 @@ namespace DigLab.conexion
         {
             ExigirMaster("Crear un grupo de laboratorios");
             nombre = Limpio(nombre);
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirTablas(conexion, transaccion);
                 int id;
                 try
                 {
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        INSERT INTO grupos_laboratorios (nombre, creado_en, creado_por) VALUES (@Nombre, NOW(), @Por);
-                        SELECT LAST_INSERT_ID();", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd(@"
+                        INSERT INTO grupos_laboratorios (nombre, creado_en, creado_por) VALUES (@Nombre, " + Bd.Ahora + @", @Por);
+                        SELECT CAST(SCOPE_IDENTITY() AS INT);", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Nombre", nombre);
                         comando.Parameters.AddWithValue("@Por", IdDeLaSesion(conexion, transaccion));
                         id = Convert.ToInt32(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
                     }
                 }
-                catch (MySqlException ex) when (ex.Number == ErrorClaveDuplicada)
+                catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
                 {
                     throw new ErrorDeDatos("Ya hay un grupo que se llama «" + nombre + "».");
                 }
@@ -257,13 +255,13 @@ namespace DigLab.conexion
         {
             ExigirMaster("Cambiar el nombre de un grupo de laboratorios");
             nuevo = Limpio(nuevo);
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirTablas(conexion, transaccion);
                 try
                 {
-                    using (MySqlCommand comando = new MySqlCommand(
+                    using (ComandoBd comando = new ComandoBd(
                         "UPDATE grupos_laboratorios SET nombre = @Nombre WHERE idgrupos_laboratorios = @Id", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Nombre", nuevo);
@@ -271,7 +269,7 @@ namespace DigLab.conexion
                         comando.ExecuteNonQuery();
                     }
                 }
-                catch (MySqlException ex) when (ex.Number == ErrorClaveDuplicada)
+                catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
                 {
                     throw new ErrorDeDatos("Ya hay un grupo que se llama «" + nuevo + "».");
                 }
@@ -290,11 +288,11 @@ namespace DigLab.conexion
         public static void BorrarGrupo(int id, string nombre)
         {
             ExigirMaster("Borrar un grupo de laboratorios");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirTablas(conexion, transaccion);
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT COUNT(*) FROM usuarios_grupo WHERE grupos_idgrupos = @Id", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Id", id);
@@ -310,9 +308,9 @@ namespace DigLab.conexion
                 bool conPlantillas = Esquema.PlantillasPorGrupo(conexion, transaccion);
                 if (conPlantillas)
                 {
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         SELECT COUNT(*) FROM ciclos_preliminares
-                         WHERE grupo_labs = @Id AND (estado = 'borrador' OR (estado = 'publicado' AND desde > CURDATE()))", conexion, transaccion))
+                         WHERE grupo_labs = @Id AND (estado = 'borrador' OR (estado = 'publicado' AND desde > " + Bd.Hoy + @"))", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Id", id);
                         if (Convert.ToInt32(comando.ExecuteScalar(), CultureInfo.InvariantCulture) > 0)
@@ -323,7 +321,7 @@ namespace DigLab.conexion
                     }
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     DELETE FROM laboratorios_grupo WHERE grupos_idgrupos = @Id;"
                     + (conPlantillas ? @"
                     UPDATE ciclos_preliminares SET grupo_labs = NULL WHERE grupo_labs = @Id;" : "") + @"
@@ -344,13 +342,15 @@ namespace DigLab.conexion
         public static void PonerLaboratorio(int idLaboratorio, string nombreLaboratorio, int? idGrupo, string grupoAntes, string grupoDespues)
         {
             ExigirMaster("Cambiar el grupo de un laboratorio");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirTablas(conexion, transaccion);
-                using (MySqlCommand comando = new MySqlCommand(idGrupo.HasValue
-                    ? @"INSERT INTO laboratorios_grupo (laboratorios_idlaboratorios, grupos_idgrupos) VALUES (@Lab, @Grupo)
-                        ON DUPLICATE KEY UPDATE grupos_idgrupos = VALUES(grupos_idgrupos)"
+                using (ComandoBd comando = new ComandoBd(idGrupo.HasValue
+                    ? @"MERGE laboratorios_grupo WITH (HOLDLOCK) AS g USING (SELECT @Lab AS lab, @Grupo AS grupo) AS n
+                           ON g.laboratorios_idlaboratorios = n.lab
+                        WHEN MATCHED THEN UPDATE SET grupos_idgrupos = n.grupo
+                        WHEN NOT MATCHED THEN INSERT (laboratorios_idlaboratorios, grupos_idgrupos) VALUES (n.lab, n.grupo);"
                     : "DELETE FROM laboratorios_grupo WHERE laboratorios_idlaboratorios = @Lab", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio);
@@ -374,8 +374,8 @@ namespace DigLab.conexion
         public static void PonerCuenta(int idUsuario, string nombre, int? idGrupo, string grupoAntes, string grupoDespues)
         {
             ExigirMaster("Cambiar el grupo de un administrador o de una persona responsable");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirTablas(conexion, transaccion);
                 if (idGrupo.HasValue)
@@ -383,9 +383,11 @@ namespace DigLab.conexion
                     ComprobarQueQuedaMaster(conexion, transaccion, idUsuario);
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(idGrupo.HasValue
-                    ? @"INSERT INTO usuarios_grupo (usuarios_idusuarios, grupos_idgrupos) VALUES (@Usuario, @Grupo)
-                        ON DUPLICATE KEY UPDATE grupos_idgrupos = VALUES(grupos_idgrupos)"
+                using (ComandoBd comando = new ComandoBd(idGrupo.HasValue
+                    ? @"MERGE usuarios_grupo WITH (HOLDLOCK) AS g USING (SELECT @Usuario AS usuario, @Grupo AS grupo) AS n
+                           ON g.usuarios_idusuarios = n.usuario
+                        WHEN MATCHED THEN UPDATE SET grupos_idgrupos = n.grupo
+                        WHEN NOT MATCHED THEN INSERT (usuarios_idusuarios, grupos_idgrupos) VALUES (n.usuario, n.grupo);"
                     : "DELETE FROM usuarios_grupo WHERE usuarios_idusuarios = @Usuario", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Usuario", idUsuario);
@@ -407,12 +409,12 @@ namespace DigLab.conexion
         {
             int id;
             string nombre;
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios, TRIM(CONCAT(IFNULL(nombre, ''), ' ', IFNULL(apellido_paterno, ''))) FROM usuarios WHERE numero_identificador = @Numero LIMIT 1", conexion))
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios, TRIM(CONCAT(COALESCE(nombre, ''), ' ', COALESCE(apellido_paterno, ''))) FROM usuarios WHERE numero_identificador = @Numero", conexion))
             {
                 comando.Parameters.AddWithValue("@Numero", numero ?? "");
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     if (!lector.Read())
                     {
@@ -428,10 +430,10 @@ namespace DigLab.conexion
         }
 
         /// <summary>Que al meter a alguien en un grupo quede al menos otro administrador activo sin grupo.</summary>
-        private static void ComprobarQueQuedaMaster(MySqlConnection conexion, MySqlTransaction transaccion, int idUsuario)
+        private static void ComprobarQueQuedaMaster(ConexionBd conexion, TransaccionBd transaccion, int idUsuario)
         {
             bool conBajas = Esquema.TieneBajas(conexion, transaccion);
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT u.fk_tipo_usuario,
                        (SELECT COUNT(*) FROM usuarios m
                         LEFT JOIN usuarios_grupo mg ON mg.usuarios_idusuarios = m.idusuarios
@@ -441,7 +443,7 @@ namespace DigLab.conexion
             {
                 comando.Parameters.AddWithValue("@Usuario", idUsuario);
                 comando.Parameters.AddWithValue("@Admin", TiposUsuario.Administrador);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     if (lector.Read() && Convert.ToInt32(lector.GetValue(0), CultureInfo.InvariantCulture) == TiposUsuario.Administrador
                         && Convert.ToInt32(lector.GetValue(1), CultureInfo.InvariantCulture) == 0)
@@ -453,7 +455,7 @@ namespace DigLab.conexion
             }
         }
 
-        private static void Anotar(MySqlConnection conexion, MySqlTransaction transaccion, string accion, string tabla, int id, int? laboratorio,
+        private static void Anotar(ConexionBd conexion, TransaccionBd transaccion, string accion, string tabla, int id, int? laboratorio,
             string descripcion, string antes, string despues)
         {
             HistorialCambios.Anotar(conexion, transaccion, new CambioPorAnotar
@@ -494,7 +496,7 @@ namespace DigLab.conexion
             }
         }
 
-        private static void ExigirTablas(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        private static void ExigirTablas(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             if (!Esquema.Grupos(conexion, transaccion))
             {
@@ -503,10 +505,10 @@ namespace DigLab.conexion
             }
         }
 
-        private static object IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static object IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Yo LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Yo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Yo", Datos_User.getUser() ?? "");
                 object valor = comando.ExecuteScalar();

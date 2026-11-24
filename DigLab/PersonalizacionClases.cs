@@ -387,7 +387,7 @@ namespace DigLab
                     return traidas;
                 }
 
-                using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     return PersonalizacionClasesDatos.Imagenes(conexion, idProfesor, faltan);
                 }

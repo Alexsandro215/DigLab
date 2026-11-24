@@ -663,7 +663,7 @@ namespace DigLab
         {
             try
             {
-                using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     return Esquema.AsistenciaDada(conexion);
                 }
@@ -696,7 +696,7 @@ namespace DigLab
             PersonalLeido personal = new PersonalLeido { Version = version };
             try
             {
-                using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     personal.Lectura = PersonalizacionClasesDatos.Leer(conexion, idProfesor);
                 }

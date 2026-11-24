@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -122,20 +122,20 @@ namespace DigLab.conexion
         public static List<EquipoEstado> DelLaboratorio(int idLaboratorio)
         {
             List<EquipoEstado> lista = new List<EquipoEstado>();
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
                 bool conOrdenes = Esquema.OrdenesEquipos(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT e.nombre_windows, e.laboratorios_idlaboratorios, e.equipo, e.version, e.estado, e.en_uso_hasta, e.actualizacion,
                            e.orden_cumplida, e.orden_cumplida_en, e.encendido_desde, e.visto_en,
-                           TIMESTAMPDIFF(SECOND, e.visto_en, NOW()) AS sin_verlo, " + (conOrdenes ? "o.tipo" : "NULL") + @" AS orden_tipo
+                           DATEDIFF(SECOND, e.visto_en, " + Bd.Ahora + @") AS sin_verlo, " + (conOrdenes ? "o.tipo" : "NULL") + @" AS orden_tipo
                     FROM equipos_estado e "
                     + (conOrdenes ? "LEFT JOIN ordenes_equipos o ON o.idordenes_equipos = e.orden_cumplida " : "") + @"
                     WHERE e.laboratorios_idlaboratorios = @Lab", conexion))
                 {
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
                         {
@@ -203,19 +203,19 @@ namespace DigLab.conexion
         /// <summary>Si ese laboratorio tiene el kiosco quitado, desde cuando y quien. Lanza si no hay servidor.</summary>
         public static KioscoDelLaboratorio KioscoDe(int idLaboratorio)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
                 bool conAlTerminar = Esquema.AlTerminarLaClase(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT k.sin_kiosco, k.cambiado_en, TRIM(CONCAT(IFNULL(u.nombre, ''), ' ', IFNULL(u.apellido_paterno, ''))), "
+                using (ComandoBd comando = new ComandoBd(@"
+                    SELECT k.sin_kiosco, k.cambiado_en, TRIM(CONCAT(COALESCE(u.nombre, ''), ' ', COALESCE(u.apellido_paterno, ''))), "
                     + (conAlTerminar ? "k.al_terminar" : "NULL") + @"
                     FROM laboratorios_kiosco k
                     LEFT JOIN usuarios u ON u.idusuarios = k.cambiado_por
                     WHERE k.laboratorios_idlaboratorios = @Lab", conexion))
                 {
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         if (!lector.Read())
                         {
@@ -242,14 +242,14 @@ namespace DigLab.conexion
         /// </summary>
         public static bool KioscoQuitado(int idLaboratorio)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 if (!Esquema.KioscoPorLaboratorio(conexion))
                 {
                     return false;
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT sin_kiosco FROM laboratorios_kiosco WHERE laboratorios_idlaboratorios = @Lab", conexion))
                 {
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio);
@@ -267,23 +267,23 @@ namespace DigLab.conexion
         public static Dictionary<int, ResumenDeEquipos> ResumenPorLaboratorio()
         {
             Dictionary<int, ResumenDeEquipos> resumen = new Dictionary<int, ResumenDeEquipos>();
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 if (!Esquema.EquiposEstado(conexion) || !Esquema.KioscoPorLaboratorio(conexion))
                 {
                     return null;
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT laboratorios_idlaboratorios, COUNT(*),
-                           SUM(TIMESTAMPDIFF(SECOND, visto_en, NOW()) <= @Encendido)
+                           SUM(CASE WHEN DATEDIFF(SECOND, visto_en, " + Bd.Ahora + @") <= @Encendido THEN 1 ELSE 0 END)
                     FROM equipos_estado
                     WHERE laboratorios_idlaboratorios IS NOT NULL
                     GROUP BY laboratorios_idlaboratorios;
                     SELECT laboratorios_idlaboratorios FROM laboratorios_kiosco WHERE sin_kiosco = 1;", conexion))
                 {
                     comando.Parameters.AddWithValue("@Encendido", SegundosEncendido);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
                         {
@@ -321,15 +321,18 @@ namespace DigLab.conexion
         public static void CambiarKiosco(int idLaboratorio, string nombreLaboratorio, bool quitar)
         {
             Permisos.ExigirLaboratorio(idLaboratorio, quitar ? "Quitar el kiosco de un laboratorio" : "Volver a poner el kiosco en un laboratorio");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        INSERT INTO laboratorios_kiosco (laboratorios_idlaboratorios, sin_kiosco, cambiado_en, cambiado_por)
-                        VALUES (@Lab, @Sin, NOW(), @Por)
-                        ON DUPLICATE KEY UPDATE sin_kiosco = VALUES(sin_kiosco), cambiado_en = VALUES(cambiado_en), cambiado_por = VALUES(cambiado_por)",
+                    using (ComandoBd comando = new ComandoBd(@"
+                        MERGE laboratorios_kiosco WITH (HOLDLOCK) AS k
+                        USING (SELECT @Lab AS lab, @Sin AS sin_kiosco, " + Bd.Ahora + @" AS cambiado_en, @Por AS cambiado_por) AS n
+                           ON k.laboratorios_idlaboratorios = n.lab
+                        WHEN MATCHED THEN UPDATE SET sin_kiosco = n.sin_kiosco, cambiado_en = n.cambiado_en, cambiado_por = n.cambiado_por
+                        WHEN NOT MATCHED THEN INSERT (laboratorios_idlaboratorios, sin_kiosco, cambiado_en, cambiado_por)
+                             VALUES (n.lab, n.sin_kiosco, n.cambiado_en, n.cambiado_por);",
                         conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Lab", idLaboratorio);
@@ -367,7 +370,7 @@ namespace DigLab.conexion
         public static void CambiarAlTerminar(int idLaboratorio, string nombreLaboratorio, bool suspender)
         {
             Permisos.ExigirLaboratorio(idLaboratorio, "Cambiar lo que hacen los equipos al terminar la clase");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTablas(conexion);
                 if (!Esquema.AlTerminarLaClase(conexion))
@@ -376,12 +379,15 @@ namespace DigLab.conexion
                         + "hasta entonces, las computadoras se reinician al terminar cada clase.");
                 }
 
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        INSERT INTO laboratorios_kiosco (laboratorios_idlaboratorios, sin_kiosco, cambiado_en, cambiado_por, al_terminar)
-                        VALUES (@Lab, 0, NOW(), @Por, @AlTerminar)
-                        ON DUPLICATE KEY UPDATE al_terminar = VALUES(al_terminar)",
+                    using (ComandoBd comando = new ComandoBd(@"
+                        MERGE laboratorios_kiosco WITH (HOLDLOCK) AS k
+                        USING (SELECT @Lab AS lab, @AlTerminar AS al_terminar) AS n
+                           ON k.laboratorios_idlaboratorios = n.lab
+                        WHEN MATCHED THEN UPDATE SET al_terminar = n.al_terminar
+                        WHEN NOT MATCHED THEN INSERT (laboratorios_idlaboratorios, sin_kiosco, cambiado_en, cambiado_por, al_terminar)
+                             VALUES (n.lab, 0, " + Bd.Ahora + @", @Por, n.al_terminar);",
                         conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Lab", idLaboratorio);
@@ -414,25 +420,33 @@ namespace DigLab.conexion
         /// El renglon de este equipo (lo deja DigLab.exe --revisar-ordenes, en la conexion que
         /// ya tiene abierta). Sin db/30 no hace nada.
         /// </summary>
-        public static void Reportar(MySqlConnection conexion, ReporteDeEquipo reporte)
+        public static void Reportar(ConexionBd conexion, ReporteDeEquipo reporte)
         {
-            using (MySqlCommand comando = new MySqlCommand(@"
-                INSERT INTO equipos_estado (nombre_windows, laboratorios_idlaboratorios, equipo, version, estado, en_uso_hasta,
-                                            actualizacion, orden_cumplida, orden_cumplida_en, encendido_desde, visto_en)
-                VALUES (@Nombre, (SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1),
-                        @Equipo, @Version, @Estado, IF(@EnUso IS NULL, NULL, NOW() + INTERVAL @EnUso SECOND),
-                        @Actualizacion, @Orden, IF(@Orden IS NULL, NULL, NOW()), NOW() - INTERVAL @Encendido SECOND, NOW())
-                ON DUPLICATE KEY UPDATE
-                    laboratorios_idlaboratorios = VALUES(laboratorios_idlaboratorios),
-                    equipo = VALUES(equipo),
-                    version = VALUES(version),
-                    estado = VALUES(estado),
-                    en_uso_hasta = VALUES(en_uso_hasta),
-                    actualizacion = VALUES(actualizacion),
-                    orden_cumplida = IFNULL(VALUES(orden_cumplida), orden_cumplida),
-                    orden_cumplida_en = IFNULL(VALUES(orden_cumplida_en), orden_cumplida_en),
-                    encendido_desde = VALUES(encendido_desde),
-                    visto_en = VALUES(visto_en)", conexion))
+            using (ComandoBd comando = new ComandoBd(@"
+                MERGE equipos_estado WITH (HOLDLOCK) AS e
+                USING (SELECT @Nombre AS nombre_windows,
+                              (SELECT TOP 1 l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio) AS lab,
+                              @Equipo AS equipo, @Version AS version, @Estado AS estado,
+                              CASE WHEN @EnUso IS NULL THEN NULL ELSE DATEADD(SECOND, CAST(@EnUso AS INT), " + Bd.Ahora + @") END AS en_uso_hasta,
+                              @Actualizacion AS actualizacion, CAST(@Orden AS INT) AS orden_cumplida,
+                              CASE WHEN @Orden IS NULL THEN NULL ELSE " + Bd.Ahora + @" END AS orden_cumplida_en,
+                              DATEADD(SECOND, -CAST(@Encendido AS INT), " + Bd.Ahora + @") AS encendido_desde, " + Bd.Ahora + @" AS visto_en) AS n
+                   ON e.nombre_windows = n.nombre_windows
+                WHEN MATCHED THEN UPDATE SET
+                    laboratorios_idlaboratorios = n.lab,
+                    equipo = n.equipo,
+                    version = n.version,
+                    estado = n.estado,
+                    en_uso_hasta = n.en_uso_hasta,
+                    actualizacion = n.actualizacion,
+                    orden_cumplida = COALESCE(n.orden_cumplida, e.orden_cumplida),
+                    orden_cumplida_en = COALESCE(n.orden_cumplida_en, e.orden_cumplida_en),
+                    encendido_desde = n.encendido_desde,
+                    visto_en = n.visto_en
+                WHEN NOT MATCHED THEN INSERT (nombre_windows, laboratorios_idlaboratorios, equipo, version, estado, en_uso_hasta,
+                                             actualizacion, orden_cumplida, orden_cumplida_en, encendido_desde, visto_en)
+                    VALUES (n.nombre_windows, n.lab, n.equipo, n.version, n.estado, n.en_uso_hasta,
+                            n.actualizacion, n.orden_cumplida, n.orden_cumplida_en, n.encendido_desde, n.visto_en);", conexion))
             {
                 string numero = LaboratorioEquipo.NumeroMaquinaConfigurado ? LaboratorioEquipo.NumeroMaquina : null;
                 comando.Parameters.AddWithValue("@Nombre", Recortar(Environment.MachineName, 64));
@@ -453,12 +467,12 @@ namespace DigLab.conexion
             return texto.Length <= maximo ? texto : texto.Substring(0, maximo);
         }
 
-        private static DateTime? Fecha(MySqlDataReader lector, int columna)
+        private static DateTime? Fecha(LectorBd lector, int columna)
         {
             return lector.IsDBNull(columna) ? (DateTime?)null : lector.GetDateTime(columna);
         }
 
-        private static void ExigirTablas(MySqlConnection conexion)
+        private static void ExigirTablas(ConexionBd conexion)
         {
             if (!Esquema.EquiposEstado(conexion) || !Esquema.KioscoPorLaboratorio(conexion))
             {
@@ -467,10 +481,10 @@ namespace DigLab.conexion
             }
         }
 
-        private static object IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static object IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Yo LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Yo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Yo", Datos_User.getUser() ?? "");
                 object valor = comando.ExecuteScalar();

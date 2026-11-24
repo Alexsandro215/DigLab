@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using DigLab.conexion;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.Infraestructura
 {
@@ -274,7 +274,7 @@ namespace DigLab.Infraestructura
             Limpiar();
             try
             {
-                using (MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     if (!Esquema.Grupos(conexion))
                     {
@@ -284,16 +284,15 @@ namespace DigLab.Infraestructura
                     bool plantillas = Esquema.PlantillasPorGrupo(conexion);
                     int? suGrupo = null;
                     string suNombre = "";
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        SELECT ug.grupos_idgrupos, IFNULL(g.nombre, '')
+                    using (ComandoBd comando = new ComandoBd(@"
+                        SELECT TOP 1 ug.grupos_idgrupos, COALESCE(g.nombre, '')
                         FROM usuarios u
                         JOIN usuarios_grupo ug ON ug.usuarios_idusuarios = u.idusuarios
                         LEFT JOIN grupos_laboratorios g ON g.idgrupos_laboratorios = ug.grupos_idgrupos
-                        WHERE u.numero_identificador = @Yo
-                        LIMIT 1", conexion))
+                        WHERE u.numero_identificador = @Yo", conexion))
                     {
                         comando.Parameters.AddWithValue("@Yo", numeroIdentificador ?? "");
-                        using (MySqlDataReader lector = comando.ExecuteReader())
+                        using (LectorBd lector = comando.ExecuteReader())
                         {
                             if (lector.Read())
                             {
@@ -310,11 +309,11 @@ namespace DigLab.Infraestructura
                     }
 
                     HashSet<int> suyos = new HashSet<int>();
-                    using (MySqlCommand comando = new MySqlCommand(
+                    using (ComandoBd comando = new ComandoBd(
                         "SELECT laboratorios_idlaboratorios FROM laboratorios_grupo WHERE grupos_idgrupos = @Grupo", conexion))
                     {
                         comando.Parameters.AddWithValue("@Grupo", suGrupo.Value);
-                        using (MySqlDataReader lector = comando.ExecuteReader())
+                        using (LectorBd lector = comando.ExecuteReader())
                         {
                             while (lector.Read())
                             {

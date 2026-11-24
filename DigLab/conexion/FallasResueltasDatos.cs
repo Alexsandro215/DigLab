@@ -4,7 +4,7 @@ using System.Data;
 using System.Globalization;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -101,23 +101,23 @@ namespace DigLab.conexion
         public static void Guardar(int idSesion, IEnumerable<FallaDeSesion> resolver, IEnumerable<FallaDeSesion> reabrir, string nota)
         {
             Permisos.Exigir("Dar por resueltas las fallas de una sesion");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 if (!Esquema.FallasResueltas(conexion))
                 {
                     throw new ErrorDeDatos("Todavía no se pueden dar por resueltas las fallas: a la base de datos le falta una actualización (db/26).");
                 }
 
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     int? laboratorio = null;
                     DateTime? fecha = null;
-                    using (MySqlCommand comando = new MySqlCommand(
-                        "SELECT laboratorios_idlaboratorios, COALESCE(fecha, DATE(hora_registro)) AS dia FROM codigos_accesos WHERE idcodigos_accesos = @Sesion",
+                    using (ComandoBd comando = new ComandoBd(
+                        "SELECT laboratorios_idlaboratorios, COALESCE(fecha, CAST(hora_registro AS DATE)) AS dia FROM codigos_accesos WHERE idcodigos_accesos = @Sesion",
                         conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Sesion", idSesion);
-                        using (MySqlDataReader lector = comando.ExecuteReader())
+                        using (LectorBd lector = comando.ExecuteReader())
                         {
                             if (lector.Read())
                             {
@@ -132,10 +132,10 @@ namespace DigLab.conexion
                     foreach (FallaDeSesion falla in resolver)
                     {
                         // Si alguien mas ya la marco, se queda como la dejo (y sin otro renglon).
-                        using (MySqlCommand comando = new MySqlCommand(@"
+                        using (ComandoBd comando = new ComandoBd(@"
                             INSERT INTO fallas_resueltas (origen, registro_id, resuelta_en, resuelta_por, nota)
-                            SELECT @Origen, @Registro, NOW(), @Por, @Nota FROM DUAL
-                            WHERE NOT EXISTS (SELECT 1 FROM fallas_resueltas x WHERE x.origen = @Origen AND x.registro_id = @Registro)", conexion, transaccion))
+                            SELECT @Origen, @Registro, " + Bd.Ahora + @", @Por, @Nota
+                            WHERE NOT EXISTS (SELECT 1 FROM fallas_resueltas x WITH (UPDLOCK, HOLDLOCK) WHERE x.origen = @Origen AND x.registro_id = @Registro)", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Origen", falla.Origen);
                             comando.Parameters.AddWithValue("@Registro", falla.RegistroId);
@@ -150,7 +150,7 @@ namespace DigLab.conexion
 
                     foreach (FallaDeSesion falla in reabrir)
                     {
-                        using (MySqlCommand comando = new MySqlCommand(
+                        using (ComandoBd comando = new ComandoBd(
                             "DELETE FROM fallas_resueltas WHERE origen = @Origen AND registro_id = @Registro", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Origen", falla.Origen);
@@ -167,7 +167,7 @@ namespace DigLab.conexion
             }
         }
 
-        private static void Anotar(MySqlConnection conexion, MySqlTransaction transaccion, string accion, FallaDeSesion falla, int? laboratorio, DateTime? fecha, string nota)
+        private static void Anotar(ConexionBd conexion, TransaccionBd transaccion, string accion, FallaDeSesion falla, int? laboratorio, DateTime? fecha, string nota)
         {
             bool resuelve = accion == AccionDeCambio.Resolver;
             HistorialCambios.Anotar(conexion, transaccion, new CambioPorAnotar
@@ -184,10 +184,10 @@ namespace DigLab.conexion
             });
         }
 
-        private static object IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static object IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Yo LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Yo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Yo", Datos_User.getUser() ?? "");
                 object valor = comando.ExecuteScalar();

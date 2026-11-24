@@ -1,6 +1,6 @@
 using System;
 using System.Configuration;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.Infraestructura
 {
@@ -130,12 +130,12 @@ namespace DigLab.Infraestructura
                     + "Vuelve a instalarlo con DigLab-Setup.exe y elige su laboratorio; si no puedes, avisa a la persona responsable del laboratorio.";
             }
 
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idlaboratorios, nombre_laboratorio FROM laboratorios WHERE nombre_laboratorio = @Nombre", conexion))
             {
                 comando.Parameters.AddWithValue("@Nombre", configurado);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (!reader.Read())
                     {

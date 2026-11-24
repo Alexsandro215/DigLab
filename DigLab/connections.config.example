@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Plantilla versionada. Copiala como 'connections.config' y completa los datos reales. -->
+<!-- Plantilla versionada. Copiala como 'connections.config' y completa los datos reales. SQL Server: SERVIDOR puede ser "servidor", "servidor\INSTANCIA" o "servidor,1433". -->
 <connectionStrings>
   <add name="DigLab"
-       connectionString="Database=NOMBRE_BD;Server=SERVIDOR;User Id=USUARIO;Password=CONTRASENA"
-       providerName="MySql.Data.MySqlClient" />
+       connectionString="Server=SERVIDOR;Database=NOMBRE_BD;User Id=USUARIO;Password=CONTRASENA"
+       providerName="System.Data.SqlClient" />
 </connectionStrings>

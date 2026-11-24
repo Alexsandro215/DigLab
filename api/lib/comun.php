@@ -77,32 +77,43 @@ function responder($http, $ok, $mensaje, array $extra = array())
     exit;
 }
 
-/** Conexion a la base de la escuela, con la hora de Mexico (como DigLab). */
+/**
+ * La fecha y hora del centro de Mexico (UTC-6 todo el ano) con el reloj del servidor de SQL
+ * Server, aunque este vaya en UTC: la misma que usa DigLab (Bd.Ahora). Va dentro del texto
+ * de las consultas.
+ */
+const AHORA = "CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '-06:00') AS DATETIME2(0))";
+
+/**
+ * Conexion a la base de DigLab en SQL Server. bd_driver en config.php dice con que la
+ * abre PHP, segun lo que tenga el hosting: 'sqlsrv' (el controlador de Microsoft,
+ * pdo_sqlsrv; Windows y Linux), 'dblib' (FreeTDS, pdo_dblib; muchos hostings Linux) u
+ * 'odbc' (pdo_odbc con "ODBC Driver 17/18 for SQL Server"). Cifrada, aceptando el
+ * certificado que tenga el servidor (como DigLab).
+ */
 function bd()
 {
     static $pdo = null;
     if ($pdo === null) {
         $c = cfg();
-        $dsn = 'mysql:host=' . $c['bd_servidor'] . ';port=' . (int)$c['bd_puerto'] . ';dbname=' . $c['bd_nombre'] . ';charset=utf8';
-        try {
-            $pdo = new PDO($dsn, $c['bd_usuario'], $c['bd_contrasena'], array(
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES => false,
-                PDO::ATTR_TIMEOUT => 10,
-            ));
-        } catch (PDOException $e) {
-            // El usuario de la API tiene tope de conexiones (db/13): pasado, esta ocupado, no roto.
-            $n = codigo_mysql($e);
-            if ($n === 1226 || $n === 1040) {
-                error_log('DigLab API: sin conexiones libres con la base (' . $n . ').');
-                responder(503, false, 'El servicio de recuperación está ocupado. Inténtalo en unos segundos.');
-            }
-
-            throw $e;
+        $servidor = $c['bd_servidor'] . (isset($c['bd_puerto']) && (int)$c['bd_puerto'] > 0 ? ',' . (int)$c['bd_puerto'] : '');
+        $driver = isset($c['bd_driver']) ? (string)$c['bd_driver'] : 'sqlsrv';
+        $opciones = array(
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        );
+        if ($driver === 'dblib') {
+            $dsn = 'dblib:host=' . str_replace(',', ':', $servidor) . ';dbname=' . $c['bd_nombre'] . ';charset=UTF-8';
+            $opciones[PDO::ATTR_TIMEOUT] = 10;
+        } elseif ($driver === 'odbc') {
+            $controlador = isset($c['bd_odbc']) ? (string)$c['bd_odbc'] : 'ODBC Driver 17 for SQL Server';
+            $dsn = 'odbc:Driver={' . $controlador . '};Server=' . $servidor . ';Database=' . $c['bd_nombre']
+                . ';Encrypt=yes;TrustServerCertificate=yes';
+        } else {
+            $dsn = 'sqlsrv:Server=' . $servidor . ';Database=' . $c['bd_nombre'] . ';LoginTimeout=10;Encrypt=1;TrustServerCertificate=1';
         }
-        // El servidor de la escuela va en UTC; DigLab fija -06:00 en cada conexion.
-        $pdo->exec("SET time_zone = '-06:00'");
+
+        $pdo = new PDO($dsn, $c['bd_usuario'], $c['bd_contrasena'], $opciones);
     }
 
     return $pdo;
@@ -133,19 +144,29 @@ function ejecutar($sql, array $parametros = array())
     return $consulta->rowCount();
 }
 
-/** El numero de error de MySQL (1045, 1142, 2002...) de una excepcion de PDO, o 0. */
-function codigo_mysql(PDOException $e)
+/** El numero de error de SQL Server (18456, 229, 208...) de una excepcion de PDO, o 0. */
+function codigo_bd(PDOException $e)
 {
     if (is_array($e->errorInfo) && !empty($e->errorInfo[1])) {
         return (int)$e->errorInfo[1];
     }
 
-    // Al conectar no hay errorInfo: el numero va en el mensaje ("SQLSTATE[HY000] [1045] ...").
-    if (preg_match('/\[(\d{4})\]/', $e->getMessage(), $m)) {
+    // Al conectar a veces no hay errorInfo: el numero va en el mensaje ("SQLSTATE[28000]: [...] Login failed ... (18456)").
+    if (preg_match('/\b(18456|4060|916|229|230|208|207)\b/', $e->getMessage(), $m)) {
         return (int)$m[1];
     }
 
-    return is_numeric($e->getCode()) ? (int)$e->getCode() : 0;
+    return 0;
+}
+
+/** El SQLSTATE de una excepcion de PDO ("08001", "42S02"...). */
+function estado_bd(PDOException $e)
+{
+    if (is_array($e->errorInfo) && !empty($e->errorInfo[0])) {
+        return (string)$e->errorInfo[0];
+    }
+
+    return preg_match('/SQLSTATE\[(\w{5})\]/', $e->getMessage(), $m) ? $m[1] : (string)$e->getCode();
 }
 
 /**
@@ -154,35 +175,39 @@ function codigo_mysql(PDOException $e)
  */
 function problema_de_base(PDOException $e)
 {
-    $n = codigo_mysql($e);
-    if ($n === 1146 || (string)$e->getCode() === '42S02') {
-        return 'falta aplicar db/13_recuperacion_contrasena.sql.';
+    $n = codigo_bd($e);
+    $estado = estado_bd($e);
+    if ($n === 208 || $estado === '42S02') {
+        return 'a la base le faltan las tablas de DigLab (db/sqlserver/01_esquema.sql).';
     }
 
-    if ($n === 1054) {
-        return 'a la tabla de códigos le faltan columnas de esta versión. Vuelve a aplicar db/13_recuperacion_contrasena.sql '
-            . '(es repetible: las añade sin tocar nada más).';
+    if ($n === 207 || $estado === '42S22') {
+        return 'a la tabla de códigos le faltan columnas de esta versión (db/sqlserver/01_esquema.sql).';
     }
 
-    if ($n === 1142 || $n === 1143) {
-        return 'al usuario de la base le faltan permisos. Dale los GRANT del final de db/13_recuperacion_contrasena.sql '
-            . '(el usuario de los equipos, digbit_equipo, no sirve para esto).';
+    if ($n === 229 || $n === 230) {
+        return 'al usuario de la base le faltan permisos: ponlo en el rol rol_diglab_api (db/sqlserver/02_seguridad.sql; '
+            . 'el usuario de los equipos, diglab_equipo, no sirve para esto).';
     }
 
-    if ($n === 1045) {
+    if ($n === 18456) {
         return 'el usuario o la contraseña no son correctos (bd_usuario y bd_contrasena en su config.php).';
     }
 
-    if ($n === 1044 || $n === 1049) {
+    if ($n === 4060 || $n === 916) {
         return 'ese usuario no puede entrar en la base ' . cfg()['bd_nombre'] . ' (bd_nombre en su config.php).';
     }
 
-    if ($n >= 2000 && $n < 3000) {
+    if (in_array($estado, array('08001', '08S01', 'HYT00', '08004'), true)) {
         return 'no llega al servidor de la base (bd_servidor y bd_puerto en su config.php). '
             . 'Si la base solo admite ciertas direcciones, hay que permitir la del hosting.';
     }
 
-    return 'revisa los datos de la base en su config.php (error ' . $n . ').';
+    if ($e->getMessage() !== '' && stripos($e->getMessage(), 'could not find driver') !== false) {
+        return 'PHP no tiene el controlador de SQL Server de bd_driver en su config.php (pdo_sqlsrv, pdo_dblib o pdo_odbc).';
+    }
+
+    return 'revisa los datos de la base en su config.php (error ' . $n . ', ' . $estado . ').';
 }
 
 /** Si la base tiene usuarios.activo (db/08): sin ella nadie esta dado de baja. */
@@ -190,8 +215,8 @@ function tiene_bajas()
 {
     static $tiene = null;
     if ($tiene === null) {
-        $tiene = (int)valor("SELECT COUNT(*) FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuarios' AND COLUMN_NAME = 'activo'") > 0;
+        $tiene = (int)valor("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'usuarios' AND COLUMN_NAME = 'activo'") > 0;
     }
 
     return $tiene;

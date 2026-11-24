@@ -2,7 +2,7 @@ using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -124,10 +124,8 @@ namespace DigLab.conexion
     /// </summary>
     internal abstract class UsuariosDatos
     {
-        protected const int ErrorClaveDuplicada = 1062;
-        // ER_NO_REFERENCED_ROW_2: en la base de la escuela usuarios.fk_tipo_usuario
+        // ErroresBd.ClaveForanea: en la base de la escuela usuarios.fk_tipo_usuario
         // tiene clave foranea a tipo_usuarios, y un tipo que no esta ahi se rechaza.
-        private const int ErrorClaveForanea = 1452;
 
         protected readonly Conexion mconexion = new Conexion();
 
@@ -149,8 +147,8 @@ namespace DigLab.conexion
         {
             Permisos.Exigir("Dar de alta un usuario de tipo " + TipoUsuario);
             string hash = contrasena == null ? EnlacesSiia.SinHuella : Contrasenas.Hash(contrasena);
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 try
                 {
@@ -160,11 +158,11 @@ namespace DigLab.conexion
                     // cuentas desde el laboratorio. El resultado es el mismo.
                     bool tipoPorDefecto = TipoUsuario == TiposUsuario.Alumno && Esquema.AlumnoPorDefecto(conexion, transaccion);
                     int id;
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         INSERT INTO usuarios (numero_identificador, nombre, apellido_paterno, apellido_materno, correo, password"
                             + (tipoPorDefecto ? "" : ", fk_tipo_usuario") + @")
                         VALUES (@Matricula, @Nombre, @Paterno, @Materno, @Correo, @Password" + (tipoPorDefecto ? "" : ", @Tipo") + @");
-                        SELECT LAST_INSERT_ID();", conexion, transaccion))
+                        SELECT CAST(SCOPE_IDENTITY() AS INT);", conexion, transaccion))
                     {
                         ParametrosUsuario(comando, datos);
                         comando.Parameters.AddWithValue("@Password", hash);
@@ -176,12 +174,12 @@ namespace DigLab.conexion
                     transaccion.Commit();
                     Log.Info("Alta del usuario " + datos.Matricula + " (tipo " + TipoUsuario + ") por " + Quien() + ".");
                 }
-                catch (MySqlException ex) when (ex.Number == ErrorClaveDuplicada)
+                catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
                 {
                     transaccion.Rollback();
                     throw Repetido(ex, datos, "Ya hay una cuenta con ");
                 }
-                catch (MySqlException ex) when (ex.Number == ErrorClaveForanea && TipoUsuario == TiposUsuario.Encargado)
+                catch (SqlException ex) when (ErroresBd.ClaveForanea(ex) && TipoUsuario == TiposUsuario.Encargado)
                 {
                     // En la escuela, sin la fila del 4 en tipo_usuarios (db/18).
                     transaccion.Rollback();
@@ -202,7 +200,7 @@ namespace DigLab.conexion
         /// la escuela tiene UNIQUE en el correo ademas de en la matricula, y el
         /// mensaje de MySQL dice cual ("for key 'correo_UNIQUE'").
         /// </summary>
-        private ErrorDeDatos Repetido(MySqlException ex, DatosUsuario datos, string inicio)
+        private ErrorDeDatos Repetido(SqlException ex, DatosUsuario datos, string inicio)
         {
             Match clave = Regex.Match(ex.Message, "for key '([^']*)'");
             if (clave.Success && clave.Groups[1].Value.IndexOf("correo", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -218,18 +216,18 @@ namespace DigLab.conexion
         {
             Permisos.Exigir("Editar el usuario id " + id);
             bool conContrasena = !string.IsNullOrEmpty(datos.ContrasenaNueva);
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 try
                 {
                     object correoAntes = null;
-                    using (MySqlCommand leer = new MySqlCommand(
+                    using (ComandoBd leer = new ComandoBd(
                         "SELECT correo, numero_identificador FROM usuarios WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo", conexion, transaccion))
                     {
                         leer.Parameters.AddWithValue("@Id", id);
                         leer.Parameters.AddWithValue("@Tipo", TipoUsuario);
-                        using (MySqlDataReader reader = leer.ExecuteReader())
+                        using (LectorBd reader = leer.ExecuteReader())
                         {
                             if (reader.Read())
                             {
@@ -243,7 +241,7 @@ namespace DigLab.conexion
                         }
                     }
 
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         UPDATE usuarios
                            SET numero_identificador = @Matricula, nombre = @Nombre, apellido_paterno = @Paterno,
                                apellido_materno = @Materno, correo = @Correo" + (conContrasena ? ", password = @Password" : "") + @"
@@ -272,7 +270,7 @@ namespace DigLab.conexion
                     Log.Info("Cambios en el usuario " + datos.Matricula + " (id " + id + ")" + (conContrasena ? ", con contrasena nueva," : "")
                         + " por " + Quien() + ".");
                 }
-                catch (MySqlException ex) when (ex.Number == ErrorClaveDuplicada)
+                catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
                 {
                     transaccion.Rollback();
                     throw Repetido(ex, datos, "Ya hay otra cuenta con ");
@@ -286,7 +284,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Lo que cada tipo guarda ademas de la fila de usuarios, en la misma transaccion.</summary>
-        protected virtual void GuardarExtras(MySqlConnection conexion, MySqlTransaction transaccion, int id, DatosUsuario datos)
+        protected virtual void GuardarExtras(ConexionBd conexion, TransaccionBd transaccion, int id, DatosUsuario datos)
         {
         }
 
@@ -296,7 +294,7 @@ namespace DigLab.conexion
         /// administrador. Solo el alumno: lo del profesor (codigo y color) lo
         /// cambia el administrador.
         /// </summary>
-        internal void GuardarExtrasPropios(MySqlConnection conexion, MySqlTransaction transaccion, int id, DatosUsuario datos)
+        internal void GuardarExtrasPropios(ConexionBd conexion, TransaccionBd transaccion, int id, DatosUsuario datos)
         {
             if (TipoUsuario != TiposUsuario.Alumno)
             {
@@ -309,9 +307,9 @@ namespace DigLab.conexion
         public void RestablecerContrasena(int id, string nueva)
         {
             Permisos.Exigir("Restablecer la contrasena del usuario id " + id);
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "UPDATE usuarios SET password = @Password WHERE idusuarios = @Id", conexion))
                 {
                     comando.Parameters.AddWithValue("@Password", Contrasenas.Hash(nueva));
@@ -330,7 +328,7 @@ namespace DigLab.conexion
         /// de valer (db/13): cambio su contrasena, o el correo al que pudieron
         /// llegar. Sin la tabla, o sin permiso sobre ella, no hay nada que anular.
         /// </summary>
-        private static void AnularCodigosDeRecuperacion(MySqlConnection conexion, MySqlTransaction transaccion, int id)
+        private static void AnularCodigosDeRecuperacion(ConexionBd conexion, TransaccionBd transaccion, int id)
         {
             if (!Esquema.Recuperacion(conexion, transaccion))
             {
@@ -339,8 +337,8 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlCommand comando = new MySqlCommand(
-                    "UPDATE recuperacion_contrasena SET usado_en = NOW() WHERE usuario_id = @Id AND usado_en IS NULL", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd(
+                    "UPDATE recuperacion_contrasena SET usado_en = " + Bd.Ahora + " WHERE usuario_id = @Id AND usado_en IS NULL", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Id", id);
                     int anulados = comando.ExecuteNonQuery();
@@ -350,7 +348,7 @@ namespace DigLab.conexion
                     }
                 }
             }
-            catch (MySqlException ex) when (ex.Number == 1142 || ex.Number == 1143)
+            catch (SqlException ex) when (ErroresBd.SinPermiso(ex))
             {
                 // Sin permiso (no deberia: el administrador escribe en toda la base).
                 Log.Aviso("No se pudieron anular los codigos de recuperacion del usuario id " + id + ": " + ex.Message);
@@ -359,7 +357,7 @@ namespace DigLab.conexion
 
         public void DarDeBaja(int id)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 CambiarEstado(conexion, null, id, false);
             }
@@ -367,14 +365,14 @@ namespace DigLab.conexion
 
         public void Reactivar(int id)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 CambiarEstado(conexion, null, id, true);
             }
         }
 
         /// <summary>Baja o reactivacion; la usan tambien ProfesoresDatos.DarDeBaja y las bajas de encargados.</summary>
-        protected void CambiarEstado(MySqlConnection conexion, MySqlTransaction transaccion, int id, bool activo)
+        protected void CambiarEstado(ConexionBd conexion, TransaccionBd transaccion, int id, bool activo)
         {
             Permisos.Exigir((activo ? "Reactivar" : "Dar de baja") + " el usuario id " + id);
             if (!Esquema.TieneBajas(conexion, transaccion))
@@ -386,7 +384,7 @@ namespace DigLab.conexion
             if (activo)
             {
                 // Una cuenta anonimizada no vuelve: ya no es de nadie.
-                using (MySqlCommand comando = new MySqlCommand("SELECT numero_identificador FROM usuarios WHERE idusuarios = @Id", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd("SELECT numero_identificador FROM usuarios WHERE idusuarios = @Id", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Id", id);
                     object identificador = comando.ExecuteScalar();
@@ -398,9 +396,9 @@ namespace DigLab.conexion
                 }
             }
 
-            using (MySqlCommand comando = new MySqlCommand(activo
+            using (ComandoBd comando = new ComandoBd(activo
                 ? "UPDATE usuarios SET activo = 1, baja_en = NULL WHERE idusuarios = @Id"
-                : "UPDATE usuarios SET activo = 0, baja_en = NOW() WHERE idusuarios = @Id AND activo = 1", conexion, transaccion))
+                : "UPDATE usuarios SET activo = 0, baja_en = " + Bd.Ahora + " WHERE idusuarios = @Id AND activo = 1", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
                 comando.ExecuteNonQuery();
@@ -453,14 +451,14 @@ namespace DigLab.conexion
             string anonimo = IdentificadorAnonimo(id);
             // Cuantos detalles de asistencias dadas se vaciaron (solo para el log).
             int detallesVaciados = 0;
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 try
                 {
                     ComprobarQueSePuedeAnonimizar(conexion, transaccion, id);
 
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         UPDATE usuarios
                            SET numero_identificador = @Anonimo, nombre = @Nombre, apellido_paterno = @Anonimo, apellido_materno = '',
                                correo = NULL, password = @Anulada
@@ -479,7 +477,7 @@ namespace DigLab.conexion
                     // queda (es su asistencia, enlazada por su id), igual que sus bitacoras.
                     if (TipoUsuario == TiposUsuario.Alumno && Esquema.AsistenciaDada(conexion, transaccion))
                     {
-                        using (MySqlCommand comando = new MySqlCommand(
+                        using (ComandoBd comando = new ComandoBd(
                             "UPDATE asistencias_dadas SET comentario = NULL WHERE fk_alumno = @Id AND comentario IS NOT NULL", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Id", id);
@@ -510,7 +508,7 @@ namespace DigLab.conexion
                     });
                     transaccion.Commit();
                 }
-                catch (MySqlException ex) when (ex.Number == ErrorClaveDuplicada)
+                catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
                 {
                     // Otra cuenta con ese identificador (escrito a mano en la base): no se toca nada.
                     transaccion.Rollback();
@@ -537,7 +535,7 @@ namespace DigLab.conexion
         public void ComprobarAnonimizar(int id)
         {
             ExigirTipoAnonimizable();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 ComprobarQueSePuedeAnonimizar(conexion, null, id);
             }
@@ -556,7 +554,7 @@ namespace DigLab.conexion
         /// (ComprobarAntesDeAnonimizar). En la transaccion de Anonimizar la fila
         /// queda bloqueada hasta el final; sin transaccion, solo se lee.
         /// </summary>
-        private void ComprobarQueSePuedeAnonimizar(MySqlConnection conexion, MySqlTransaction transaccion, int id)
+        private void ComprobarQueSePuedeAnonimizar(ConexionBd conexion, TransaccionBd transaccion, int id)
         {
             if (!Esquema.TieneBajas(conexion, transaccion))
             {
@@ -566,13 +564,13 @@ namespace DigLab.conexion
 
             string identificador;
             bool activa;
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT numero_identificador, activo FROM usuarios WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo"
-                + (transaccion == null ? "" : " FOR UPDATE"), conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT numero_identificador, activo FROM usuarios" + (transaccion == null ? "" : " WITH (UPDLOCK, HOLDLOCK)")
+                + " WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
                 comando.Parameters.AddWithValue("@Tipo", TipoUsuario);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (!reader.Read())
                     {
@@ -598,7 +596,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Lo que cada tipo exige antes de anonimizar (en la transaccion, o sin ella al comprobar); lanza ErrorDeDatos si no se puede.</summary>
-        protected virtual void ComprobarAntesDeAnonimizar(MySqlConnection conexion, MySqlTransaction transaccion, int id)
+        protected virtual void ComprobarAntesDeAnonimizar(ConexionBd conexion, TransaccionBd transaccion, int id)
         {
         }
 
@@ -607,7 +605,7 @@ namespace DigLab.conexion
         /// matricula tampoco se queda ahi, y los pendientes dejan de valer. Sin la
         /// tabla no hay nada; sin permiso (no deberia pasar), queda en el log.
         /// </summary>
-        private static void AnonimizarRecuperacion(MySqlConnection conexion, MySqlTransaction transaccion, int id, string anonimo)
+        private static void AnonimizarRecuperacion(ConexionBd conexion, TransaccionBd transaccion, int id, string anonimo)
         {
             if (!Esquema.Recuperacion(conexion, transaccion))
             {
@@ -616,8 +614,8 @@ namespace DigLab.conexion
 
             try
             {
-                using (MySqlCommand comando = new MySqlCommand(
-                    "UPDATE recuperacion_contrasena SET matricula = @Anonimo, usado_en = COALESCE(usado_en, NOW()) WHERE usuario_id = @Id",
+                using (ComandoBd comando = new ComandoBd(
+                    "UPDATE recuperacion_contrasena SET matricula = @Anonimo, usado_en = COALESCE(usado_en, " + Bd.Ahora + ") WHERE usuario_id = @Id",
                     conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Anonimo", anonimo);
@@ -625,21 +623,21 @@ namespace DigLab.conexion
                     comando.ExecuteNonQuery();
                 }
             }
-            catch (MySqlException ex) when (ex.Number == 1142 || ex.Number == 1143)
+            catch (SqlException ex) when (ErroresBd.SinPermiso(ex))
             {
                 Log.Aviso("Anonimizar la cuenta id " + id + ": no se pudieron anonimizar sus codigos de recuperacion: " + ex.Message);
             }
         }
 
         /// <summary>Columnas de estado para un SELECT de usuarios u, sirva o no la base para bajas.</summary>
-        protected string ColumnasEstado(MySqlConnection conexion)
+        protected string ColumnasEstado(ConexionBd conexion)
         {
             BajasDisponibles = Esquema.TieneBajas(conexion);
             return BajasDisponibles ? "u.activo, u.baja_en" : "1 AS activo, NULL AS baja_en";
         }
 
         /// <summary>Rellena los campos comunes de un usuario leido con ColumnasEstado.</summary>
-        protected static void LeerComunes(MySqlDataReader reader, UsuarioInfo usuario)
+        protected static void LeerComunes(LectorBd reader, UsuarioInfo usuario)
         {
             usuario.Id = Convert.ToInt32(reader["idusuarios"]);
             usuario.Matricula = Texto(reader, "numero_identificador");
@@ -651,7 +649,7 @@ namespace DigLab.conexion
             usuario.BajaEn = Fecha(reader, "baja_en");
         }
 
-        private static void ParametrosUsuario(MySqlCommand comando, DatosUsuario datos)
+        private static void ParametrosUsuario(ComandoBd comando, DatosUsuario datos)
         {
             comando.Parameters.AddWithValue("@Matricula", datos.Matricula);
             comando.Parameters.AddWithValue("@Nombre", datos.Nombre);
@@ -669,19 +667,19 @@ namespace DigLab.conexion
             return Datos_User.getUser() ?? "el propio alumno en " + Environment.MachineName;
         }
 
-        protected static string Texto(MySqlDataReader reader, string columna)
+        protected static string Texto(LectorBd reader, string columna)
         {
             object valor = reader[columna];
             return valor == DBNull.Value ? "" : valor.ToString();
         }
 
-        protected static int? Entero(MySqlDataReader reader, string columna)
+        protected static int? Entero(LectorBd reader, string columna)
         {
             object valor = reader[columna];
             return valor == DBNull.Value ? (int?)null : Convert.ToInt32(valor);
         }
 
-        protected static DateTime? Fecha(MySqlDataReader reader, string columna)
+        protected static DateTime? Fecha(LectorBd reader, string columna)
         {
             object valor = reader[columna];
             return valor == DBNull.Value ? (DateTime?)null : Convert.ToDateTime(valor);
@@ -705,13 +703,8 @@ namespace DigLab.conexion
     /// </summary>
     internal class MiPerfilDatos
     {
-        private const int ErrorClaveDuplicada = 1062;
-        // ER_SIGNAL_EXCEPTION: el disparador de db/07 no deja a la cuenta de los
-        // equipos modificar una cuenta de administrador.
-        private const int ErrorDelDisparador = 1644;
-        private const int SinPermisoTabla = 1142;
-        private const int SinPermisoColumna = 1143;
-        private const int TablaInexistente = 1146;
+        // ErroresBd.DelDisparador: el disparador trg_usuarios_admin_protegido no deja a
+        // la cuenta de los equipos modificar una cuenta de administrador.
 
         private readonly Conexion mconexion = new Conexion();
         private readonly string identificador = Datos_User.getUser();
@@ -753,8 +746,8 @@ namespace DigLab.conexion
             }
 
             bool alumno = tipo == TiposUsuario.Alumno;
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT u.idusuarios, u.numero_identificador, u.nombre, u.apellido_paterno, u.apellido_materno, u.correo"
                 + (alumno ? @", cgs.carreras_idcarreras, cgs.semestres_idsemestres
                 FROM usuarios u
@@ -765,7 +758,7 @@ namespace DigLab.conexion
                 WHERE u.numero_identificador = @Yo AND u.fk_tipo_usuario = @Tipo", conexion))
             {
                 ParametrosDeLaCuenta(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (!reader.Read())
                     {
@@ -812,20 +805,20 @@ namespace DigLab.conexion
             // Lo lento (PBKDF2) antes de empezar la transaccion.
             string hash = conContrasena ? Contrasenas.Hash(nuevos.ContrasenaNueva) : null;
             string correo = (nuevos.Correo ?? "").Trim();
-            using (MySqlConnection conexion = Conexion.ConCuentaDeSesion ? Conexion.AbrirCadena(Conexion.CadenaDelEquipo()) : mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = Conexion.ConCuentaDeSesion ? Conexion.AbrirCadena(Conexion.CadenaDelEquipo()) : mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 try
                 {
                     int id;
                     string almacenada;
                     string correoAntes;
-                    using (MySqlCommand leer = new MySqlCommand(
+                    using (ComandoBd leer = new ComandoBd(
                         "SELECT idusuarios, password, correo FROM usuarios WHERE numero_identificador = @Yo AND fk_tipo_usuario = @Tipo",
                         conexion, transaccion))
                     {
                         ParametrosDeLaCuenta(leer);
-                        using (MySqlDataReader reader = leer.ExecuteReader())
+                        using (LectorBd reader = leer.ExecuteReader())
                         {
                             if (!reader.Read())
                             {
@@ -853,7 +846,7 @@ namespace DigLab.conexion
                         }
                     }
 
-                    using (MySqlCommand comando = new MySqlCommand("UPDATE usuarios SET "
+                    using (ComandoBd comando = new ComandoBd("UPDATE usuarios SET "
                         + (CambiaSuNombre ? "nombre = @Nombre, apellido_paterno = @Paterno, apellido_materno = @Materno, " : "")
                         + "correo = @Correo" + (conContrasena ? ", password = @Password" : "")
                         + " WHERE idusuarios = @Id AND numero_identificador = @Yo AND fk_tipo_usuario = @Tipo", conexion, transaccion))
@@ -888,19 +881,19 @@ namespace DigLab.conexion
                     Log.Info("Mi perfil: " + identificador + " (tipo " + tipo + ") guardo sus datos"
                         + (cambiaCorreo ? ", con otro correo" : "") + (conContrasena ? ", con contrasena nueva" : "") + ".");
                 }
-                catch (MySqlException ex) when (ex.Number == ErrorClaveDuplicada)
+                catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
                 {
                     transaccion.Rollback();
                     throw new ErrorDeDatos("Ese correo ya lo usa otra cuenta. Escribe otro o déjalo vacío.", CampoRepetido.Correo);
                 }
-                catch (MySqlException ex) when (ex.Number == ErrorDelDisparador)
+                catch (SqlException ex) when (ErroresBd.DelDisparador(ex))
                 {
                     transaccion.Rollback();
                     Log.Aviso("Mi perfil de " + identificador + ": la base no deja cambiar esta cuenta desde este equipo (" + ex.Message + ").");
                     throw new ErrorDeDatos("Desde los equipos del laboratorio no se puede cambiar una cuenta de la administración: "
                         + "hazlo desde el equipo de la administración.");
                 }
-                catch (MySqlException ex) when (ex.Number == SinPermisoTabla || ex.Number == SinPermisoColumna)
+                catch (SqlException ex) when (ErroresBd.SinPermiso(ex))
                 {
                     transaccion.Rollback();
                     Log.Error("Mi perfil de " + identificador + ": la cuenta de MySQL de este equipo no puede guardarlo (db/07)", ex);
@@ -921,12 +914,12 @@ namespace DigLab.conexion
         /// (sin db/13) no hay nada que anular. Un error de permiso no deshace lo
         /// demas: MySQL solo rechaza esa orden.
         /// </summary>
-        private void AnularCodigos(MySqlConnection conexion, MySqlTransaction transaccion, int id)
+        private void AnularCodigos(ConexionBd conexion, TransaccionBd transaccion, int id)
         {
             try
             {
-                using (MySqlCommand comando = new MySqlCommand(
-                    "UPDATE recuperacion_contrasena SET usado_en = NOW() WHERE usuario_id = @Id AND usado_en IS NULL", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd(
+                    "UPDATE recuperacion_contrasena SET usado_en = " + Bd.Ahora + " WHERE usuario_id = @Id AND usado_en IS NULL", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Id", id);
                     int anulados = comando.ExecuteNonQuery();
@@ -936,13 +929,13 @@ namespace DigLab.conexion
                     }
                 }
             }
-            catch (MySqlException ex) when (ex.Number == SinPermisoTabla || ex.Number == TablaInexistente)
+            catch (SqlException ex) when (ErroresBd.SinPermisoONoExiste(ex))
             {
                 Log.Info("Mi perfil de " + identificador + ": los codigos de recuperacion pendientes no se anulan desde este equipo; caducan solos.");
             }
         }
 
-        private void ParametrosDeLaCuenta(MySqlCommand comando)
+        private void ParametrosDeLaCuenta(ComandoBd comando)
         {
             comando.Parameters.AddWithValue("@Yo", identificador);
             comando.Parameters.AddWithValue("@Tipo", tipo);

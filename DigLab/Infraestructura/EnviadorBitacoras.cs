@@ -3,7 +3,7 @@ using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using DigLab.conexion;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.Infraestructura
 {
@@ -206,7 +206,7 @@ namespace DigLab.Infraestructura
                 // Que el siguiente intento no reutilice una conexion muerta del pool.
                 try
                 {
-                    MySqlConnection.ClearAllPools();
+                    ConexionBd.ClearAllPools();
                 }
                 catch (Exception)
                 {

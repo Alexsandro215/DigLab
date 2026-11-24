@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -145,7 +145,7 @@ namespace DigLab.conexion
         /// <summary>True si la base tiene db/15 y este usuario puede usarla (si no, no se ofrece reportar).</summary>
         public bool Disponible()
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 return Esquema.ReportesDeProfesor(conexion);
             }
@@ -154,7 +154,7 @@ namespace DigLab.conexion
         /// <summary>Los equipos del laboratorio, para elegir de cual es la falla (los mismos del paso 3 del alumno).</summary>
         public List<string> Equipos(int idLaboratorio)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 return Consultas.EquiposDelLaboratorio(conexion, idLaboratorio);
             }
@@ -185,7 +185,7 @@ namespace DigLab.conexion
 
             equipo = string.IsNullOrWhiteSpace(equipo) ? null : equipo.Trim();
             comentarios = string.IsNullOrWhiteSpace(comentarios) ? null : comentarios.Trim();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.ReportesDeProfesor(conexion))
                 {
@@ -198,13 +198,13 @@ namespace DigLab.conexion
                     return "La clase de las " + HorariosDatos.Hora(clase.Inicio) + " ya no está en curso: solo se puede reportar durante la clase.";
                 }
 
-                // Con TIMESTAMP: en la base de la escuela hora_salida es texto (VARCHAR).
-                using (MySqlCommand comando = new MySqlCommand(@"
+                // La fecha y la hora juntas (era TIMESTAMP(fecha, hora) en MySQL).
+                using (ComandoBd comando = new ComandoBd(@"
                     INSERT INTO reportes_profesor (fk_codigo_accesos, fk_usuario, numero_computadora, area, falla, comentarios, registrado_en)
-                    SELECT ca.idcodigos_accesos, @Profesor, @Equipo, @Area, @Falla, @Comentarios, NOW()
+                    SELECT ca.idcodigos_accesos, @Profesor, @Equipo, @Area, @Falla, @Comentarios, " + Bd.Ahora + @"
                     FROM codigos_accesos ca
-                    WHERE ca.idcodigos_accesos = @Sesion AND ca.fecha = CURDATE()
-                      AND NOW() BETWEEN TIMESTAMP(ca.fecha, ca.hora_entrada) AND TIMESTAMP(ca.fecha, ca.hora_salida)
+                    WHERE ca.idcodigos_accesos = @Sesion AND ca.fecha = " + Bd.Hoy + @"
+                      AND " + Bd.Ahora + @" BETWEEN " + Bd.FechaYHora("ca.fecha", "ca.hora_entrada") + @" AND " + Bd.FechaYHora("ca.fecha", "ca.hora_salida") + @"
                       AND ca.usuarios_idusuarios = @Profesor", conexion))
                 {
                     comando.Parameters.AddWithValue("@Sesion", sesion.Value);
@@ -228,7 +228,7 @@ namespace DigLab.conexion
         /// <summary>Las fallas que reporto el profesor en esa sesion, de la primera a la ultima.</summary>
         public List<ReporteProfesor> DeLaSesion(int idSesion)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 if (!Esquema.ReportesDeProfesor(conexion))
                 {
@@ -244,7 +244,7 @@ namespace DigLab.conexion
             "NOT EXISTS (SELECT 1 FROM fallas_resueltas frp WHERE frp.origen = 'docente' AND frp.registro_id = rp.idreportes_profesor)";
 
         /// <summary>" AND (sin resolver)" con db/26; sin ella, nada: lo que se ponga detras de un WHERE sobre rp.</summary>
-        internal static string SoloSinResolver(MySqlConnection conexion)
+        internal static string SoloSinResolver(ConexionBd conexion)
         {
             return Esquema.FallasResueltas(conexion) ? " AND " + ReporteSinResolver : "";
         }
@@ -253,7 +253,7 @@ namespace DigLab.conexion
         /// Cuantas fallas reporto el profesor en cada una de esas sesiones, sin las
         /// ya resueltas (para las cifras de su panel). Vacio si la base no tiene db/15.
         /// </summary>
-        internal static Dictionary<int, int> ContarPorSesion(MySqlConnection conexion, IEnumerable<int> sesiones)
+        internal static Dictionary<int, int> ContarPorSesion(ConexionBd conexion, IEnumerable<int> sesiones)
         {
             Dictionary<int, int> cuenta = new Dictionary<int, int>();
             List<int> lista = sesiones.Distinct().ToList();
@@ -262,10 +262,10 @@ namespace DigLab.conexion
                 return cuenta;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT rp.fk_codigo_accesos, COUNT(*) FROM reportes_profesor rp WHERE rp.fk_codigo_accesos IN ("
                 + string.Join(",", lista.Select(s => s.ToString(CultureInfo.InvariantCulture))) + ")" + SoloSinResolver(conexion) + " GROUP BY rp.fk_codigo_accesos", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -281,7 +281,7 @@ namespace DigLab.conexion
         /// (para la columna Fallas de Bitacoras). Son pocas: se cuentan todas de una vez.
         /// Vacio si la base no tiene db/15.
         /// </summary>
-        internal static Dictionary<int, int> ContarTodas(MySqlConnection conexion)
+        internal static Dictionary<int, int> ContarTodas(ConexionBd conexion)
         {
             Dictionary<int, int> cuenta = new Dictionary<int, int>();
             if (!Esquema.ReportesDeProfesor(conexion))
@@ -289,9 +289,9 @@ namespace DigLab.conexion
                 return cuenta;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT rp.fk_codigo_accesos, COUNT(*) FROM reportes_profesor rp WHERE 1 = 1" + SoloSinResolver(conexion) + " GROUP BY rp.fk_codigo_accesos", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -303,7 +303,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Cuantas de las que reporto el profesor en cada sesion ya se resolvieron. Vacio sin db/15 o sin db/26.</summary>
-        internal static Dictionary<int, int> ContarResueltas(MySqlConnection conexion)
+        internal static Dictionary<int, int> ContarResueltas(ConexionBd conexion)
         {
             Dictionary<int, int> cuenta = new Dictionary<int, int>();
             if (!Esquema.ReportesDeProfesor(conexion) || !Esquema.FallasResueltas(conexion))
@@ -311,9 +311,9 @@ namespace DigLab.conexion
                 return cuenta;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT rp.fk_codigo_accesos, COUNT(*) FROM reportes_profesor rp WHERE NOT " + ReporteSinResolver + " GROUP BY rp.fk_codigo_accesos", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -325,11 +325,11 @@ namespace DigLab.conexion
         }
 
         /// <summary>Las que cumplen la condicion (sobre rp, reportes_profesor), con el nombre del profesor.</summary>
-        internal static List<ReporteProfesor> Leer(MySqlConnection conexion, string condicion, Action<MySqlCommand> parametros)
+        internal static List<ReporteProfesor> Leer(ConexionBd conexion, string condicion, Action<ComandoBd> parametros)
         {
             List<ReporteProfesor> lista = new List<ReporteProfesor>();
             bool conResueltas = Esquema.FallasResueltas(conexion);
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT rp.idreportes_profesor, rp.fk_codigo_accesos, rp.numero_computadora, rp.area, rp.falla, rp.comentarios, rp.registrado_en,
                        CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor,
                        " + (conResueltas ? "fr.resuelta_en, fr.nota" : "NULL") + (conResueltas ? " AS resuelta_nota" : " AS resuelta_en, NULL AS resuelta_nota") + @"
@@ -340,7 +340,7 @@ namespace DigLab.conexion
                 ORDER BY rp.registrado_en, rp.idreportes_profesor", conexion))
             {
                 parametros(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {

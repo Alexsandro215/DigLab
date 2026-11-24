@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using DigLab.conexion;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 using DrawingFont = System.Drawing.Font;
 using Timer = System.Windows.Forms.Timer;
 
@@ -1499,7 +1499,7 @@ namespace DigLab
                     campo.Focus();
                 }
             }
-            catch (MySqlException ex) when (autoregistro && (ex.Number == SinPermisoTabla || ex.Number == SinPermisoColumna))
+            catch (SqlException ex) when (autoregistro && (ErroresBd.SinPermiso(ex)))
             {
                 Log.Error("Crear cuenta desde el inicio de sesion: el usuario de MySQL de este equipo no puede dar de alta alumnos (db/07 y db/10)", ex);
                 lblError.Text = "Este equipo no tiene permiso para crear cuentas. Avisa a la persona responsable del laboratorio.";
@@ -1516,11 +1516,8 @@ namespace DigLab
             }
         }
 
-        // ER_TABLEACCESS_DENIED_ERROR y ER_COLUMNACCESS_DENIED_ERROR: sin INSERT en
-        // usuarios, o con el permiso por columna de db/07 y sin el valor por
-        // defecto de db/10 (se nombra fk_tipo_usuario y no se puede).
-        private const int SinPermisoTabla = 1142;
-        private const int SinPermisoColumna = 1143;
+        // ErroresBd.SinPermiso: sin INSERT en usuarios, o con el permiso por columna
+        // de los equipos y sin el valor por defecto (se nombra fk_tipo_usuario y no se puede).
 
         /// <summary>Si la recuperacion de contrasena por correo esta activada (Ajustes); ante la duda, no.</summary>
         private static bool RecuperacionActiva()

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -97,13 +97,13 @@ namespace DigLab.conexion
         public CatalogosDeHorario LeerCatalogosDeHorario()
         {
             CatalogosDeHorario catalogos = new CatalogosDeHorario();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 bool bajas = Esquema.TieneBajas(conexion);
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT idusuarios, nombre, apellido_paterno, apellido_materno, numero_identificador" + (bajas ? ", activo" : ", 1 AS activo")
                     + " FROM usuarios WHERE fk_tipo_usuario = 2 ORDER BY apellido_paterno, apellido_materno, nombre", conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -119,11 +119,11 @@ namespace DigLab.conexion
                     }
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT g.idgrupos, g.nombre_grupo, g.Carrera_id, c.nombre_carrera
                     FROM grupos g LEFT JOIN carreras c ON c.idcarreras = g.Carrera_id
                     ORDER BY g.nombre_grupo", conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -137,9 +137,9 @@ namespace DigLab.conexion
                     }
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT id_materia, nombre_materia, idcarreras FROM materias ORDER BY nombre_materia, id_materia", conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -152,10 +152,10 @@ namespace DigLab.conexion
                     }
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT DISTINCT usuarios_idusuarios, grupos_idgrupos, materias_id_materia
-                    FROM clases WHERE activa = 1 AND vigente_hasta >= CURDATE()", conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                    FROM clases WHERE activa = 1 AND vigente_hasta >= " + Bd.Hoy + @"", conexion))
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -169,10 +169,10 @@ namespace DigLab.conexion
                 }
 
                 bool desactivables = Esquema.LaboratoriosDesactivables(conexion);
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT idlaboratorios, nombre_laboratorio" + (desactivables ? ", activo" : ", 1 AS activo")
                     + " FROM laboratorios ORDER BY nombre_laboratorio", conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -233,23 +233,22 @@ namespace DigLab.conexion
             }
 
             ResultadoCargaExcel resultado = new ResultadoCargaExcel();
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 Bloquear(conexion, transaccion, idCiclo, EstadoConfiguracion.EnPreparacion);
                 ExigirCatalogosDelExcel(conexion, transaccion, labs, clases);
 
                 // Lo que tiene ahora: cada clase con sus horas.
                 Dictionary<int, CargaCiclo> cargas = new Dictionary<int, CargaCiclo>();
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT cc.idcarga, cc.profesor, cc.grupo, cc.materia, f.laboratorio, f.dia_semana, f.hora_inicio, f.hora_fin
-                    FROM ciclo_cargas cc LEFT JOIN ciclo_franjas f ON f.idcarga = cc.idcarga
+                    FROM ciclo_cargas cc WITH (UPDLOCK) LEFT JOIN ciclo_franjas f WITH (UPDLOCK) ON f.idcarga = cc.idcarga
                     WHERE cc.idciclo = @C AND cc.quitada = 0
-                    ORDER BY cc.idcarga
-                    FOR UPDATE", conexion, transaccion))
+                    ORDER BY cc.idcarga", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@C", idCiclo);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -283,7 +282,7 @@ namespace DigLab.conexion
                     }
                 }
 
-                using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@C", idCiclo);
                     comando.CommandText = @"
@@ -314,9 +313,9 @@ namespace DigLab.conexion
                     else
                     {
                         int idCarga;
-                        using (MySqlCommand comando = new MySqlCommand(@"
+                        using (ComandoBd comando = new ComandoBd(@"
                             INSERT INTO ciclo_cargas (idciclo, profesor, grupo, materia, quitada) VALUES (@C, @P, @G, @M, 0);
-                            SELECT LAST_INSERT_ID();", conexion, transaccion))
+                            SELECT CAST(SCOPE_IDENTITY() AS INT);", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@C", idCiclo);
                             comando.Parameters.AddWithValue("@P", clase.ProfesorId.HasValue ? (object)clase.ProfesorId.Value : DBNull.Value);
@@ -340,7 +339,7 @@ namespace DigLab.conexion
                     .ToList();
                 if (quitar.Count > 0)
                 {
-                    using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@C", idCiclo);
                         comando.Parameters.AddWithValue("@PorAsignar", QuitadaPorAsignar);
@@ -375,7 +374,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Que sigan en DigLab los docentes, grupos, materias y laboratorios del Excel (de una vez).</summary>
-        private static void ExigirCatalogosDelExcel(MySqlConnection conexion, MySqlTransaction transaccion, ICollection<int> laboratorios, IList<ClaseDelExcel> clases)
+        private static void ExigirCatalogosDelExcel(ConexionBd conexion, TransaccionBd transaccion, ICollection<int> laboratorios, IList<ClaseDelExcel> clases)
         {
             Comprobar(conexion, transaccion, "SELECT idusuarios FROM usuarios WHERE idusuarios IN ",
                 clases.Where(c => c.ProfesorId.HasValue).Select(c => c.ProfesorId.Value), "Una de las personas docentes del Excel ya no está en DigLab");
@@ -387,7 +386,7 @@ namespace DigLab.conexion
                 laboratorios, "Uno de los laboratorios del Excel ya no está en DigLab");
         }
 
-        private static void Comprobar(MySqlConnection conexion, MySqlTransaction transaccion, string consulta, IEnumerable<int> ids, string siFalta)
+        private static void Comprobar(ConexionBd conexion, TransaccionBd transaccion, string consulta, IEnumerable<int> ids, string siFalta)
         {
             HashSet<int> buscados = new HashSet<int>(ids);
             if (buscados.Count == 0)
@@ -396,10 +395,10 @@ namespace DigLab.conexion
             }
 
             HashSet<int> hay = new HashSet<int>();
-            using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
             {
                 comando.CommandText = consulta + "(" + Lista(comando, "x", buscados) + ")";
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {

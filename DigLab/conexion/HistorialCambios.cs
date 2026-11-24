@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -225,7 +225,7 @@ namespace DigLab.conexion
         private const string FormatoFecha = "yyyy-MM-dd HH:mm:ss";
 
         /// <summary>True si la base tiene la tabla (y esta cuenta la ve): solo entonces vale la pena describir el cambio.</summary>
-        public static bool Activo(MySqlConnection conexion, MySqlTransaction transaccion)
+        public static bool Activo(ConexionBd conexion, TransaccionBd transaccion)
         {
             return Esquema.HistorialDeCambios(conexion, transaccion);
         }
@@ -236,7 +236,7 @@ namespace DigLab.conexion
         /// crea con el SIIA, antes de tener sesion). Va en la transaccion del
         /// cambio: si falla, falla el cambio. Sin db/21, nada.
         /// </summary>
-        public static void Anotar(MySqlConnection conexion, MySqlTransaction transaccion, CambioPorAnotar cambio, string quien = null)
+        public static void Anotar(ConexionBd conexion, TransaccionBd transaccion, CambioPorAnotar cambio, string quien = null)
         {
             if (cambio == null || !Activo(conexion, transaccion))
             {
@@ -247,8 +247,8 @@ namespace DigLab.conexion
             object idUsuario = DBNull.Value;
             if (usuario != null)
             {
-                using (MySqlCommand comando = new MySqlCommand(
-                    "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Usuario LIMIT 1", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd(
+                    "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Usuario", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Usuario", usuario);
                     object valor = comando.ExecuteScalar();
@@ -259,9 +259,9 @@ namespace DigLab.conexion
                 }
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 INSERT INTO historial_cambios (cuando, usuario_id, usuario, tipo, accion, tabla, registro_id, laboratorio_id, fecha, descripcion, antes, despues)
-                VALUES (NOW(), @UsuarioId, @Usuario, @Tipo, @Accion, @Tabla, @Registro, @Lab, @Fecha, @Descripcion, @Antes, @Despues)", conexion, transaccion))
+                VALUES (" + Bd.Ahora + @", @UsuarioId, @Usuario, @Tipo, @Accion, @Tabla, @Registro, @Lab, @Fecha, @Descripcion, @Antes, @Despues)", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@UsuarioId", idUsuario);
                 comando.Parameters.AddWithValue("@Usuario", (object)usuario ?? DBNull.Value);
@@ -285,9 +285,9 @@ namespace DigLab.conexion
         public static LecturaHistorial Leer(DateTime desde, DateTime hasta)
         {
             LecturaHistorial lectura = new LecturaHistorial();
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
-                using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion))
+                using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + "", conexion))
                 {
                     lectura.Ahora = Convert.ToDateTime(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
@@ -319,7 +319,7 @@ namespace DigLab.conexion
         /// aplicaron o se deshicieron) desde ese dia, sin los que hizo
         /// sinLosDe (quien tiene la sesion abierta). Sin db/21, ninguno.
         /// </summary>
-        public static List<CambioRegistrado> DeHorario(MySqlConnection conexion, DateTime desde, string sinLosDe)
+        public static List<CambioRegistrado> DeHorario(ConexionBd conexion, DateTime desde, string sinLosDe)
         {
             if (!Activo(conexion, null))
             {
@@ -340,7 +340,7 @@ namespace DigLab.conexion
                 }, MaximoParaAlertas);
         }
 
-        private static List<CambioRegistrado> LeerEn(MySqlConnection conexion, string condicion, Action<MySqlCommand> parametros, int maximo)
+        private static List<CambioRegistrado> LeerEn(ConexionBd conexion, string condicion, Action<ComandoBd> parametros, int maximo)
         {
             List<CambioRegistrado> cambios = new List<CambioRegistrado>();
             // Dentro de un grupo de laboratorios (db/31): los cambios de sus laboratorios y los
@@ -348,17 +348,16 @@ namespace DigLab.conexion
             string delGrupo = AlcanceDeSesion.VeTodos ? ""
                 : " AND ((hc.laboratorio_id IS NOT NULL" + AlcanceDeSesion.CondicionSql("hc.laboratorio_id")
                   + ") OR (hc.laboratorio_id IS NULL AND hc.usuario = @YoDelGrupo))";
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT hc.idhistorial_cambios, DATE_FORMAT(hc.cuando, '%Y-%m-%d %H:%i:%s') AS cuando, hc.usuario,
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT TOP (" + maximo.ToString(CultureInfo.InvariantCulture) + @") hc.idhistorial_cambios, CONVERT(CHAR(19), hc.cuando, 120) AS cuando, hc.usuario,
                        CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS nombre,
                        hc.tipo, hc.accion, hc.tabla, hc.registro_id, hc.laboratorio_id, l.nombre_laboratorio,
-                       DATE_FORMAT(hc.fecha, '%Y-%m-%d') AS fecha, hc.descripcion, hc.antes, hc.despues
+                       CONVERT(CHAR(10), hc.fecha, 23) AS fecha, hc.descripcion, hc.antes, hc.despues
                 FROM historial_cambios hc
                 LEFT JOIN usuarios u ON u.idusuarios = hc.usuario_id
                 LEFT JOIN laboratorios l ON l.idlaboratorios = hc.laboratorio_id
                 WHERE (" + condicion + ")" + delGrupo + @"
-                ORDER BY hc.cuando DESC, hc.idhistorial_cambios DESC
-                LIMIT " + maximo.ToString(CultureInfo.InvariantCulture), conexion))
+                ORDER BY hc.cuando DESC, hc.idhistorial_cambios DESC", conexion))
             {
                 parametros(comando);
                 if (delGrupo.Length > 0)
@@ -366,7 +365,7 @@ namespace DigLab.conexion
                     comando.Parameters.AddWithValue("@YoDelGrupo", Datos_User.getUser() ?? "");
                 }
 
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -404,7 +403,7 @@ namespace DigLab.conexion
             return cambios;
         }
 
-        private static string Texto(MySqlDataReader reader, string columna)
+        private static string Texto(LectorBd reader, string columna)
         {
             object valor = reader[columna];
             return valor == null || valor == DBNull.Value ? "" : Convert.ToString(valor, CultureInfo.InvariantCulture);

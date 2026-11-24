@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -37,15 +37,18 @@ namespace DigLab.conexion
         /// vigente. Sin parametros: se puede pegar en cualquier consulta.
         /// </summary>
         public const string CondicionSuspendido = @"EXISTS (SELECT 1 FROM suspensiones s_vigente
-            WHERE s_vigente.usuarios_idusuarios = u.idusuarios AND s_vigente.levantada_en IS NULL AND s_vigente.hasta > NOW())";
+            WHERE s_vigente.usuarios_idusuarios = u.idusuarios AND s_vigente.levantada_en IS NULL AND s_vigente.hasta > " + Bd.Ahora + @")";
 
         /// <summary>
         /// El grupo del laboratorio de este equipo, para un SELECT con el parametro @LabDelEquipo
         /// (LaboratorioEquipo.NombreConfigurado): NULL si no tiene grupo (db/31).
         /// </summary>
-        private const string GrupoDelEquipo = @"(SELECT lg.grupos_idgrupos FROM laboratorios_grupo lg
+        /// <summary>La suspension es del grupo de la sesion, o las dos sin grupo (el &lt;=&gt; de MySQL).</summary>
+        private const string MismoGrupo = "(grupos_idgrupos = @GrupoDeLaSesion OR (grupos_idgrupos IS NULL AND @GrupoDeLaSesion IS NULL))";
+
+        private const string GrupoDelEquipo = @"(SELECT TOP 1 lg.grupos_idgrupos FROM laboratorios_grupo lg
             INNER JOIN laboratorios l ON l.idlaboratorios = lg.laboratorios_idlaboratorios
-            WHERE l.nombre_laboratorio = @LabDelEquipo LIMIT 1)";
+            WHERE l.nombre_laboratorio = @LabDelEquipo)";
 
         /// <summary>
         /// En el equipo del laboratorio (el inicio de sesion del kiosco y su copia sin conexion):
@@ -55,7 +58,7 @@ namespace DigLab.conexion
         public static string CondicionSuspendidoEnEsteEquipo(bool porGrupo)
         {
             return !porGrupo ? CondicionSuspendido : @"EXISTS (SELECT 1 FROM suspensiones s_vigente
-            WHERE s_vigente.usuarios_idusuarios = u.idusuarios AND s_vigente.levantada_en IS NULL AND s_vigente.hasta > NOW()
+            WHERE s_vigente.usuarios_idusuarios = u.idusuarios AND s_vigente.levantada_en IS NULL AND s_vigente.hasta > " + Bd.Ahora + @"
               AND (s_vigente.grupos_idgrupos IS NULL OR s_vigente.grupos_idgrupos = " + GrupoDelEquipo + "))";
         }
 
@@ -71,14 +74,14 @@ namespace DigLab.conexion
         }
 
         /// <summary>Lee la consulta de CondicionSuspendidoEnEsteEquipo, con el laboratorio de este equipo (@LabDelEquipo).</summary>
-        public static MySqlDataReader LeerConLaboratorio(MySqlCommand comando)
+        public static LectorBd LeerConLaboratorio(ComandoBd comando)
         {
             comando.Parameters.AddWithValue("@LabDelEquipo", LaboratorioEquipo.NombreConfigurado ?? "");
             return comando.ExecuteReader();
         }
 
         /// <summary>@GrupoDeLaSesion: el grupo de la sesion (o en el que entro el master), o NULL.</summary>
-        public static void ParametroDeGrupo(MySqlCommand comando)
+        public static void ParametroDeGrupo(ComandoBd comando)
         {
             comando.Parameters.AddWithValue("@GrupoDeLaSesion", AlcanceDeSesion.Grupo.HasValue ? (object)AlcanceDeSesion.Grupo.Value : DBNull.Value);
         }
@@ -88,7 +91,7 @@ namespace DigLab.conexion
         /// mira el inicio de sesion, despues de comprobar quien es. Sin db/27 (o sin
         /// permiso para leerla: lo avisa Esquema en el log) no hay ninguna.
         /// </summary>
-        public static Suspension VigentePorIdentificador(MySqlConnection conexion, string numero)
+        public static Suspension VigentePorIdentificador(ConexionBd conexion, string numero)
         {
             if (!Esquema.Suspensiones(conexion))
             {
@@ -98,17 +101,17 @@ namespace DigLab.conexion
             // Solo las que valen en el laboratorio de este equipo (db/31): las de toda la escuela y
             // las del grupo de su laboratorio.
             bool porGrupo = Esquema.SuspensionesPorGrupo(conexion) && Esquema.Grupos(conexion);
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT s.desde, s.hasta, s.razon
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT TOP 1 s.desde, s.hasta, s.razon
                 FROM suspensiones s
                 INNER JOIN usuarios u ON u.idusuarios = s.usuarios_idusuarios
-                WHERE u.numero_identificador = @Numero AND s.levantada_en IS NULL AND s.hasta > NOW()"
+                WHERE u.numero_identificador = @Numero AND s.levantada_en IS NULL AND s.hasta > " + Bd.Ahora + @""
                 + (porGrupo ? " AND (s.grupos_idgrupos IS NULL OR s.grupos_idgrupos = " + GrupoDelEquipo + ")" : "") + @"
-                ORDER BY s.hasta DESC LIMIT 1", conexion))
+                ORDER BY s.hasta DESC", conexion))
             {
                 comando.Parameters.AddWithValue("@Numero", numero ?? "");
                 comando.Parameters.AddWithValue("@LabDelEquipo", LaboratorioEquipo.NombreConfigurado ?? "");
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     return lector.Read() ? Leer(lector) : null;
                 }
@@ -119,21 +122,21 @@ namespace DigLab.conexion
         public static List<Suspension> DelEstudiante(int idAlumno)
         {
             List<Suspension> lista = new List<Suspension>();
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 if (!Esquema.Suspensiones(conexion))
                 {
                     return lista;
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT s.desde, s.hasta, s.razon, s.levantada_en
                     FROM suspensiones s
                     WHERE s.usuarios_idusuarios = @Id
                     ORDER BY s.desde DESC, s.idsuspensiones DESC", conexion))
                 {
                     comando.Parameters.AddWithValue("@Id", idAlumno);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
                         {
@@ -152,8 +155,8 @@ namespace DigLab.conexion
         /// <summary>La hora del servidor, para decir antes de guardar hasta cuando seria. Lanza si no hay servidor.</summary>
         public static DateTime AhoraEnElServidor()
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion))
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + "", conexion))
             {
                 return Convert.ToDateTime(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
             }
@@ -179,19 +182,19 @@ namespace DigLab.conexion
             }
 
             DateTime hasta;
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTabla(conexion);
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     string matricula = LeerEstudianteQueSePuedeSuspender(conexion, transaccion, idAlumno);
                     // Con grupos (db/31), la de un administrador de grupo vale solo en sus
                     // laboratorios; la del master fuera de los grupos, en todos.
                     bool porGrupo = Esquema.SuspensionesPorGrupo(conexion, transaccion);
-                    using (MySqlCommand contar = new MySqlCommand(@"
+                    using (ComandoBd contar = new ComandoBd(@"
                         SELECT COUNT(*) FROM suspensiones
-                        WHERE usuarios_idusuarios = @Id AND levantada_en IS NULL AND hasta > NOW()"
-                        + (porGrupo ? " AND grupos_idgrupos <=> @GrupoDeLaSesion" : ""), conexion, transaccion))
+                        WHERE usuarios_idusuarios = @Id AND levantada_en IS NULL AND hasta > " + Bd.Ahora + @""
+                        + (porGrupo ? " AND " + MismoGrupo : ""), conexion, transaccion))
                     {
                         contar.Parameters.AddWithValue("@Id", idAlumno);
                         ParametroDeGrupo(contar);
@@ -203,11 +206,11 @@ namespace DigLab.conexion
 
                     // Hasta el inicio del dia en que termina, no a la hora en que se puso
                     // (pedido del 2026-11-13): 3 dias puestos el lunes a las 15:00 vencen el
-                    // jueves a las 00:00. CURDATE() con la zona de la sesion (-06:00, Conexion).
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    // jueves a las 00:00. Bd.Hoy: la fecha de hoy en la hora del centro de Mexico.
+                    using (ComandoBd comando = new ComandoBd(@"
                         INSERT INTO suspensiones (usuarios_idusuarios, desde, hasta, razon, creada_por"
                         + (porGrupo ? ", grupos_idgrupos" : "") + @")
-                        VALUES (@Id, NOW(), DATE_ADD(CURDATE(), INTERVAL @Dias DAY), @Razon, @Por"
+                        VALUES (@Id, " + Bd.Ahora + @", DATEADD(DAY, @Dias, " + Bd.Hoy + @"), @Razon, @Por"
                         + (porGrupo ? ", @GrupoDeLaSesion" : "") + ")", conexion, transaccion))
                     {
                         ParametroDeGrupo(comando);
@@ -218,7 +221,7 @@ namespace DigLab.conexion
                         comando.ExecuteNonQuery();
                     }
 
-                    using (MySqlCommand leer = new MySqlCommand("SELECT MAX(hasta) FROM suspensiones WHERE usuarios_idusuarios = @Id", conexion, transaccion))
+                    using (ComandoBd leer = new ComandoBd("SELECT MAX(hasta) FROM suspensiones WHERE usuarios_idusuarios = @Id", conexion, transaccion))
                     {
                         leer.Parameters.AddWithValue("@Id", idAlumno);
                         hasta = Convert.ToDateTime(leer.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -249,13 +252,13 @@ namespace DigLab.conexion
         public static void Quitar(int idAlumno)
         {
             Permisos.Exigir("Quitar la suspension del usuario id " + idAlumno);
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTabla(conexion);
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     string matricula;
-                    using (MySqlCommand comando = new MySqlCommand("SELECT numero_identificador FROM usuarios WHERE idusuarios = @Id", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd("SELECT numero_identificador FROM usuarios WHERE idusuarios = @Id", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Id", idAlumno);
                         matricula = Convert.ToString(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -263,10 +266,10 @@ namespace DigLab.conexion
 
                     int quitadas;
                     bool porGrupo = Esquema.SuspensionesPorGrupo(conexion, transaccion) && !AlcanceDeSesion.VeTodos;
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        UPDATE suspensiones SET levantada_en = NOW(), levantada_por = @Por
-                        WHERE usuarios_idusuarios = @Id AND levantada_en IS NULL AND hasta > NOW()"
-                        + (porGrupo ? " AND grupos_idgrupos <=> @GrupoDeLaSesion" : ""), conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd(@"
+                        UPDATE suspensiones SET levantada_en = " + Bd.Ahora + @", levantada_por = @Por
+                        WHERE usuarios_idusuarios = @Id AND levantada_en IS NULL AND hasta > " + Bd.Ahora + @""
+                        + (porGrupo ? " AND " + MismoGrupo : ""), conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Id", idAlumno);
                         ParametroDeGrupo(comando);
@@ -299,14 +302,14 @@ namespace DigLab.conexion
         }
 
         /// <summary>Al anonimizar una cuenta, la razon puede llevar su nombre: se vacia. Las fechas quedan. Va en la transaccion de Anonimizar.</summary>
-        public static void VaciarRazones(MySqlConnection conexion, MySqlTransaction transaccion, int idAlumno)
+        public static void VaciarRazones(ConexionBd conexion, TransaccionBd transaccion, int idAlumno)
         {
             if (!Esquema.Suspensiones(conexion, transaccion))
             {
                 return;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "UPDATE suspensiones SET razon = '' WHERE usuarios_idusuarios = @Id", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Id", idAlumno);
@@ -349,7 +352,7 @@ namespace DigLab.conexion
             return hoyEnElServidor.Date.AddDays(dias);
         }
 
-        private static Suspension Leer(MySqlDataReader lector)
+        private static Suspension Leer(LectorBd lector)
         {
             return new Suspension
             {
@@ -359,7 +362,7 @@ namespace DigLab.conexion
             };
         }
 
-        private static void ExigirTabla(MySqlConnection conexion)
+        private static void ExigirTabla(ConexionBd conexion)
         {
             if (!Esquema.Suspensiones(conexion))
             {
@@ -368,14 +371,14 @@ namespace DigLab.conexion
         }
 
         /// <summary>Su matricula, si es una cuenta de estudiante activa y sin anonimizar; si no, ErrorDeDatos. La lista de la pantalla puede ser de antes.</summary>
-        private static string LeerEstudianteQueSePuedeSuspender(MySqlConnection conexion, MySqlTransaction transaccion, int id)
+        private static string LeerEstudianteQueSePuedeSuspender(ConexionBd conexion, TransaccionBd transaccion, int id)
         {
             string columnaActivo = Esquema.TieneBajas(conexion, transaccion) ? "activo" : "1 AS activo";
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT numero_identificador, fk_tipo_usuario, " + columnaActivo + " FROM usuarios WHERE idusuarios = @Id FOR UPDATE", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT numero_identificador, fk_tipo_usuario, " + columnaActivo + " FROM usuarios WITH (UPDLOCK, HOLDLOCK) WHERE idusuarios = @Id", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     if (!lector.Read() || Convert.ToInt32(lector["fk_tipo_usuario"], CultureInfo.InvariantCulture) != TiposUsuario.Alumno)
                     {
@@ -392,10 +395,10 @@ namespace DigLab.conexion
             }
         }
 
-        private static object IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static object IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Yo LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Yo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Yo", Datos_User.getUser() ?? "");
                 object valor = comando.ExecuteScalar();

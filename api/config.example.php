@@ -6,13 +6,19 @@
 // el .htaccess de esta carpeta impide abrirlo desde el navegador.
 
 return array(
-    // --- Base de datos de la escuela (la misma de DigLab) ---------------------
-    'bd_servidor'   => 'sql.teschi.edu.mx',
-    'bd_puerto'     => 3306,
+    // --- Base de datos de la escuela (la misma de DigLab, en SQL Server) -------
+    'bd_servidor'   => 'SERVIDOR',
+    'bd_puerto'     => 1433,
     'bd_nombre'     => 'teschi_otru',
-    // Mejor un usuario solo para la API, con los permisos que dice
-    // db/13_recuperacion_contrasena.sql al final.
-    'bd_usuario'    => 'digbit_api',
+    // Con que abre PHP la base, segun lo que tenga el hosting:
+    //   'sqlsrv'  el controlador de Microsoft (extension pdo_sqlsrv), Windows o Linux
+    //   'dblib'   FreeTDS (extension pdo_dblib), comun en hostings Linux
+    //   'odbc'    pdo_odbc con el "ODBC Driver 17 for SQL Server" (o 18: bd_odbc)
+    'bd_driver'     => 'sqlsrv',
+    // 'bd_odbc'    => 'ODBC Driver 18 for SQL Server',
+    // Un inicio de sesion solo para la API, en el rol rol_diglab_api
+    // (db/sqlserver/02_seguridad.sql).
+    'bd_usuario'    => 'diglab_api',
     'bd_contrasena' => 'CAMBIA_ESTO',
 
     // --- Correo que envia los codigos -----------------------------------------

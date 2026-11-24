@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -39,21 +39,21 @@ namespace DigLab.conexion
         /// SQL, para seguir un WHERE: que esa columna de laboratorio no sea de uno
         /// deshabilitado. NOT EXISTS porque una sesion extra vieja puede no tener laboratorio.
         /// </summary>
-        public static string SinDeshabilitados(MySqlConnection conexion, string columna)
+        public static string SinDeshabilitados(ConexionBd conexion, string columna)
         {
             return Esquema.LaboratoriosDesactivables(conexion)
                 ? " AND NOT EXISTS (SELECT 1 FROM laboratorios lh WHERE lh.idlaboratorios = " + columna + " AND lh.activo = 0)"
                 : "";
         }
 
-        public static bool Esta(MySqlConnection conexion, int idLaboratorio)
+        public static bool Esta(ConexionBd conexion, int idLaboratorio)
         {
             if (!Esquema.LaboratoriosDesactivables(conexion))
             {
                 return false;
             }
 
-            using (MySqlCommand comando = new MySqlCommand("SELECT activo FROM laboratorios WHERE idlaboratorios = @Lab", conexion))
+            using (ComandoBd comando = new ComandoBd("SELECT activo FROM laboratorios WHERE idlaboratorios = @Lab", conexion))
             {
                 comando.Parameters.AddWithValue("@Lab", idLaboratorio);
                 object activo = comando.ExecuteScalar();
@@ -62,7 +62,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Los que hoy estan deshabilitados.</summary>
-        public static HashSet<int> Ids(MySqlConnection conexion)
+        public static HashSet<int> Ids(ConexionBd conexion)
         {
             HashSet<int> ids = new HashSet<int>();
             if (!Esquema.LaboratoriosDesactivables(conexion))
@@ -70,8 +70,8 @@ namespace DigLab.conexion
                 return ids;
             }
 
-            using (MySqlCommand comando = new MySqlCommand("SELECT idlaboratorios FROM laboratorios WHERE activo = 0", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (ComandoBd comando = new ComandoBd("SELECT idlaboratorios FROM laboratorios WHERE activo = 0", conexion))
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -82,7 +82,7 @@ namespace DigLab.conexion
             return ids;
         }
 
-        public static List<PeriodoDeshabilitado> LeerPeriodos(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static List<PeriodoDeshabilitado> LeerPeriodos(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             Dictionary<string, string> leidos = AjustesDatos.Leer(conexion, transaccion, Clave);
             string texto;
@@ -101,7 +101,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Abre o cierra el tramo de ese laboratorio. En la transaccion de quien lo cambia.</summary>
-        public static void Anotar(MySqlConnection conexion, MySqlTransaction transaccion, int idLaboratorio, bool deshabilitado, DateTime ahora)
+        public static void Anotar(ConexionBd conexion, TransaccionBd transaccion, int idLaboratorio, bool deshabilitado, DateTime ahora)
         {
             if (!Esquema.Ajustes(conexion, transaccion))
             {

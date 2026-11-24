@@ -7,7 +7,7 @@ using DigLab.conexion;
 using iTextSharp.text;
 using iTextSharp.text.pdf;
 using iTextSharp.tool.xml;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab
 {
@@ -580,7 +580,7 @@ namespace DigLab
                 return new List<AsistenciaDada>();
             }
 
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 if (!ConDadas(conexion))
                 {
@@ -607,7 +607,7 @@ namespace DigLab
                 return 0;
             }
 
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 int cuantas;
                 return ConDadas(conexion) && AsistenciasDadas.ContarPorSesion(conexion, new[] { idSesion }).TryGetValue(idSesion, out cuantas)
@@ -626,7 +626,7 @@ namespace DigLab
             return idSesion > 0 && conDadas != false;
         }
 
-        private bool ConDadas(MySqlConnection conexion)
+        private bool ConDadas(ConexionBd conexion)
         {
             if (!conDadas.HasValue)
             {
@@ -644,7 +644,7 @@ namespace DigLab
         /// y en la Bitacora de la clase las dos tablas deben decirlo igual. Si una
         /// cuenta no aparece, se queda el que traia.
         /// </summary>
-        private static void PonerNombres(MySqlConnection conexion, List<AsistenciaDada> dadas)
+        private static void PonerNombres(ConexionBd conexion, List<AsistenciaDada> dadas)
         {
             List<int> ids = dadas.Select(d => d.AlumnoId).Where(id => id > 0).Distinct().ToList();
             if (ids.Count == 0)
@@ -653,10 +653,10 @@ namespace DigLab
             }
 
             Dictionary<int, string> nombres = new Dictionary<int, string>();
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idusuarios, nombre, apellido_paterno, apellido_materno FROM usuarios WHERE idusuarios IN ("
                 + string.Join(",", ids.Select(id => id.ToString(CultureInfo.InvariantCulture))) + ")", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {

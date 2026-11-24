@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -22,9 +22,9 @@ namespace DigLab.conexion
         {
             const string consulta = @"
                 SELECT ca.idcodigos_accesos, ca.codigo,
-                       TIMESTAMP(ca.fecha, ca.hora_entrada) AS inicio,
-                       TIMESTAMP(ca.fecha, ca.hora_salida)  AS fin,
-                       NOW() AS ahora,
+                       DATEADD(SECOND, DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), ca.hora_entrada), CAST(ca.fecha AS DATETIME2(0))) AS inicio,
+                       DATEADD(SECOND, DATEDIFF(SECOND, CAST('00:00:00' AS TIME(0)), ca.hora_salida), CAST(ca.fecha AS DATETIME2(0)))  AS fin,
+                       " + Bd.Ahora + @" AS ahora,
                        COALESCE(ca.laboratorios_idlaboratorios, 0) AS lab_id,
                        COALESCE(l.nombre_laboratorio, '') AS laboratorio,
                        COALESCE(ca.grupos_idgrupos, 0) AS grupo_id,
@@ -41,11 +41,11 @@ namespace DigLab.conexion
                 LEFT JOIN usuarios p     ON p.idusuarios = ca.usuarios_idusuarios
                 WHERE ca.idcodigos_accesos = @Id";
 
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(consulta, conexion))
             {
                 comando.Parameters.AddWithValue("@Id", idSesion);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (!reader.Read())
                     {
@@ -89,9 +89,9 @@ namespace DigLab.conexion
         /// </summary>
         public int ObtenerIdSesionDeFranja(int idFranja)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idcodigos_accesos FROM codigos_accesos WHERE horarios_idhorarios = @Id ORDER BY fecha DESC LIMIT 1", conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idcodigos_accesos FROM codigos_accesos WHERE horarios_idhorarios = @Id ORDER BY fecha DESC", conexion))
             {
                 comando.Parameters.AddWithValue("@Id", idFranja);
                 object resultado = comando.ExecuteScalar();
@@ -106,9 +106,9 @@ namespace DigLab.conexion
         /// </summary>
         public int ObtenerIdSesionDeFranja(int idFranja, DateTime fecha)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idcodigos_accesos FROM codigos_accesos WHERE horarios_idhorarios = @Id AND fecha = @Fecha LIMIT 1", conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idcodigos_accesos FROM codigos_accesos WHERE horarios_idhorarios = @Id AND fecha = @Fecha", conexion))
             {
                 comando.Parameters.AddWithValue("@Id", idFranja);
                 comando.Parameters.AddWithValue("@Fecha", fecha.Date);
@@ -120,8 +120,8 @@ namespace DigLab.conexion
         /// <summary>La sesion de una excepcion 'extra' (0 si nadie la ha usado todavia).</summary>
         public int ObtenerIdSesionDeExcepcion(int idExcepcion)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idcodigos_accesos FROM codigos_accesos WHERE horario_excepciones_id = @Id", conexion))
             {
                 comando.Parameters.AddWithValue("@Id", idExcepcion);
@@ -133,9 +133,9 @@ namespace DigLab.conexion
         /// <summary>La sesion mas reciente con ese texto de codigo (0 si no hay). Para pantallas que aun piden el codigo a mano.</summary>
         public int ObtenerIdSesionMasReciente(string codigo)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idcodigos_accesos FROM codigos_accesos WHERE codigo = @Codigo ORDER BY fecha DESC, hora_entrada DESC, idcodigos_accesos DESC LIMIT 1", conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idcodigos_accesos FROM codigos_accesos WHERE codigo = @Codigo ORDER BY fecha DESC, hora_entrada DESC, idcodigos_accesos DESC", conexion))
             {
                 comando.Parameters.AddWithValue("@Codigo", codigo);
                 object resultado = comando.ExecuteScalar();
@@ -153,11 +153,11 @@ namespace DigLab.conexion
         {
             // Uso libre (db/14): sin materia, grupo ni profesor; la materia lo dice
             // y el laboratorio va en su propia linea.
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT ca.hora_entrada, ca.hora_salida, ca.fecha, ca.hora_registro,
-                       IF(" + HorariosDatos.CondicionUsoLibre + @", '-', COALESCE(g.nombre_grupo, '')) AS GrupoNombre,
-                       IF(" + HorariosDatos.CondicionUsoLibre + @", 'Uso libre del laboratorio', COALESCE(m.nombre_materia, '')) AS MateriaNombre,
+                       IIF(" + HorariosDatos.CondicionUsoLibre + @", '-', COALESCE(g.nombre_grupo, '')) AS GrupoNombre,
+                       IIF(" + HorariosDatos.CondicionUsoLibre + @", 'Uso libre del laboratorio', COALESCE(m.nombre_materia, '')) AS MateriaNombre,
                        COALESCE(l.nombre_laboratorio, '') AS LaboratorioNombre,
                        CONCAT_WS(' ', p.nombre, p.apellido_paterno, p.apellido_materno) AS ProfesorNombre
                 FROM codigos_accesos ca
@@ -168,7 +168,7 @@ namespace DigLab.conexion
                 WHERE ca.idcodigos_accesos = @Id", conexion))
             {
                 comando.Parameters.AddWithValue("@Id", idSesion);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (!reader.Read())
                     {
@@ -225,15 +225,27 @@ namespace DigLab.conexion
         }
 
         /// <summary>Condicion SQL: nadie ha dado por resuelto lo que reporta la bitacora rb. Solo con db/26 (Esquema.FallasResueltas).</summary>
-        internal const string BitacoraSinResolver =
-            "NOT EXISTS (SELECT 1 FROM fallas_resueltas frp WHERE frp.origen = 'bitacora' AND frp.registro_id = rb.idregistros_bitacoras)";
+        internal const string BitacoraSinResolver = "frp.idfallas_resueltas IS NULL";
+
+        /// <summary>
+        /// El LEFT JOIN que piden BitacoraSinResolver y las condiciones que la usan: va despues de
+        /// la tabla registros_bitacoras rb (y de sus JOIN). Una fila por bitacora como mucho: la
+        /// llave unica (origen, registro_id). Con un NOT EXISTS no se podria: SQL Server no admite
+        /// subconsultas dentro de un SUM o un COUNT. Vacio sin db/26.
+        /// </summary>
+        internal static string UnirResueltas(ConexionBd conexion, TransaccionBd transaccion = null)
+        {
+            return Esquema.FallasResueltas(conexion, transaccion)
+                ? " LEFT JOIN fallas_resueltas frp ON frp.origen = 'bitacora' AND frp.registro_id = rb.idregistros_bitacoras "
+                : " ";
+        }
 
         /// <summary>
         /// Condicion SQL (entre parentesis): la bitacora rb reporta algo y sigue sin
         /// resolver, lo que sale en naranja y en Alertas. Sin db/26, CondicionConFalla.
         /// Estadisticas sigue con CondicionConFalla: cuenta todo lo que se reporto.
         /// </summary>
-        internal static string CondicionFallaPendiente(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        internal static string CondicionFallaPendiente(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             return Esquema.FallasResueltas(conexion, transaccion)
                 ? "((" + CondicionConFalla + ") AND " + BitacoraSinResolver + ")"
@@ -248,7 +260,7 @@ namespace DigLab.conexion
         /// al resolver lo de su docente, la sesion salia en verde (fallo del 2026-11-13).
         /// Sin db/26, CondicionFallaPendiente: no hay nada resuelto que pintar de verde.
         /// </summary>
-        internal static string CondicionReportePendiente(MySqlConnection conexion)
+        internal static string CondicionReportePendiente(ConexionBd conexion)
         {
             if (!Esquema.FallasResueltas(conexion))
             {
@@ -264,7 +276,7 @@ namespace DigLab.conexion
         /// Condicion SQL (entre parentesis): lo que reporta la bitacora rb, una falla, un
         /// comentario o un aviso de otros equipos, ya se dio por resuelto. Sin db/26, nunca.
         /// </summary>
-        internal static string CondicionYaResuelta(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        internal static string CondicionYaResuelta(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             if (!Esquema.FallasResueltas(conexion, transaccion))
             {
@@ -279,7 +291,8 @@ namespace DigLab.conexion
         internal static string ColumnasResuelta(bool conResueltas)
         {
             return conResueltas
-                ? "IF(fr.idfallas_resueltas IS NULL, 0, 1) AS falla_resuelta, COALESCE(DATE_FORMAT(fr.resuelta_en, '%d/%m/%Y a las %H:%i'), '') AS resuelta_en, COALESCE(fr.nota, '') AS resuelta_nota"
+                ? "CASE WHEN fr.idfallas_resueltas IS NULL THEN 0 ELSE 1 END AS falla_resuelta, "
+                  + "COALESCE(CONVERT(CHAR(10), fr.resuelta_en, 103) + ' a las ' + CONVERT(CHAR(5), fr.resuelta_en, 108), '') AS resuelta_en, COALESCE(fr.nota, '') AS resuelta_nota"
                 : "0 AS falla_resuelta, '' AS resuelta_en, '' AS resuelta_nota";
         }
 
@@ -306,21 +319,21 @@ namespace DigLab.conexion
         public DataTable consultaRegistroSesion(int idSesion)
         {
             DataTable tabla = new DataTable();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 string avisos = Esquema.EquiposSinInternet(conexion) ? "COALESCE(rb.equipos_sin_internet, '')" : "''";
                 bool conResueltas = Esquema.FallasResueltas(conexion);
 
                 // sin_conexion con IF: la columna es TINYINT(1) y con
                 // TreatTinyAsBoolean llegaria como True/False, no como 1/0.
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT rb.idregistros_bitacoras, rb.fk_codigo_accesos, rb.fk_usuario, u.nombre, u.apellido_paterno, u.apellido_materno, u.numero_identificador,
                            rb.numero_computadora,
                            COALESCE(rb.falla_red, '') AS falla_red, COALESCE(rb.comentarios_red, '') AS comentarios_red,
                            COALESCE(rb.falla_hardware, '') AS falla_hardware, COALESCE(rb.comentarios_hardware, '') AS comentarios_hardware,
                            COALESCE(rb.falla_software, '') AS falla_software, COALESCE(rb.comentarios_software, '') AS comentarios_software,
-                           IF(rb.registrado_sin_conexion = 1, 1, 0) AS sin_conexion,
-                           COALESCE(DATE_FORMAT(rb.registrado_en, '%H:%i'), '') AS hora_registro,
+                           CASE WHEN rb.registrado_sin_conexion = 1 THEN 1 ELSE 0 END AS sin_conexion,
+                           COALESCE(CONVERT(CHAR(5), rb.registrado_en, 108), '') AS hora_registro,
                            CASE WHEN " + CondicionConFalla + @" THEN 1 ELSE 0 END AS con_falla,
                            " + avisos + @" AS avisa_sin_internet,
                            " + ColumnasResuelta(conResueltas) + @"
@@ -331,7 +344,7 @@ namespace DigLab.conexion
                     ORDER BY u.apellido_paterno, u.apellido_materno, u.nombre", conexion))
                 {
                     comando.Parameters.AddWithValue("@Id", idSesion);
-                    using (MySqlDataAdapter adapter = new MySqlDataAdapter(comando))
+                    using (AdaptadorBd adapter = new AdaptadorBd(comando))
                     {
                         adapter.Fill(tabla);
                     }
@@ -480,10 +493,10 @@ namespace DigLab.conexion
         public DataTable ObtenerSesionesAdministrador(int idProfesor = 0)
         {
             DataTable tabla = new DataTable();
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 // Las dos horas en el mismo instante: el desfase no lleva lo que tarda la consulta.
-                using (MySqlCommand ahora = new MySqlCommand("SELECT NOW()", conexion))
+                using (ComandoBd ahora = new ComandoBd("SELECT " + Bd.Ahora + "", conexion))
                 {
                     DateTime servidor = Convert.ToDateTime(ahora.ExecuteScalar());
                     tabla.ExtendedProperties[ClaveDesfaseServidor] = servidor - DateTime.Now;
@@ -498,15 +511,10 @@ namespace DigLab.conexion
                 bool conResueltas = Esquema.FallasResueltas(conexion);
                 if (conAvisos)
                 {
-                    using (MySqlCommand limite = new MySqlCommand("SET SESSION group_concat_max_len = 1048576", conexion))
-                    {
-                        limite.ExecuteNonQuery();
-                    }
-
                     // Sin los de las bitacoras ya resueltas (db/26): esos ya se atendieron.
                     avisos = conResueltas
-                        ? "COALESCE(CAST(GROUP_CONCAT(CASE WHEN " + BitacoraSinResolver + " THEN NULLIF(rb.equipos_sin_internet, '') END SEPARATOR '|') AS CHAR), '')"
-                        : "COALESCE(CAST(GROUP_CONCAT(NULLIF(rb.equipos_sin_internet, '') SEPARATOR '|') AS CHAR), '')";
+                        ? "COALESCE(STRING_AGG(CAST(CASE WHEN " + BitacoraSinResolver + " THEN NULLIF(rb.equipos_sin_internet, '') END AS NVARCHAR(MAX)), '|'), '')"
+                        : "COALESCE(STRING_AGG(CAST(NULLIF(rb.equipos_sin_internet, '') AS NVARCHAR(MAX)), '|'), '')";
                 }
 
                 LlenarSesiones(conexion, tabla, idProfesor, avisos, conResueltas);
@@ -542,7 +550,7 @@ namespace DigLab.conexion
             return desfase is TimeSpan ? (TimeSpan)desfase : TimeSpan.Zero;
         }
 
-        private static void LlenarSesiones(MySqlConnection conexion, DataTable tabla, int idProfesor, string avisos, bool conResueltas)
+        private static void LlenarSesiones(ConexionBd conexion, DataTable tabla, int idProfesor, string avisos, bool conResueltas)
         {
             // Sin esta columna (sin db/26), Bitacoras no ofrece "Resolver fallas...".
             string resueltas = !conResueltas ? "" : @"
@@ -550,11 +558,11 @@ namespace DigLab.conexion
 
             // LEFT JOIN con el profesor: las de uso libre (db/14) no tienen. El
             // profesor (su "Mis bitacoras") no las ve: el WHERE pide las suyas.
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT ca.idcodigos_accesos,
-                       DATE_FORMAT(COALESCE(ca.fecha, DATE(ca.hora_registro)), '%Y-%m-%d') AS fecha,
-                       COALESCE(ca.hora_entrada, '') AS hora_entrada,
-                       COALESCE(ca.hora_salida, '')  AS hora_salida,
+                       CONVERT(CHAR(10), COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)), 23) AS fecha,
+                       COALESCE(CONVERT(CHAR(8), ca.hora_entrada, 108), '') AS hora_entrada,
+                       COALESCE(CONVERT(CHAR(8), ca.hora_salida, 108), '')  AS hora_salida,
                        ca.codigo,
                        COALESCE(m.nombre_materia, '')     AS materia,
                        COALESCE(g.nombre_grupo, '')       AS grupo,
@@ -565,20 +573,20 @@ namespace DigLab.conexion
                        COUNT(DISTINCT CASE WHEN " + CondicionReportePendiente(conexion) + @" THEN rb.fk_usuario END) AS con_fallas," + resueltas + @"
                        COUNT(DISTINCT CASE WHEN rb.registrado_sin_conexion = 1 THEN rb.fk_usuario END) AS sin_conexion,
                        " + avisos + @" AS sin_internet,
-                       IF(" + HorariosDatos.CondicionUsoLibre + @", 1, 0) AS uso_libre
+                       IIF(" + HorariosDatos.CondicionUsoLibre + @", 1, 0) AS uso_libre
                 FROM codigos_accesos ca
                 LEFT JOIN usuarios prof    ON prof.idusuarios = ca.usuarios_idusuarios
                 LEFT JOIN materias m       ON m.id_materia = ca.materias_id_materia
                 LEFT JOIN grupos g         ON g.idgrupos = ca.grupos_idgrupos
                 LEFT JOIN laboratorios l   ON l.idlaboratorios = ca.laboratorios_idlaboratorios
-                LEFT JOIN registros_bitacoras rb ON rb.fk_codigo_accesos = ca.idcodigos_accesos
+                LEFT JOIN registros_bitacoras rb ON rb.fk_codigo_accesos = ca.idcodigos_accesos" + UnirResueltas(conexion) + @"
                 WHERE (@Profesor = 0 OR ca.usuarios_idusuarios = @Profesor)" + AlcanceDeSesion.CondicionSql("ca.laboratorios_idlaboratorios") + @"
                 GROUP BY ca.idcodigos_accesos, ca.fecha, ca.hora_registro, ca.hora_entrada, ca.hora_salida, ca.codigo,
                          m.nombre_materia, g.nombre_grupo, prof.numero_identificador,
                          prof.nombre, prof.apellido_paterno, prof.apellido_materno, l.nombre_laboratorio,
                          ca.usuarios_idusuarios, ca.horarios_idhorarios, ca.horario_excepciones_id
                 ORDER BY fecha DESC, ca.hora_entrada DESC, ca.idcodigos_accesos DESC", conexion))
-            using (MySqlDataAdapter adapter = new MySqlDataAdapter(comando))
+            using (AdaptadorBd adapter = new AdaptadorBd(comando))
             {
                 comando.Parameters.AddWithValue("@Profesor", idProfesor);
                 adapter.Fill(tabla);
@@ -590,7 +598,7 @@ namespace DigLab.conexion
         /// condicion (sobre rb y ca, con su parametro @Valor si lo usa): por
         /// sesion, la lista de cada bitacora que aviso. Vacio sin la migracion 10.
         /// </summary>
-        internal static Dictionary<int, List<string>> LeerAvisosSinInternet(MySqlConnection conexion, string condicion, object valor)
+        internal static Dictionary<int, List<string>> LeerAvisosSinInternet(ConexionBd conexion, string condicion, object valor)
         {
             Dictionary<int, List<string>> avisos = new Dictionary<int, List<string>>();
             if (!Esquema.EquiposSinInternet(conexion))
@@ -598,15 +606,15 @@ namespace DigLab.conexion
                 return avisos;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT rb.fk_codigo_accesos, rb.equipos_sin_internet
                 FROM registros_bitacoras rb
-                INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos
+                INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos" + UnirResueltas(conexion) + @"
                 WHERE rb.equipos_sin_internet <> '' AND " + condicion
                     + (Esquema.FallasResueltas(conexion) ? " AND " + BitacoraSinResolver : ""), conexion))
             {
                 comando.Parameters.AddWithValue("@Valor", valor);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -893,26 +901,25 @@ namespace DigLab.conexion
         /// sabia de laboratorios. Puede lanzar: quien llama decide (sin lista, el
         /// alumno escribe el numero).
         /// </summary>
-        public static List<string> EquiposDelLaboratorio(MySqlConnection conexion, int idLaboratorio)
+        public static List<string> EquiposDelLaboratorio(ConexionBd conexion, int idLaboratorio)
         {
             List<KeyValuePair<string, long>> leidos = new List<KeyValuePair<string, long>>();
-            // GROUP BY BINARY: si no, la base junta "pc-07" con "PC-07" y se queda
-            // con cualquiera; se juntan en C#, con la escritura mas reciente. MIN y
-            // UNIX_TIMESTAMP: valen con ONLY_FULL_GROUP_BY (MySQL 8) y en MariaDB 5.5,
-            // y una fecha en ceros no rompe la lectura.
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT MIN(rb.numero_computadora) AS equipo, UNIX_TIMESTAMP(MAX(rb.registrado_en)) AS ultima
+            // Agrupados en binario: si no, la base junta "pc-07" con "PC-07" y se queda
+            // con cualquiera; se juntan en C#, con la escritura mas reciente (en segundos
+            // desde 1970, solo para comparar).
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT MIN(rb.numero_computadora) AS equipo, DATEDIFF_BIG(SECOND, '19700101', MAX(rb.registrado_en)) AS ultima
                 FROM registros_bitacoras rb
                 INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = rb.fk_codigo_accesos
                 WHERE ca.laboratorios_idlaboratorios = @Lab
-                  AND COALESCE(ca.fecha, DATE(ca.hora_registro)) >= CURDATE() - INTERVAL @Dias DAY
+                  AND COALESCE(ca.fecha, CAST(ca.hora_registro AS DATE)) >= DATEADD(DAY, -@Dias, " + Bd.Hoy + @")
                   AND rb.registrado_en IS NOT NULL
                   AND rb.numero_computadora IS NOT NULL AND rb.numero_computadora <> ''
-                GROUP BY BINARY rb.numero_computadora", conexion))
+                GROUP BY rb.numero_computadora COLLATE Latin1_General_BIN2", conexion))
             {
                 comando.Parameters.AddWithValue("@Lab", idLaboratorio);
                 comando.Parameters.AddWithValue("@Dias", DiasEquiposRegistrados);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1177,8 +1184,8 @@ namespace DigLab.conexion
         /// </summary>
         public int IdDeUsuario(string numeroIdentificador)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Numero", conexion))
             {
                 comando.Parameters.AddWithValue("@Numero", numeroIdentificador ?? "");
@@ -1190,8 +1197,8 @@ namespace DigLab.conexion
         /// <summary>"Nombre Apellidos" de un usuario por su matricula o numero de empleado; null si no existe. Sin avisos: el error sube.</summary>
         public string NombreDeUsuario(string numeroIdentificador)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT CONCAT_WS(' ', nombre, apellido_paterno, apellido_materno) FROM usuarios WHERE numero_identificador = @Numero", conexion))
             {
                 comando.Parameters.AddWithValue("@Numero", numeroIdentificador ?? "");
@@ -1320,7 +1327,7 @@ namespace DigLab.conexion
                     ModoCodigo? modo = null;
                     try
                     {
-                        using (MySqlConnection conexion = mconexion.GetConexion())
+                        using (ConexionBd conexion = mconexion.GetConexion())
                         {
                             modo = ModosDeAcceso.Leer(conexion, ventana.IdLaboratorio);
                         }
@@ -1333,10 +1340,10 @@ namespace DigLab.conexion
                     return NoGuardada(MotivoNoGuardada.Terminada, FueraDeHora(ventana, modo));
                 }
 
-                using (MySqlConnection conexion = mconexion.GetConexion())
+                using (ConexionBd conexion = mconexion.GetConexion())
                 {
                     int idUsuario;
-                    using (MySqlCommand cmdUsuario = new MySqlCommand("SELECT idusuarios FROM usuarios WHERE numero_identificador = @matricula", conexion))
+                    using (ComandoBd cmdUsuario = new ComandoBd("SELECT idusuarios FROM usuarios WHERE numero_identificador = @matricula", conexion))
                     {
                         cmdUsuario.Parameters.AddWithValue("@matricula", matricula);
                         object resultado = cmdUsuario.ExecuteScalar();
@@ -1365,16 +1372,15 @@ namespace DigLab.conexion
                             + "), pero la base aun no tiene donde guardarlo (falta db/10).");
                     }
 
-                    using (MySqlCommand cmdInsertar = new MySqlCommand(@"
+                    using (ComandoBd cmdInsertar = new ComandoBd(@"
                         INSERT INTO registros_bitacoras
                             (fk_codigo_accesos, fk_usuario, numero_computadora, falla_red, comentarios_red, falla_hardware, comentarios_hardware,
                              falla_software, comentarios_software, registrado_en"
                             + (conAviso ? ", equipos_sin_internet" : "") + (conLlegada ? ", recibido_en" : "") + @")
                         SELECT @IdCodigoAcceso, @codigo_usuario, @computadora, @fallared, @comentariored, @fallahardware, @comentariohardware,
-                               @fallasoftware, @comentariosoftware, NOW()"
-                            + (conAviso ? ", @equipos" : "") + (conLlegada ? ", NOW()" : "") + @"
-                        FROM DUAL
-                        WHERE NOT EXISTS (SELECT 1 FROM registros_bitacoras WHERE fk_codigo_accesos = @IdCodigoAcceso AND fk_usuario = @codigo_usuario)", conexion))
+                               @fallasoftware, @comentariosoftware, " + Bd.Ahora + @""
+                            + (conAviso ? ", @equipos" : "") + (conLlegada ? ", " + Bd.Ahora + "" : "") + @"
+                        WHERE NOT EXISTS (SELECT 1 FROM registros_bitacoras WITH (UPDLOCK, HOLDLOCK) WHERE fk_codigo_accesos = @IdCodigoAcceso AND fk_usuario = @codigo_usuario)", conexion))
                     {
                         cmdInsertar.Parameters.AddWithValue("@equipos", equiposSinInternet ?? "");
                         cmdInsertar.Parameters.AddWithValue("@IdCodigoAcceso", idSesion);
@@ -1392,7 +1398,7 @@ namespace DigLab.conexion
                         {
                             filas = cmdInsertar.ExecuteNonQuery();
                         }
-                        catch (MySqlException ex) when (ex.Number == 1213)
+                        catch (SqlException ex) when (ErroresBd.Interbloqueo(ex))
                         {
                             // Dos alumnos de la misma sesion a la vez: el NOT EXISTS
                             // puede interbloquearse. InnoDB deshizo la orden; una vez mas.
@@ -1418,7 +1424,7 @@ namespace DigLab.conexion
                     }
                 }
             }
-            catch (MySqlException ex) when (ex.Number == 1062)
+            catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
             {
                 return NoGuardada(MotivoNoGuardada.Duplicada, "Ya registraste tu bitácora en esta clase.");
             }

@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Globalization;
 using System.Linq;
 using System.Text;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -99,7 +100,7 @@ namespace DigLab.conexion
         /// cuenta no ve la tabla). Lanza si falla la consulta: quien lo llama lo
         /// envuelve en su try/catch y conserva lo de antes.
         /// </summary>
-        public static LecturaPersonal Leer(MySqlConnection conexion, int idProfesor)
+        public static LecturaPersonal Leer(ConexionBd conexion, int idProfesor)
         {
             if (!Esquema.PersonalizacionDeClases(conexion))
             {
@@ -108,12 +109,12 @@ namespace DigLab.conexion
 
             LecturaPersonal lectura = new LecturaPersonal { ProfesorId = idProfesor };
             // "Actual" como Mis grupos: activa, ya empezo y vigente hasta hace 30 dias.
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT c.idclases, c.materias_id_materia AS materia, c.grupos_idgrupos AS grupo,
                        m.nombre_materia, g.nombre_grupo,
-                       (c.activa = 1 AND c.vigente_desde <= CURDATE() AND c.vigente_hasta >= CURDATE() - INTERVAL 30 DAY) AS actual,
-                       pg.fk_profesor IS NOT NULL AS hay_g, pg.color AS color_g, pg.nombre_corto AS nombre_g, pg.imagen_sha1 AS sha1_g,
-                       pm.fk_profesor IS NOT NULL AS hay_m, pm.color AS color_m, pm.nombre_corto AS nombre_m, pm.imagen_sha1 AS sha1_m
+                       CASE WHEN c.activa = 1 AND c.vigente_desde <= " + Bd.Hoy + @" AND c.vigente_hasta >= DATEADD(DAY, -30, " + Bd.Hoy + @") THEN 1 ELSE 0 END AS actual,
+                       CASE WHEN pg.fk_profesor IS NOT NULL THEN 1 ELSE 0 END AS hay_g, pg.color AS color_g, pg.nombre_corto AS nombre_g, pg.imagen_sha1 AS sha1_g,
+                       CASE WHEN pm.fk_profesor IS NOT NULL THEN 1 ELSE 0 END AS hay_m, pm.color AS color_m, pm.nombre_corto AS nombre_m, pm.imagen_sha1 AS sha1_m
                 FROM clases c
                 JOIN materias m ON m.id_materia = c.materias_id_materia
                 JOIN grupos g ON g.idgrupos = c.grupos_idgrupos
@@ -125,7 +126,7 @@ namespace DigLab.conexion
                 ORDER BY c.idclases", conexion))
             {
                 comando.Parameters.AddWithValue("@Profesor", idProfesor);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -160,7 +161,7 @@ namespace DigLab.conexion
         /// que haya. Son como mucho 8 filas de 60 KB, muy por debajo del
         /// max_allowed_packet de 1 MB de MariaDB 5.5.
         /// </summary>
-        public static Dictionary<string, byte[]> Imagenes(MySqlConnection conexion, int idProfesor, ICollection<string> sha1)
+        public static Dictionary<string, byte[]> Imagenes(ConexionBd conexion, int idProfesor, ICollection<string> sha1)
         {
             Dictionary<string, byte[]> imagenes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             List<string> pedir = (sha1 ?? new string[0]).Select(Sha1Valido).Where(s => s != null)
@@ -175,7 +176,7 @@ namespace DigLab.conexion
                 // Los repetidos se quitan aqui: un GROUP BY con la columna BLOB
                 // fallaria con el ONLY_FULL_GROUP_BY de MySQL 8.
                 StringBuilder lista = new StringBuilder();
-                using (MySqlCommand comando = new MySqlCommand())
+                using (ComandoBd comando = new ComandoBd())
                 {
                     comando.Connection = conexion;
                     comando.Parameters.AddWithValue("@Profesor", idProfesor);
@@ -187,7 +188,7 @@ namespace DigLab.conexion
 
                     comando.CommandText = "SELECT imagen_sha1, imagen FROM personalizacion_clases "
                         + "WHERE fk_profesor = @Profesor AND imagen IS NOT NULL AND imagen_sha1 IN (" + lista + ")";
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
                         {
@@ -258,9 +259,9 @@ namespace DigLab.conexion
             int idProfesor;
             string antesColor = null;
             string antesNombre = null;
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
-                MySqlTransaction transaccion = conexion.BeginTransaction();
+                TransaccionBd transaccion = conexion.BeginTransaction();
                 try
                 {
                     if (!Esquema.PersonalizacionDeClases(conexion, transaccion))
@@ -270,12 +271,11 @@ namespace DigLab.conexion
                     }
 
                     // 1) Quien es y si la clase (esa materia con ese grupo) es suya.
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        SELECT u.idusuarios FROM usuarios u
+                    using (ComandoBd comando = new ComandoBd(@"
+                        SELECT TOP 1 u.idusuarios FROM usuarios u
                         WHERE u.numero_identificador = @Yo AND u.fk_tipo_usuario = 2
                           AND EXISTS (SELECT 1 FROM clases c WHERE c.usuarios_idusuarios = u.idusuarios
-                                      AND c.materias_id_materia = @Materia AND c.grupos_idgrupos = @Grupo)
-                        LIMIT 1", conexion, transaccion))
+                                      AND c.materias_id_materia = @Materia AND c.grupos_idgrupos = @Grupo)", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Yo", yo ?? "");
                         comando.Parameters.AddWithValue("@Materia", pedido.MateriaId);
@@ -292,14 +292,14 @@ namespace DigLab.conexion
 
                     // 2) De que fila sale hoy lo que se ve (la del grupo manda sobre la de la materia).
                     int? origen = null;
-                    using (MySqlCommand comando = new MySqlCommand(
-                        "SELECT fk_grupo, color, nombre_corto FROM personalizacion_clases "
-                        + "WHERE fk_profesor = @P AND fk_materia = @M AND fk_grupo IN (0, @Grupo) ORDER BY fk_grupo DESC LIMIT 1", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd(
+                        "SELECT TOP 1 fk_grupo, color, nombre_corto FROM personalizacion_clases "
+                        + "WHERE fk_profesor = @P AND fk_materia = @M AND fk_grupo IN (0, @Grupo) ORDER BY fk_grupo DESC", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@P", idProfesor);
                         comando.Parameters.AddWithValue("@M", pedido.MateriaId);
                         comando.Parameters.AddWithValue("@Grupo", pedido.GrupoId);
-                        using (MySqlDataReader lector = comando.ExecuteReader())
+                        using (LectorBd lector = comando.ExecuteReader())
                         {
                             if (lector.Read())
                             {
@@ -311,10 +311,13 @@ namespace DigLab.conexion
                     }
 
                     // 3) La fila de destino, con su color y su nombre.
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        INSERT INTO personalizacion_clases (fk_profesor, fk_materia, fk_grupo, color, nombre_corto, actualizado_en)
-                        VALUES (@P, @M, @Destino, @Color, @Nombre, NOW())
-                        ON DUPLICATE KEY UPDATE color = VALUES(color), nombre_corto = VALUES(nombre_corto), actualizado_en = VALUES(actualizado_en)",
+                    using (ComandoBd comando = new ComandoBd(@"
+                        MERGE personalizacion_clases WITH (HOLDLOCK) AS p
+                        USING (SELECT @P AS profesor, @M AS materia, @Destino AS grupo, @Color AS color, @Nombre AS nombre_corto, " + Bd.Ahora + @" AS en) AS n
+                           ON p.fk_profesor = n.profesor AND p.fk_materia = n.materia AND p.fk_grupo = n.grupo
+                        WHEN MATCHED THEN UPDATE SET color = n.color, nombre_corto = n.nombre_corto, actualizado_en = n.en
+                        WHEN NOT MATCHED THEN INSERT (fk_profesor, fk_materia, fk_grupo, color, nombre_corto, actualizado_en)
+                             VALUES (n.profesor, n.materia, n.grupo, n.color, n.nombre_corto, n.en);",
                         conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@P", idProfesor);
@@ -332,19 +335,19 @@ namespace DigLab.conexion
                             + "WHERE fk_profesor = @P AND fk_materia = @M AND fk_grupo = @Destino", idProfesor, pedido.MateriaId, destino, pedido.Bytes);
                         // El SHA1 lo calcula el servidor sobre lo guardado: sin cifrado
                         // en .NET (FIPS) y sin mandar la imagen dos veces.
-                        Ejecutar(conexion, transaccion, "UPDATE personalizacion_clases SET imagen_sha1 = SHA1(imagen) "
+                        Ejecutar(conexion, transaccion, "UPDATE personalizacion_clases SET imagen_sha1 = LOWER(CONVERT(CHAR(40), HASHBYTES('SHA1', imagen), 2)) "
                             + "WHERE fk_profesor = @P AND fk_materia = @M AND fk_grupo = @Destino", idProfesor, pedido.MateriaId, destino, null);
 
-                        // Con sql_mode vacio, lo que no cabe se corta sin error: se comprueba.
+                        // Que llego entera: se comprueba el largo y la huella (en MySQL con sql_mode vacio lo que no cabia se cortaba sin error).
                         long largo = -1;
                         string sha1 = null;
-                        using (MySqlCommand comando = new MySqlCommand("SELECT LENGTH(imagen) AS largo, imagen_sha1 FROM personalizacion_clases "
+                        using (ComandoBd comando = new ComandoBd("SELECT DATALENGTH(imagen) AS largo, imagen_sha1 FROM personalizacion_clases "
                             + "WHERE fk_profesor = @P AND fk_materia = @M AND fk_grupo = @Destino", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@P", idProfesor);
                             comando.Parameters.AddWithValue("@M", pedido.MateriaId);
                             comando.Parameters.AddWithValue("@Destino", destino);
-                            using (MySqlDataReader lector = comando.ExecuteReader())
+                            using (LectorBd lector = comando.ExecuteReader())
                             {
                                 if (lector.Read())
                                 {
@@ -373,10 +376,10 @@ namespace DigLab.conexion
                     {
                         // Igual, pero venia de otra fila: se copia en el servidor (el
                         // equipo no necesita tener los bytes).
-                        using (MySqlCommand comando = new MySqlCommand(@"
-                            UPDATE personalizacion_clases d
+                        using (ComandoBd comando = new ComandoBd(@"
+                            UPDATE d SET d.imagen = o.imagen, d.imagen_sha1 = o.imagen_sha1
+                            FROM personalizacion_clases d
                             JOIN personalizacion_clases o ON o.fk_profesor = d.fk_profesor AND o.fk_materia = d.fk_materia AND o.fk_grupo = @Origen
-                            SET d.imagen = o.imagen, d.imagen_sha1 = o.imagen_sha1
                             WHERE d.fk_profesor = @P AND d.fk_materia = @M AND d.fk_grupo = @Destino", conexion, transaccion))
                         {
                             comando.Parameters.AddWithValue("@Origen", origen.Value);
@@ -499,16 +502,16 @@ namespace DigLab.conexion
             return png || jpeg;
         }
 
-        private static void Ejecutar(MySqlConnection conexion, MySqlTransaction transaccion, string sql, int idProfesor, int idMateria, int destino, byte[] imagen)
+        private static void Ejecutar(ConexionBd conexion, TransaccionBd transaccion, string sql, int idProfesor, int idMateria, int destino, byte[] imagen)
         {
-            using (MySqlCommand comando = new MySqlCommand(sql, conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(sql, conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@P", idProfesor);
                 comando.Parameters.AddWithValue("@M", idMateria);
                 comando.Parameters.AddWithValue("@Destino", destino);
                 if (imagen != null)
                 {
-                    comando.Parameters.Add("@Imagen", MySqlDbType.MediumBlob).Value = imagen;
+                    comando.Parameters.Add("@Imagen", SqlDbType.VarBinary).Value = imagen;
                 }
 
                 comando.ExecuteNonQuery();

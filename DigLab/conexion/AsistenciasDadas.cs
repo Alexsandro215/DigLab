@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -105,7 +105,7 @@ namespace DigLab.conexion
         /// Cuantas asistencias dadas que cuentan (no anuladas) tiene cada una de esas
         /// sesiones. Vacio sin db/22.
         /// </summary>
-        internal static Dictionary<int, int> ContarPorSesion(MySqlConnection conexion, IEnumerable<int> sesiones)
+        internal static Dictionary<int, int> ContarPorSesion(ConexionBd conexion, IEnumerable<int> sesiones)
         {
             Dictionary<int, int> cuenta = new Dictionary<int, int>();
             List<int> lista = sesiones.Where(s => s > 0).Distinct().ToList();
@@ -114,10 +114,10 @@ namespace DigLab.conexion
                 return cuenta;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT fk_codigo_accesos, COUNT(*) FROM asistencias_dadas WHERE activa = 1 AND fk_codigo_accesos IN ("
                 + string.Join(",", lista.Select(s => s.ToString(CultureInfo.InvariantCulture))) + ") GROUP BY fk_codigo_accesos", conexion))
-            using (MySqlDataReader reader = comando.ExecuteReader())
+            using (LectorBd reader = comando.ExecuteReader())
             {
                 while (reader.Read())
                 {
@@ -131,7 +131,7 @@ namespace DigLab.conexion
         /// <summary>Lo mismo, con su propia conexion.</summary>
         public static Dictionary<int, int> ContarPorSesion(IEnumerable<int> sesiones)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return ContarPorSesion(conexion, sesiones);
             }
@@ -141,7 +141,7 @@ namespace DigLab.conexion
         /// Las que cuentan de cada sesion con fecha entre desde y hasta (para Faltas:
         /// entra por el indice de la fecha). Vacio sin db/22.
         /// </summary>
-        internal static Dictionary<int, int> ContarPorSesionEnFechas(MySqlConnection conexion, DateTime desde, DateTime hasta)
+        internal static Dictionary<int, int> ContarPorSesionEnFechas(ConexionBd conexion, DateTime desde, DateTime hasta)
         {
             Dictionary<int, int> cuenta = new Dictionary<int, int>();
             if (!Esquema.AsistenciaDada(conexion))
@@ -149,12 +149,12 @@ namespace DigLab.conexion
                 return cuenta;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT fk_codigo_accesos, COUNT(*) FROM asistencias_dadas WHERE activa = 1 AND fecha BETWEEN @Desde AND @Hasta GROUP BY fk_codigo_accesos", conexion))
             {
                 comando.Parameters.AddWithValue("@Desde", desde.Date);
                 comando.Parameters.AddWithValue("@Hasta", hasta.Date);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -170,7 +170,7 @@ namespace DigLab.conexion
         /// Las que cuentan de esa sesion, de la primera a la ultima, con la matricula y
         /// "Apellidos Nombre" del alumno (la Bitacora de la clase y su PDF). Vacio sin db/22.
         /// </summary>
-        internal static List<AsistenciaDada> DeLaSesion(MySqlConnection conexion, int idSesion)
+        internal static List<AsistenciaDada> DeLaSesion(ConexionBd conexion, int idSesion)
         {
             if (!Esquema.AsistenciaDada(conexion))
             {
@@ -192,7 +192,7 @@ namespace DigLab.conexion
         /// <summary>Lo mismo, con su propia conexion.</summary>
         public static List<AsistenciaDada> DeLaSesion(int idSesion)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return DeLaSesion(conexion, idSesion);
             }
@@ -203,7 +203,7 @@ namespace DigLab.conexion
         /// sus datos), de la mas reciente a la mas antigua, con las horas, el
         /// laboratorio, la materia, el grupo y el profesor de su sesion. Vacio sin db/22.
         /// </summary>
-        internal static List<AsistenciaDada> DelEstudiante(MySqlConnection conexion, int idAlumno)
+        internal static List<AsistenciaDada> DelEstudiante(ConexionBd conexion, int idAlumno)
         {
             if (!Esquema.AsistenciaDada(conexion))
             {
@@ -230,27 +230,26 @@ namespace DigLab.conexion
         /// <summary>Lo mismo, con su propia conexion.</summary>
         public static List<AsistenciaDada> DelEstudiante(int idAlumno)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return DelEstudiante(conexion, idAlumno);
             }
         }
 
-        // Las columnas de una asistencia dada y de su sesion (alias d y ca). activa con IF:
-        // un TINYINT(1) llega como bool (TreatTinyAsBoolean); las horas con TIME(): en la
-        // escuela hora_salida es texto.
+        // Las columnas de una asistencia dada y de su sesion (alias d y ca). activa como 0/1;
+        // las horas como TIME (en la base de MySQL de la escuela hora_salida era texto).
         private const string Columnas = @"d.idasistencias_dadas, d.fk_clase, d.fecha, d.fk_alumno, d.fk_codigo_accesos, d.fk_profesor,
                        d.dada_en, d.motivo, d.numero_computadora, d.comentario, d.dada_desde,
-                       IF(d.activa = 1, 1, 0) AS activa, d.anulada_en, d.anulada_por,
-                       TIME(ca.hora_entrada) AS entrada, TIME(ca.hora_salida) AS salida, ca.laboratorios_idlaboratorios AS lab";
+                       CASE WHEN d.activa = 1 THEN 1 ELSE 0 END AS activa, d.anulada_en, d.anulada_por,
+                       CAST(ca.hora_entrada AS TIME(0)) AS entrada, CAST(ca.hora_salida AS TIME(0)) AS salida, ca.laboratorios_idlaboratorios AS lab";
 
-        private static List<AsistenciaDada> Leer(MySqlConnection conexion, string consulta, int id)
+        private static List<AsistenciaDada> Leer(ConexionBd conexion, string consulta, int id)
         {
             List<AsistenciaDada> lista = new List<AsistenciaDada>();
-            using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+            using (ComandoBd comando = new ComandoBd(consulta, conexion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -274,7 +273,7 @@ namespace DigLab.conexion
             return lista;
         }
 
-        private static string Texto(MySqlDataReader reader, string columna)
+        private static string Texto(LectorBd reader, string columna)
         {
             int i = reader.GetOrdinal(columna);
             return reader.IsDBNull(i) ? null : Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture);

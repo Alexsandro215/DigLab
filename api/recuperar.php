@@ -87,9 +87,9 @@ responder(400, false, 'El servicio de recuperación no reconoce lo que pidió es
 function buscar_usuario($matricula)
 {
     $activo = tiene_bajas() ? ' AND activo = 1' : '';
-    return fila('SELECT idusuarios, nombre, correo FROM usuarios
+    return fila('SELECT TOP 1 idusuarios, nombre, correo FROM usuarios
                  WHERE numero_identificador = ? AND fk_tipo_usuario IN (1, 2, 4)' . $activo . '
-                 ORDER BY idusuarios LIMIT 1', array($matricula));
+                 ORDER BY idusuarios', array($matricula));
 }
 
 /**
@@ -120,7 +120,7 @@ function probar()
         try {
             ejecutar('SELECT activo FROM usuarios WHERE 1 = 0');
         } catch (PDOException $e) {
-            if (codigo_mysql($e) !== 1054) {
+            if (codigo_bd($e) !== 207) {
                 throw $e;
             }
         }
@@ -192,7 +192,7 @@ function equipo_cliente()
 function limitar_fallidas()
 {
     $fallidas = (int)valor("SELECT COUNT(*) FROM recuperacion_contrasena
-        WHERE ip = ? AND codigo_hash IS NULL AND matricula <> '(prueba)' AND creado_en > NOW() - INTERVAL 1 HOUR", array(ip_cliente()));
+        WHERE ip = ? AND codigo_hash IS NULL AND matricula <> '(prueba)' AND creado_en > DATEADD(HOUR, -1, " . AHORA . ")", array(ip_cliente()));
     if ($fallidas >= limite('fallidas_por_ip_hora', 200)) {
         responder(429, false, 'Se escribieron demasiadas matrículas equivocadas desde esta red en la última hora. Revisa la tuya y espera un rato.');
     }
@@ -202,7 +202,7 @@ function limitar_fallidas()
 function limitar_pruebas()
 {
     $pruebas = (int)valor("SELECT COUNT(*) FROM recuperacion_contrasena
-        WHERE ip = ? AND matricula = '(prueba)' AND creado_en > NOW() - INTERVAL 1 HOUR", array(ip_cliente()));
+        WHERE ip = ? AND matricula = '(prueba)' AND creado_en > DATEADD(HOUR, -1, " . AHORA . ")", array(ip_cliente()));
     if ($pruebas >= 30) {
         responder(429, false, 'Se probó demasiadas veces en la última hora. Espera un rato.');
     }
@@ -218,17 +218,18 @@ function limitar_pruebas()
  */
 function comprobar_cupos($id, $correo)
 {
+    $haceUnaHora = 'DATEADD(HOUR, -1, ' . AHORA . ')';
     $porCuenta = (int)valor('SELECT COUNT(*) FROM recuperacion_contrasena
-        WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND creado_en > NOW() - INTERVAL 1 HOUR', array($id));
+        WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND creado_en > ' . $haceUnaHora, array($id));
     $equipo = equipo_cliente();
     $porEquipo = $equipo === '' ? 0 : (int)valor('SELECT COUNT(*) FROM recuperacion_contrasena
-        WHERE equipo = ? AND codigo_hash IS NOT NULL AND creado_en > NOW() - INTERVAL 1 HOUR', array($equipo));
+        WHERE equipo = ? AND codigo_hash IS NOT NULL AND creado_en > ' . $haceUnaHora, array($equipo));
     $porIp = (int)valor('SELECT COUNT(*) FROM recuperacion_contrasena
-        WHERE ip = ? AND codigo_hash IS NOT NULL AND creado_en > NOW() - INTERVAL 1 HOUR', array(ip_cliente()));
+        WHERE ip = ? AND codigo_hash IS NOT NULL AND creado_en > ' . $haceUnaHora, array(ip_cliente()));
     $enLaHora = (int)valor('SELECT COUNT(*) FROM recuperacion_contrasena
-        WHERE codigo_hash IS NOT NULL AND creado_en > NOW() - INTERVAL 1 HOUR');
+        WHERE codigo_hash IS NOT NULL AND creado_en > ' . $haceUnaHora);
     $enElDia = (int)valor('SELECT COUNT(*) FROM recuperacion_contrasena
-        WHERE codigo_hash IS NOT NULL AND creado_en > NOW() - INTERVAL 1 DAY');
+        WHERE codigo_hash IS NOT NULL AND creado_en > DATEADD(DAY, -1, ' . AHORA . ')');
 
     if ($porCuenta >= limite('solicitudes_por_usuario_hora', 3)) {
         $motivo = 'cuenta';
@@ -244,7 +245,7 @@ function comprobar_cupos($id, $correo)
     }
 
     $vivo = (int)valor('SELECT COUNT(*) FROM recuperacion_contrasena
-        WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND usado_en IS NULL AND expira_en > NOW()', array($id)) > 0;
+        WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND usado_en IS NULL AND expira_en > ' . AHORA, array($id)) > 0;
     if ($vivo) {
         responder(429, false, ($motivo === 'cuenta'
                 ? 'Ya te enviamos ' . $porCuenta . ' códigos en la última hora a ' . ocultar_correo($correo) . '.'
@@ -255,8 +256,8 @@ function comprobar_cupos($id, $correo)
 
     if ($motivo === 'cuenta') {
         // Hacia arriba: el cupo se libera en el segundo exacto, no al empezar ese minuto.
-        $cuando = valor("SELECT DATE_FORMAT(MIN(creado_en) + INTERVAL 1 HOUR + INTERVAL 59 SECOND, '%H:%i') FROM recuperacion_contrasena
-            WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND creado_en > NOW() - INTERVAL 1 HOUR", array($id));
+        $cuando = valor("SELECT CONVERT(CHAR(5), DATEADD(SECOND, 3659, MIN(creado_en)), 108) FROM recuperacion_contrasena
+            WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND creado_en > DATEADD(HOUR, -1, " . AHORA . ")", array($id));
         responder(429, false, 'Ya te enviamos ' . $porCuenta . ' códigos en la última hora y ya no vale ninguno. '
             . 'Podrás pedir otro a las ' . $cuando . ', o pide a la administración de DigLab que te ponga una contraseña nueva.');
     }
@@ -281,21 +282,24 @@ function comprobar_cupos($id, $correo)
  */
 function tomar_candado()
 {
-    if ((int)valor("SELECT GET_LOCK('diglab_recuperar', 3)") !== 1) {
+    // Un candado de SQL Server de esta conexion (sp_getapplock), que no pide permisos.
+    $resultado = valor("DECLARE @r INT; EXEC @r = sp_getapplock @Resource = 'diglab_recuperar', @LockMode = 'Exclusive', "
+        . "@LockOwner = 'Session', @LockTimeout = 3000; SELECT CASE WHEN @r >= 0 THEN 1 ELSE 0 END");
+    if ((int)$resultado !== 1) {
         responder(503, false, 'El servicio de recuperación está ocupado. Inténtalo en unos segundos.');
     }
 }
 
 function soltar_candado()
 {
-    valor("SELECT RELEASE_LOCK('diglab_recuperar')");
+    ejecutar("EXEC sp_releaseapplock @Resource = 'diglab_recuperar', @LockOwner = 'Session'");
 }
 
 /** Deja constancia de una peticion sin codigo (para los limites). */
 function anotar_sin_codigo($idUsuario, $matricula)
 {
     ejecutar('INSERT INTO recuperacion_contrasena (usuario_id, matricula, codigo_hash, creado_en, expira_en, ip, equipo)
-              VALUES (?, ?, NULL, NOW(), NOW(), ?, ?)', array($idUsuario, $matricula, ip_cliente(), equipo_cliente()));
+              VALUES (?, ?, NULL, ' . AHORA . ', ' . AHORA . ', ?, ?)', array($idUsuario, $matricula, ip_cliente(), equipo_cliente()));
 }
 
 /**
@@ -312,10 +316,10 @@ function borrar_antiguas()
     bd();
     try {
         // Por el indice de creado_en, y sin LIMIT: borra lo mismo en una replica.
-        ejecutar('DELETE FROM recuperacion_contrasena WHERE creado_en < NOW() - INTERVAL ' . (int)DIAS_SOLICITUDES . ' DAY');
+        ejecutar('DELETE FROM recuperacion_contrasena WHERE creado_en < DATEADD(DAY, -' . (int)DIAS_SOLICITUDES . ', ' . AHORA . ')');
     } catch (PDOException $e) {
         error_log('DigLab API: no se pudieron borrar las solicitudes de mas de ' . DIAS_SOLICITUDES . ' dias: ' . $e->getMessage());
-        return codigo_mysql($e) !== 1142;
+        return codigo_bd($e) !== 229;
     }
 
     return true;
@@ -324,12 +328,9 @@ function borrar_antiguas()
 /** Lo que root tiene que ejecutar para que la cuenta de la API pueda borrarlas (Probar). */
 function orden_para_borrar()
 {
-    // CURRENT_USER() es la cuenta que tiene los permisos, como "digbit_api@%".
-    $yo = (string)valor('SELECT CURRENT_USER()');
-    $arroba = strrpos($yo, '@');
-    $cuenta = $arroba === false ? "'" . $yo . "'"
-        : "'" . substr($yo, 0, $arroba) . "'@'" . substr($yo, $arroba + 1) . "'";
-    return 'GRANT DELETE ON ' . cfg()['bd_nombre'] . '.recuperacion_contrasena TO ' . $cuenta . ';';
+    // Lo da el rol de la API (db/sqlserver/02_seguridad.sql); a quien entra sin el, a su usuario.
+    $yo = (string)valor('SELECT USER_NAME()');
+    return 'GRANT DELETE ON dbo.recuperacion_contrasena TO rol_diglab_api; ALTER ROLE rol_diglab_api ADD MEMBER [' . $yo . '];';
 }
 
 function solicitar($matricula)
@@ -363,10 +364,11 @@ function solicitar($matricula)
     $minutos = (int)$c['minutos_codigo'];
     // El codigo queda atado a la cuenta (HMAC con su id) y al correo al que sale:
     // si ese correo cambia, deja de valer (confirmar).
-    ejecutar('INSERT INTO recuperacion_contrasena (usuario_id, matricula, codigo_hash, correo_hash, creado_en, expira_en, ip, equipo)
-              VALUES (?, ?, ?, ?, NOW(), NOW() + INTERVAL ' . $minutos . ' MINUTE, ?, ?)',
+    // El id con OUTPUT: lastInsertId no da lo mismo con todos los controladores de SQL Server.
+    $idCodigo = (int)valor('INSERT INTO recuperacion_contrasena (usuario_id, matricula, codigo_hash, correo_hash, creado_en, expira_en, ip, equipo)
+              OUTPUT INSERTED.idrecuperacion
+              VALUES (?, ?, ?, ?, ' . AHORA . ', DATEADD(MINUTE, ' . $minutos . ', ' . AHORA . '), ?, ?)',
         array($id, $matricula, hash_codigo($id, $codigo), hash_correo($correo), ip_cliente(), equipo_cliente()));
-    $idCodigo = (int)bd()->lastInsertId();
     soltar_candado();
 
     // Sin nombre en "To": el nombre lo escribe cualquiera (Crear cuenta) y el
@@ -377,7 +379,7 @@ function solicitar($matricula)
     } catch (Throwable $e) {
         // Sin correo, ese codigo no le sirve a nadie (ni cuenta para su limite),
         // y el del correo anterior, si lo hay, sigue valiendo.
-        ejecutar('UPDATE recuperacion_contrasena SET usado_en = NOW(), codigo_hash = NULL WHERE idrecuperacion = ?', array($idCodigo));
+        ejecutar('UPDATE recuperacion_contrasena SET usado_en = ' . AHORA . ', codigo_hash = NULL WHERE idrecuperacion = ?', array($idCodigo));
         error_log('DigLab API: no se pudo enviar el codigo a ' . ocultar_correo($correo) . ': ' . $e->getMessage());
         responder(502, false, 'No se pudo enviar el correo con tu código. Inténtalo en unos minutos; si sigue, avisa a la persona '
             . 'responsable del laboratorio.');
@@ -385,7 +387,7 @@ function solicitar($matricula)
 
     // El nuevo ya salio: anula los ANTERIORES (no uno posterior que se haya
     // pedido mientras este se enviaba). Vale el del ultimo correo.
-    ejecutar('UPDATE recuperacion_contrasena SET usado_en = NOW()
+    ejecutar('UPDATE recuperacion_contrasena SET usado_en = ' . AHORA . '
               WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND usado_en IS NULL AND idrecuperacion < ?', array($id, $idCodigo));
 
     responder(200, true, 'Te enviamos un código a ' . ocultar_correo($correo) . '. Vale ' . $minutos . ' minutos.',
@@ -427,10 +429,11 @@ function confirmar($matricula, $codigo, $contrasena)
     try {
         // El ultimo codigo sin usar; bloqueado para que dos intentos a la vez no
         // se salten el limite de intentos.
-        $fila = fila('SELECT idrecuperacion, codigo_hash, correo_hash, intentos, expira_en < NOW() AS caducado
-                      FROM recuperacion_contrasena
+        $fila = fila('SELECT TOP 1 idrecuperacion, codigo_hash, correo_hash, intentos,
+                             CASE WHEN expira_en < ' . AHORA . ' THEN 1 ELSE 0 END AS caducado
+                      FROM recuperacion_contrasena WITH (UPDLOCK, HOLDLOCK)
                       WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND usado_en IS NULL
-                      ORDER BY idrecuperacion DESC LIMIT 1 FOR UPDATE', array($id));
+                      ORDER BY idrecuperacion DESC', array($id));
         if ($fila === null) {
             $pdo->commit();
             responder(400, false, 'No tienes ningún código pendiente. Pide uno nuevo.');
@@ -438,7 +441,7 @@ function confirmar($matricula, $codigo, $contrasena)
 
         $idCodigo = (int)$fila['idrecuperacion'];
         if ((int)$fila['caducado'] === 1) {
-            ejecutar('UPDATE recuperacion_contrasena SET usado_en = NOW() WHERE idrecuperacion = ?', array($idCodigo));
+            ejecutar('UPDATE recuperacion_contrasena SET usado_en = ' . AHORA . ' WHERE idrecuperacion = ?', array($idCodigo));
             $pdo->commit();
             responder(400, false, 'Ese código ya caducó. Pide uno nuevo.');
         }
@@ -446,7 +449,7 @@ function confirmar($matricula, $codigo, $contrasena)
         // Salio hacia un correo que la cuenta ya no tiene (lo corrigieron en Editar
         // o en Mi perfil): quien lo recibio alli no debe poder usarlo.
         if ($fila['correo_hash'] !== null && !hash_equals((string)$fila['correo_hash'], hash_correo((string)$usuario['correo']))) {
-            ejecutar('UPDATE recuperacion_contrasena SET usado_en = NOW() WHERE idrecuperacion = ?', array($idCodigo));
+            ejecutar('UPDATE recuperacion_contrasena SET usado_en = ' . AHORA . ' WHERE idrecuperacion = ?', array($idCodigo));
             $pdo->commit();
             responder(400, false, 'Ese código ya no vale: el correo de tu cuenta cambió después de pedirlo. Pide uno nuevo.');
         }
@@ -454,7 +457,7 @@ function confirmar($matricula, $codigo, $contrasena)
         $maximo = (int)$c['intentos_por_codigo'];
         if (!hash_equals((string)$fila['codigo_hash'], hash_codigo($id, $codigo))) {
             $intentos = (int)$fila['intentos'] + 1;
-            ejecutar('UPDATE recuperacion_contrasena SET intentos = ?' . ($intentos >= $maximo ? ', usado_en = NOW()' : '')
+            ejecutar('UPDATE recuperacion_contrasena SET intentos = ?' . ($intentos >= $maximo ? ', usado_en = ' . AHORA : '')
                 . ' WHERE idrecuperacion = ?', array($intentos, $idCodigo));
             $pdo->commit();
             responder(400, false, $intentos >= $maximo
@@ -470,7 +473,7 @@ function confirmar($matricula, $codigo, $contrasena)
             responder(400, false, 'Ese código no es válido. Pide uno nuevo.');
         }
 
-        ejecutar('UPDATE recuperacion_contrasena SET usado_en = NOW()
+        ejecutar('UPDATE recuperacion_contrasena SET usado_en = ' . AHORA . '
                   WHERE usuario_id = ? AND codigo_hash IS NOT NULL AND usado_en IS NULL', array($id));
         $pdo->commit();
     } catch (Throwable $e) {

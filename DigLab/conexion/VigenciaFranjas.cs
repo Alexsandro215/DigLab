@@ -1,5 +1,5 @@
 using System;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -47,7 +47,7 @@ namespace DigLab.conexion
         public static string Desde(bool conVigencia, string h = "h", string c = "c")
         {
             return conVigencia
-                ? "GREATEST(" + c + ".vigente_desde, COALESCE(" + h + ".vigente_desde, " + c + ".vigente_desde))"
+                ? Bd.Mayor(c + ".vigente_desde", "COALESCE(" + h + ".vigente_desde, " + c + ".vigente_desde)")
                 : c + ".vigente_desde";
         }
 
@@ -55,7 +55,7 @@ namespace DigLab.conexion
         public static string Hasta(bool conVigencia, string h = "h", string c = "c")
         {
             return conVigencia
-                ? "LEAST(" + c + ".vigente_hasta, COALESCE(" + h + ".vigente_hasta, " + c + ".vigente_hasta))"
+                ? Bd.Menor(c + ".vigente_hasta", "COALESCE(" + h + ".vigente_hasta, " + c + ".vigente_hasta)")
                 : c + ".vigente_hasta";
         }
 
@@ -83,7 +83,7 @@ namespace DigLab.conexion
         /// </summary>
         public static string DiaDeSesion(string s = "s")
         {
-            return "COALESCE(" + s + ".fecha, DATE(" + s + ".hora_registro))";
+            return "COALESCE(" + s + ".fecha, CAST(" + s + ".hora_registro AS DATE))";
         }
 
         /// <summary>
@@ -109,14 +109,14 @@ namespace DigLab.conexion
         /// SesionDeLaClase y DiaDeSesion). Para las guardas: con sesiones no se
         /// desactiva ni se borra, y su vigencia no puede dejarlas fuera.
         /// </summary>
-        public static SesionesDeClase Sesiones(MySqlConnection conexion, int idClase, MySqlTransaction transaccion = null)
+        public static SesionesDeClase Sesiones(ConexionBd conexion, int idClase, TransaccionBd transaccion = null)
         {
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT COUNT(*), MIN(" + DiaDeSesion() + "), MAX(" + DiaDeSesion() + ") FROM clases c JOIN codigos_accesos s ON " + SesionDeLaClase()
                 + " WHERE c.idclases = @Clase", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Clase", idClase);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     SesionesDeClase resultado = new SesionesDeClase();
                     if (lector.Read())
@@ -152,7 +152,7 @@ namespace DigLab.conexion
         /// reescribe las semanas pasadas. Ya no hay casilla en Ajustes; solo un '0'
         /// escrito a mano en configuracion lo apaga (las pruebas lo usan).
         /// </remarks>
-        public static bool ConFecha(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static bool ConFecha(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             if (!Esquema.VigenciaDeFranjas(conexion, transaccion))
             {
@@ -164,7 +164,7 @@ namespace DigLab.conexion
                 return true;
             }
 
-            using (MySqlCommand comando = new MySqlCommand("SELECT valor FROM configuracion WHERE clave = @Clave", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("SELECT valor FROM configuracion WHERE clave = @Clave", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Clave", ClaveConFecha);
                 object valor = comando.ExecuteScalar();

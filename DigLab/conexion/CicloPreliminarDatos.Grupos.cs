@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -103,8 +103,8 @@ namespace DigLab.conexion
         /// tambien tienen horas en laboratorios de otro grupo, y los laboratorios de la plantilla
         /// que no son del grupo. Las dos cosas no dejan aplicar (RevisionAplicacion). Solo lee.
         /// </summary>
-        private static void LeerLoDeOtrosGrupos(MySqlConnection conexion, MySqlTransaction transaccion, int idCiclo, string lasQueTerminan,
-            Action<MySqlCommand> conFechas, DatosDeAplicacion datos)
+        private static void LeerLoDeOtrosGrupos(ConexionBd conexion, TransaccionBd transaccion, int idCiclo, string lasQueTerminan,
+            Action<ComandoBd> conFechas, DatosDeAplicacion datos)
         {
             string labs = AlcanceDeSesion.LaboratoriosSql;
             if (labs == null)
@@ -113,11 +113,12 @@ namespace DigLab.conexion
             }
 
             datos.DelGrupo = AlcanceDeSesion.NombreGrupo.Length > 0 ? AlcanceDeSesion.NombreGrupo : "los laboratorios sin grupo";
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT m.nombre_materia, g.nombre_grupo, u.nombre AS p_nombre, u.apellido_paterno AS p_paterno,
-                       (SELECT GROUP_CONCAT(DISTINCT l.nombre_laboratorio ORDER BY l.nombre_laboratorio SEPARATOR ', ')
-                          FROM horarios ho INNER JOIN laboratorios l ON l.idlaboratorios = ho.laboratorios_idlaboratorios
-                         WHERE ho.clases_idclases = c.idclases AND ho.laboratorios_idlaboratorios NOT IN (" + labs + @")) AS fuera
+                       (SELECT STRING_AGG(d.nombre, ', ') WITHIN GROUP (ORDER BY d.nombre)
+                          FROM (SELECT DISTINCT CAST(l.nombre_laboratorio AS NVARCHAR(MAX)) AS nombre
+                                  FROM horarios ho INNER JOIN laboratorios l ON l.idlaboratorios = ho.laboratorios_idlaboratorios
+                                 WHERE ho.clases_idclases = c.idclases AND ho.laboratorios_idlaboratorios NOT IN (" + labs + @")) d) AS fuera
                 FROM clases c
                 INNER JOIN materias m ON m.id_materia = c.materias_id_materia
                 INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
@@ -127,7 +128,7 @@ namespace DigLab.conexion
                 ORDER BY m.nombre_materia, g.nombre_grupo", conexion, transaccion))
             {
                 conFechas(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -138,7 +139,7 @@ namespace DigLab.conexion
                 }
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT DISTINCT l.nombre_laboratorio
                 FROM ciclo_franjas f
                 INNER JOIN ciclo_cargas cc ON cc.idcarga = f.idcarga
@@ -147,7 +148,7 @@ namespace DigLab.conexion
                 ORDER BY l.nombre_laboratorio", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {

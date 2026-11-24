@@ -3609,7 +3609,7 @@ namespace DigLab
         /// <summary>VigenciaFranjas.ConFecha en una conexion nueva (lanza si no se puede leer).</summary>
         private static bool LeerCambiosConFecha()
         {
-            using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return VigenciaFranjas.ConFecha(conexion);
             }

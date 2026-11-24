@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -28,9 +28,9 @@ namespace DigLab.conexion
         public int CrearGrupo(string nombre, int idCarrera)
         {
             Permisos.Exigir("Crear un grupo");
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
-                using (MySqlCommand existe = new MySqlCommand(
+                using (ComandoBd existe = new ComandoBd(
                     "SELECT COUNT(*) FROM grupos WHERE nombre_grupo = @Nombre AND Carrera_id = @Carrera", conexion))
                 {
                     existe.Parameters.AddWithValue("@Nombre", nombre);
@@ -41,8 +41,8 @@ namespace DigLab.conexion
                     }
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(
-                    "INSERT INTO grupos (nombre_grupo, Carrera_id) VALUES (@Nombre, @Carrera); SELECT LAST_INSERT_ID();", conexion))
+                using (ComandoBd comando = new ComandoBd(
+                    "INSERT INTO grupos (nombre_grupo, Carrera_id) VALUES (@Nombre, @Carrera); SELECT CAST(SCOPE_IDENTITY() AS INT);", conexion))
                 {
                     comando.Parameters.AddWithValue("@Nombre", nombre);
                     comando.Parameters.AddWithValue("@Carrera", idCarrera);
@@ -53,18 +53,18 @@ namespace DigLab.conexion
             }
         }
 
-        private List<OpcionCombo> LeerOpciones(string consulta, Action<MySqlCommand> parametros)
+        private List<OpcionCombo> LeerOpciones(string consulta, Action<ComandoBd> parametros)
         {
             List<OpcionCombo> lista = new List<OpcionCombo>();
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(consulta, conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(consulta, conexion))
             {
                 if (parametros != null)
                 {
                     parametros(comando);
                 }
 
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {

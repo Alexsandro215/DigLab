@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -63,14 +63,14 @@ namespace DigLab.conexion
         /// </summary>
         public static Dictionary<string, string> Leer(params string[] claves)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return Leer(conexion, null, claves);
             }
         }
 
         /// <summary>Leer en una conexion (y transaccion) que ya se tiene.</summary>
-        internal static Dictionary<string, string> Leer(MySqlConnection conexion, MySqlTransaction transaccion, params string[] claves)
+        internal static Dictionary<string, string> Leer(ConexionBd conexion, TransaccionBd transaccion, params string[] claves)
         {
             if (!Esquema.Ajustes(conexion, transaccion))
             {
@@ -95,7 +95,7 @@ namespace DigLab.conexion
             }
 
             Dictionary<string, string> leidos = new Dictionary<string, string>(StringComparer.Ordinal);
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT clave, valor FROM configuracion WHERE clave IN ("
                 + string.Join(", ", buscadas.Select((c, i) => "@C" + i)) + ")", conexion, transaccion))
             {
@@ -104,7 +104,7 @@ namespace DigLab.conexion
                     comando.Parameters.AddWithValue("@C" + i, buscadas[i]);
                 }
 
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -155,8 +155,8 @@ namespace DigLab.conexion
                 }
             }
 
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 if (!Esquema.Ajustes(conexion, transaccion))
                 {
@@ -178,15 +178,15 @@ namespace DigLab.conexion
         }
 
         /// <summary>Un ajuste, en la transaccion de quien llama (que ya comprobo el permiso y que hay tabla).</summary>
-        internal static void GuardarEn(MySqlConnection conexion, MySqlTransaction transaccion, string claveDelAjuste, string valor)
+        internal static void GuardarEn(ConexionBd conexion, TransaccionBd transaccion, string claveDelAjuste, string valor)
         {
             List<string> trozos = Partir((valor ?? "").Trim());
             for (int trozo = 1; trozo <= TrozosMaximos; trozo++)
             {
                 string clave = trozo == 1 ? claveDelAjuste : Trozo(claveDelAjuste, trozo);
                 bool queda = trozo <= trozos.Count;
-                using (MySqlCommand comando = new MySqlCommand(queda
-                    ? "INSERT INTO configuracion (clave, valor) VALUES (@Clave, @Valor) ON DUPLICATE KEY UPDATE valor = VALUES(valor)"
+                using (ComandoBd comando = new ComandoBd(queda
+                    ? Bd.GuardarConfiguracion
                     : "DELETE FROM configuracion WHERE clave = @Clave",
                     conexion, transaccion))
                 {

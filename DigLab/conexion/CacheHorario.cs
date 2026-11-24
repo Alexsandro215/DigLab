@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Xml.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -244,12 +244,12 @@ namespace DigLab.conexion
             CacheHorario cache = new CacheHorario { LaboratorioId = idLaboratorio };
             DateTime localAntes = DateTime.Now;
 
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
-                using (MySqlCommand comando = new MySqlCommand("SELECT NOW(), (SELECT nombre_laboratorio FROM laboratorios WHERE idlaboratorios = @Lab)", conexion))
+                using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + ", (SELECT nombre_laboratorio FROM laboratorios WHERE idlaboratorios = @Lab)", conexion))
                 {
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         if (!reader.Read() || reader.IsDBNull(1))
                         {
@@ -279,7 +279,7 @@ namespace DigLab.conexion
                     }
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT c.idclases, c.codigo, c.vigente_desde, c.vigente_hasta, c.usuarios_idusuarios,
                            CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor,
                            c.grupos_idgrupos, g.nombre_grupo, c.materias_id_materia, m.nombre_materia
@@ -288,7 +288,7 @@ namespace DigLab.conexion
                     INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
                     INNER JOIN materias m ON m.id_materia = c.materias_id_materia
                     WHERE c.activa = 1" + (Esquema.TieneBajas(conexion) ? " AND u.activo = 1" : ""), conexion))
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -312,14 +312,14 @@ namespace DigLab.conexion
                 // se usa de hoy en adelante, y una franja terminada hace tiempo solo
                 // ocuparia sitio (cambiada cada semestre, la historia crece).
                 bool conVigencia = Esquema.VigenciaDeFranjas(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT h.idhorarios, h.clases_idclases, h.dia_semana, h.hora_inicio, h.hora_fin, " + VigenciaFranjas.Columnas(conVigencia) + @"
                     FROM horarios h INNER JOIN clases c ON c.idclases = h.clases_idclases
                     WHERE h.laboratorios_idlaboratorios = @Lab AND c.activa = 1
-                      AND " + VigenciaFranjas.Hasta(conVigencia) + " >= CURDATE() - INTERVAL 1 DAY", conexion))
+                      AND " + VigenciaFranjas.Hasta(conVigencia) + " >= DATEADD(DAY, -1, " + Bd.Hoy + ")", conexion))
                 {
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -337,16 +337,16 @@ namespace DigLab.conexion
                     }
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT x.idhorario_excepciones, x.tipo, x.fecha, x.horarios_idhorarios, x.clases_idclases, x.hora_inicio, x.hora_fin, x.motivo
                     FROM horario_excepciones x
                     LEFT JOIN horarios h ON h.idhorarios = x.horarios_idhorarios
-                    WHERE x.fecha BETWEEN CURDATE() - INTERVAL 1 DAY AND CURDATE() + INTERVAL @Dias DAY
+                    WHERE x.fecha BETWEEN DATEADD(DAY, -1, " + Bd.Hoy + @") AND DATEADD(DAY, @Dias, " + Bd.Hoy + @")
                       AND COALESCE(x.laboratorios_idlaboratorios, h.laboratorios_idlaboratorios) = @Lab", conexion))
                 {
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio);
                     comando.Parameters.AddWithValue("@Dias", DiasHaciaAdelante);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -375,12 +375,12 @@ namespace DigLab.conexion
                 // Las suspensiones que valen en el laboratorio de este equipo (db/31: las de toda la
                 // escuela y las del grupo de su laboratorio).
                 bool suspensionesPorGrupo = Esquema.Suspensiones(conexion) && Esquema.SuspensionesPorGrupo(conexion) && Esquema.Grupos(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT u.idusuarios, u.numero_identificador
                     FROM usuarios u
                     WHERE u.fk_tipo_usuario = 1" + (Esquema.TieneBajas(conexion) ? " AND u.activo = 1" : "")
                     + (Esquema.Suspensiones(conexion) ? " AND NOT " + SuspensionesDatos.CondicionSuspendidoEnEsteEquipo(suspensionesPorGrupo) : ""), conexion))
-                using (MySqlDataReader reader = SuspensionesDatos.LeerConLaboratorio(comando))
+                using (LectorBd reader = SuspensionesDatos.LeerConLaboratorio(comando))
                 {
                     while (reader.Read())
                     {

@@ -72,7 +72,9 @@ if ((-not $Servidor -or -not $Base -or -not $Usuario) -and (Test-Path $config)) 
         if ($Puerto -le 0 -and $partes['port']) { $Puerto = [int]$partes['port'] }
     }
 }
-if ($Puerto -le 0) { $Puerto = 3306 }
+# SQL Server: el puerto va pegado al servidor ("servidor,1433") en la cadena de DigLab.
+if ($Servidor -and $Servidor.Contains(',')) { $partesServidor = $Servidor.Split(','); $Servidor = $partesServidor[0].Trim(); if ($Puerto -le 0) { $Puerto = [int]$partesServidor[1] } }
+if ($Puerto -le 0) { $Puerto = 1433 }
 foreach ($par in @(@('Servidor', $Servidor, 'SERVIDOR'), @('Base', $Base, 'NOMBRE_BD'), @('Usuario', $Usuario, 'USUARIO'))) {
     if (-not $par[1] -or $par[1] -eq $par[2]) {
         throw "Falta -$($par[0]) (y $config no lo tiene: es la plantilla o no existe)."

@@ -5,7 +5,7 @@ using System.Linq;
 using System.Windows.Forms;
 using DigLab.conexion;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 using DrawingFont = System.Drawing.Font;
 
 namespace DigLab
@@ -488,7 +488,7 @@ namespace DigLab
             {
                 lblError.Text = ex.Message;
             }
-            catch (MySqlException ex) when (ex.Number == 1142 || ex.Number == 1143)
+            catch (SqlException ex) when (ErroresBd.SinPermiso(ex))
             {
                 Log.Error("Cambiar el modo de acceso: sin permiso", ex);
                 lblError.Text = "Este equipo no puede cambiarlo (su cuenta de MySQL no puede modificar laboratorios). Hazlo desde el equipo de la administración.";
@@ -628,7 +628,7 @@ namespace DigLab
             {
                 lblError.Text = ex.Message;
             }
-            catch (MySqlException ex) when (ex.Number == 1142 || ex.Number == 1143)
+            catch (SqlException ex) when (ErroresBd.SinPermiso(ex))
             {
                 Log.Error("Cambiar el modo de acceso: sin permiso", ex);
                 lblError.Text = "Este equipo no puede cambiarlo (su cuenta de MySQL no puede modificar laboratorios). Hazlo desde el equipo de la administración.";

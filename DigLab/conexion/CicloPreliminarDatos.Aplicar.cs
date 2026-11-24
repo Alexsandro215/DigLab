@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -306,7 +306,7 @@ namespace DigLab.conexion
         /// </summary>
         public DatosDeAplicacion LeerParaAplicar(int idCiclo, DateTime desde, DateTime hasta, DateTime fin)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 return LeerParaAplicar(conexion, null, idCiclo, new DatosDeFechas { Desde = desde.Date, Hasta = hasta.Date, Fin = fin.Date });
             }
@@ -320,7 +320,7 @@ namespace DigLab.conexion
         /// </summary>
         public DatosDeAplicacion LeerParaAplicarAhora(int idCiclo, DateTime hasta)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 return LeerParaAplicar(conexion, null, idCiclo, FechasDeAhora(Hoy(conexion, null), hasta));
             }
@@ -350,23 +350,23 @@ namespace DigLab.conexion
         /// </summary>
         public DateTime? FinMasComunDeHoy()
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT c.vigente_hasta FROM clases c
-                 WHERE c.activa = 1 AND CURDATE() BETWEEN c.vigente_desde AND c.vigente_hasta" + ClaseDelGrupo("c") + @"
-                 GROUP BY c.vigente_hasta ORDER BY COUNT(*) DESC, c.vigente_hasta DESC LIMIT 1", conexion))
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT TOP 1 c.vigente_hasta FROM clases c
+                 WHERE c.activa = 1 AND " + Bd.Hoy + @" BETWEEN c.vigente_desde AND c.vigente_hasta" + ClaseDelGrupo("c") + @"
+                 GROUP BY c.vigente_hasta ORDER BY COUNT(*) DESC, c.vigente_hasta DESC", conexion))
             {
                 object valor = comando.ExecuteScalar();
                 return valor == null || valor == DBNull.Value ? (DateTime?)null : Convert.ToDateTime(valor).Date;
             }
         }
 
-        internal static DatosDeAplicacion LeerParaAplicar(MySqlConnection conexion, MySqlTransaction transaccion, int idCiclo, DatosDeFechas fechas)
+        internal static DatosDeAplicacion LeerParaAplicar(ConexionBd conexion, TransaccionBd transaccion, int idCiclo, DatosDeFechas fechas)
         {
             DatosDeAplicacion datos = new DatosDeAplicacion { Fechas = fechas };
             datos.Leido = Leer(conexion, transaccion, idCiclo, fechas);
             datos.Hoy = datos.Leido.Hoy;
-            using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + "", conexion, transaccion))
             {
                 datos.Ahora = Convert.ToDateTime(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
                 datos.LeidoEnMarca = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -380,7 +380,7 @@ namespace DigLab.conexion
             DateTime diaDeAhora = DiaDelHorarioDeAhora(conexion, transaccion, fechas);
             // Las que este horario deja sin dias desde hoy: con "Ahora mismo", tambien las de hoy.
             string lasQueTerminan = fechas.EmpiezaAhora ? "((" + SeRecorta + ") OR (" + EmpezoHoy + "))" : SeRecorta;
-            Action<MySqlCommand> conFechas = c =>
+            Action<ComandoBd> conFechas = c =>
             {
                 c.Parameters.AddWithValue("@C", idCiclo);
                 c.Parameters.AddWithValue("@Desde", fechas.Desde.Date);
@@ -395,14 +395,14 @@ namespace DigLab.conexion
 
             // 1) Las que terminan: todas las que valen ese dia y siguen despues
             //    (tambien una futura que empiece antes y las desactivadas).
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT COUNT(*) AS n, COALESCE(SUM(c.activa = 1), 0) AS activas,
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN c.activa = 1 THEN 1 ELSE 0 END), 0) AS activas,
                        (SELECT MIN(v.vigente_desde) FROM clases v WHERE v.activa = 1 AND @DiaDeAhora BETWEEN v.vigente_desde AND v.vigente_hasta" + ClaseDelGrupo("v") + @") AS desde_min,
                        (SELECT COUNT(*) FROM clases v WHERE v.activa = 1 AND @DiaDeAhora BETWEEN v.vigente_desde AND v.vigente_hasta" + ClaseDelGrupo("v") + @") AS valen
                 FROM clases c WHERE " + SeRecorta, conexion, transaccion))
             {
                 conFechas(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (reader.Read())
                     {
@@ -414,9 +414,9 @@ namespace DigLab.conexion
                 }
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT c.vigente_hasta FROM clases c WHERE c.activa = 1 AND " + SeRecorta + @"
-                 GROUP BY c.vigente_hasta ORDER BY COUNT(*) DESC, c.vigente_hasta DESC LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT TOP 1 c.vigente_hasta FROM clases c WHERE c.activa = 1 AND " + SeRecorta + @"
+                 GROUP BY c.vigente_hasta ORDER BY COUNT(*) DESC, c.vigente_hasta DESC", conexion, transaccion))
             {
                 conFechas(comando);
                 object valor = comando.ExecuteScalar();
@@ -443,7 +443,7 @@ namespace DigLab.conexion
             //    recortan no hace falta mirarlas: terminan en @Fin, antes de @Desde. Con
             //    "Ahora mismo", las que empezaron hoy tampoco: se sustituyen. En un grupo, las
             //    de otros grupos siguen como estan: esas si se miran.
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT cc.idcarga, c.idclases, c.vigente_desde, c.vigente_hasta, m.nombre_materia, g.nombre_grupo,
                        u.nombre AS p_nombre, u.apellido_paterno AS p_paterno
                 FROM ciclo_cargas cc
@@ -457,7 +457,7 @@ namespace DigLab.conexion
                 ORDER BY c.vigente_desde, m.nombre_materia, g.nombre_grupo", conexion, transaccion))
             {
                 conFechas(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -478,7 +478,7 @@ namespace DigLab.conexion
             // 4) Cambios "desde una fecha" (db/20) de las que se recortan que ya no llegan.
             if (datos.ConVigencia)
             {
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT h.idhorarios, h.vigente_desde, m.nombre_materia, g.nombre_grupo
                     FROM horarios h
                     INNER JOIN clases c   ON c.idclases = h.clases_idclases
@@ -488,7 +488,7 @@ namespace DigLab.conexion
                     ORDER BY h.vigente_desde, m.nombre_materia, g.nombre_grupo", conexion, transaccion))
                 {
                     conFechas(comando);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -505,7 +505,7 @@ namespace DigLab.conexion
             }
 
             // 5) Sesiones extra de las que se recortan despues de su ultimo dia.
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT x.idhorario_excepciones, x.fecha, m.nombre_materia, g.nombre_grupo
                 FROM horario_excepciones x
                 INNER JOIN clases c   ON c.idclases = x.clases_idclases
@@ -515,7 +515,7 @@ namespace DigLab.conexion
                 ORDER BY x.fecha, m.nombre_materia, g.nombre_grupo", conexion, transaccion))
             {
                 conFechas(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -548,12 +548,12 @@ namespace DigLab.conexion
             // 7) Los nombres de las otras aplicadas y la propuesta para la guardada "como quedo".
             //    La que este horario devuelve a plantilla ya no ocupa su nombre.
             HashSet<int> vuelven = deHoy == null ? new HashSet<int>() : AplicadasQueVuelven(conexion, transaccion, fechas.Desde, deHoy.SeQuitan);
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idciclo, nombre FROM ciclos_preliminares WHERE estado = 'publicado' AND idciclo <> @C" + AlcanceDeSesion.PlantillasSql("")
                 + " ORDER BY idciclo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -578,10 +578,10 @@ namespace DigLab.conexion
         /// semana con clases, el dia en que valian mas: se guarda por omision y ya no hay otro
         /// boton para guardarlo, y no todas las clases terminan el mismo dia.
         /// </summary>
-        private static DateTime DiaDelHorarioDeAhora(MySqlConnection conexion, MySqlTransaction transaccion, DatosDeFechas fechas)
+        private static DateTime DiaDelHorarioDeAhora(ConexionBd conexion, TransaccionBd transaccion, DatosDeFechas fechas)
         {
             Func<DateTime, bool> tieneClases = dia => ValorEnLaBase(conexion, transaccion,
-                "SELECT 1 FROM clases c WHERE c.activa = 1 AND @Dia BETWEEN c.vigente_desde AND c.vigente_hasta" + ClaseDelGrupo("c") + " LIMIT 1",
+                "SELECT TOP 1 1 FROM clases c WHERE c.activa = 1 AND @Dia BETWEEN c.vigente_desde AND c.vigente_hasta" + ClaseDelGrupo("c"),
                 c => c.Parameters.AddWithValue("@Dia", dia.Date)) != null;
             if (fechas.EmpiezaAhora && tieneClases(fechas.Desde))
             {
@@ -604,13 +604,12 @@ namespace DigLab.conexion
             // Sin ir mas atras que la ultima clase que empezo: lo de antes es otro horario, aunque tuviera mas.
             DateTime ultimoDia = Convert.ToDateTime(ultimo, CultureInfo.InvariantCulture).Date;
             object conMas = ValorEnLaBase(conexion, transaccion, @"
-                SELECT c.vigente_hasta FROM clases c
+                SELECT TOP 1 c.vigente_hasta FROM clases c
                  WHERE c.activa = 1 AND c.vigente_desde <= c.vigente_hasta" + ClaseDelGrupo("c") + @"
-                   AND c.vigente_hasta BETWEEN DATE_SUB(@Ultimo, INTERVAL 6 DAY) AND @Ultimo
+                   AND c.vigente_hasta BETWEEN DATEADD(DAY, -6, @Ultimo) AND @Ultimo
                    AND c.vigente_hasta >= (SELECT MAX(u.vigente_desde) FROM clases u WHERE u.activa = 1 AND @Ultimo BETWEEN u.vigente_desde AND u.vigente_hasta" + ClaseDelGrupo("u") + @")
                  GROUP BY c.vigente_hasta
-                 ORDER BY (SELECT COUNT(*) FROM clases v WHERE v.activa = 1 AND c.vigente_hasta BETWEEN v.vigente_desde AND v.vigente_hasta" + ClaseDelGrupo("v") + @") DESC, c.vigente_hasta DESC
-                 LIMIT 1", c => c.Parameters.AddWithValue("@Ultimo", ultimoDia));
+                 ORDER BY (SELECT COUNT(*) FROM clases v WHERE v.activa = 1 AND c.vigente_hasta BETWEEN v.vigente_desde AND v.vigente_hasta" + ClaseDelGrupo("v") + @") DESC, c.vigente_hasta DESC", c => c.Parameters.AddWithValue("@Ultimo", ultimoDia));
             return conMas == null ? ultimoDia : Convert.ToDateTime(conMas, CultureInfo.InvariantCulture).Date;
         }
 
@@ -625,7 +624,7 @@ namespace DigLab.conexion
         /// MariaDB 5.5 recorreria codigos_accesos entera por cada clase.
         /// </summary>
         /// <param name="lasClases">Las clases que se miran (SQL, alias c); por omision, las que se recortan.</param>
-        private static SesionPosterior UltimaSesionDespues(MySqlConnection conexion, MySqlTransaction transaccion, Action<MySqlCommand> conFechas, bool conDadas,
+        private static SesionPosterior UltimaSesionDespues(ConexionBd conexion, TransaccionBd transaccion, Action<ComandoBd> conFechas, bool conDadas,
             string lasClases = null)
         {
             lasClases = lasClases ?? SeRecorta;
@@ -635,36 +634,36 @@ namespace DigLab.conexion
                 INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
                 WHERE " + lasClases;
             string sql = @"
-                (SELECT " + dia + @" AS dia, 0 AS dada, m.nombre_materia, g.nombre_grupo
+                SELECT * FROM (SELECT TOP 1 " + dia + @" AS dia, 0 AS dada, m.nombre_materia, g.nombre_grupo
                    FROM clases c
                    INNER JOIN horarios hh       ON hh.clases_idclases = c.idclases
                    INNER JOIN codigos_accesos s ON s.horarios_idhorarios = hh.idhorarios" + nombres + " AND " + dia + @" > @Limite
-                  ORDER BY 1 DESC LIMIT 1)
+                  ORDER BY 1 DESC) p1
                 UNION ALL
-                (SELECT " + dia + @", 0, m.nombre_materia, g.nombre_grupo
+                SELECT * FROM (SELECT TOP 1 " + dia + @" AS dia, 0 AS dada, m.nombre_materia, g.nombre_grupo
                    FROM clases c
                    INNER JOIN horario_excepciones xx ON xx.clases_idclases = c.idclases
                    INNER JOIN codigos_accesos s      ON s.horario_excepciones_id = xx.idhorario_excepciones" + nombres + " AND " + dia + @" > @Limite
-                  ORDER BY 1 DESC LIMIT 1)
+                  ORDER BY 1 DESC) p2
                 UNION ALL
-                (SELECT " + dia + @", 0, m.nombre_materia, g.nombre_grupo
+                SELECT * FROM (SELECT TOP 1 " + dia + @" AS dia, 0 AS dada, m.nombre_materia, g.nombre_grupo
                    FROM clases c
                    INNER JOIN codigos_accesos s
                            ON s.horarios_idhorarios IS NULL AND s.horario_excepciones_id IS NULL
                           AND s.usuarios_idusuarios = c.usuarios_idusuarios AND s.materias_id_materia = c.materias_id_materia
                           AND s.grupos_idgrupos = c.grupos_idgrupos AND " + dia + " BETWEEN c.vigente_desde AND c.vigente_hasta" + nombres + " AND " + dia + @" > @Limite
-                  ORDER BY 1 DESC LIMIT 1)"
+                  ORDER BY 1 DESC) p3"
                 + (conDadas ? @"
                 UNION ALL
-                (SELECT ad.fecha, 1, m.nombre_materia, g.nombre_grupo
+                SELECT * FROM (SELECT TOP 1 ad.fecha AS dia, 1 AS dada, m.nombre_materia, g.nombre_grupo
                    FROM clases c
                    INNER JOIN asistencias_dadas ad ON ad.fk_clase = c.idclases" + nombres + @" AND ad.fecha > @Limite
-                  ORDER BY 1 DESC LIMIT 1)" : "");
+                  ORDER BY 1 DESC) p4" : "");
             SesionPosterior ultima = null;
-            using (MySqlCommand comando = new MySqlCommand(sql, conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(sql, conexion, transaccion))
             {
                 conFechas(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -700,13 +699,13 @@ namespace DigLab.conexion
         /// y materia esta en el horario nuevo (cuenta en la lista de la clase
         /// nueva; lo demas, en la de la clase de antes). Solo lee.
         /// </summary>
-        private static void LeerRegistradoHoy(MySqlConnection conexion, MySqlTransaction transaccion, Action<MySqlCommand> conFechas, bool conDadas,
+        private static void LeerRegistradoHoy(ConexionBd conexion, TransaccionBd transaccion, Action<ComandoBd> conFechas, bool conDadas,
             DatosDeAplicacion datos)
         {
             string dia = VigenciaFranjas.DiaDeSesion("s");
             string alumnos = "(SELECT COUNT(DISTINCT rb.fk_usuario) FROM registros_bitacoras rb WHERE rb.fk_codigo_accesos = s.idcodigos_accesos)";
             // 1 si la terna de la clase (alias c) sigue en el horario nuevo.
-            string sigue = @"IF((SELECT COUNT(*) FROM ciclo_cargas k
+            string sigue = @"IIF((SELECT COUNT(*) FROM ciclo_cargas k
                                   WHERE k.idciclo = @C AND k.quitada = 0 AND k.profesor = c.usuarios_idusuarios
                                     AND k.grupo = c.grupos_idgrupos AND k.materia = c.materias_id_materia) > 0, 1, 0)";
             // Las que se recortan, las que empezaron hoy y las que ya terminaron ayer: una baja
@@ -732,12 +731,12 @@ namespace DigLab.conexion
                       INNER JOIN codigos_accesos s
                               ON s.horarios_idhorarios IS NULL AND s.horario_excepciones_id IS NULL
                              AND s.usuarios_idusuarios = c.usuarios_idusuarios AND s.materias_id_materia = c.materias_id_materia
-                             AND s.grupos_idgrupos = c.grupos_idgrupos AND " + dia + " BETWEEN c.vigente_desde AND DATE_ADD(c.vigente_hasta, INTERVAL 1 DAY)" + deHoy + @"
+                             AND s.grupos_idgrupos = c.grupos_idgrupos AND " + dia + " BETWEEN c.vigente_desde AND DATEADD(DAY, 1, c.vigente_hasta)" + deHoy + @"
                 ) t";
-            using (MySqlCommand comando = new MySqlCommand(sql, conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(sql, conexion, transaccion))
             {
                 conFechas(comando);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (reader.Read())
                     {
@@ -751,13 +750,15 @@ namespace DigLab.conexion
 
             if (conDadas)
             {
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT COUNT(*), COALESCE(SUM(" + sigue + @"), 0) FROM asistencias_dadas ad
-                    INNER JOIN clases c ON c.idclases = ad.fk_clase
-                    WHERE " + lasDeHoy + " AND ad.fecha = @Desde AND ad.activa = 1", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd(@"
+                    SELECT COUNT(*), COALESCE(SUM(t.sigue), 0) FROM (
+                        SELECT " + sigue + @" AS sigue FROM asistencias_dadas ad
+                        INNER JOIN clases c ON c.idclases = ad.fk_clase
+                        WHERE " + lasDeHoy + @" AND ad.fecha = @Desde AND ad.activa = 1
+                    ) t", conexion, transaccion))
                 {
                     conFechas(comando);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         if (reader.Read())
                         {
@@ -774,14 +775,14 @@ namespace DigLab.conexion
         /// codigos. Los codigos generados dependen de la franja y estas son nuevas:
         /// los ya dictados dejan de valer (RevisionAplicacion lo avisa). Solo lee.
         /// </summary>
-        private static void LeerLaboratoriosConGeneracion(MySqlConnection conexion, MySqlTransaction transaccion, int idCiclo, DatosDeAplicacion datos)
+        private static void LeerLaboratoriosConGeneracion(ConexionBd conexion, TransaccionBd transaccion, int idCiclo, DatosDeAplicacion datos)
         {
             if (!Esquema.ModoDeAcceso(conexion, transaccion))
             {
                 return;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT DISTINCT l.nombre_laboratorio
                 FROM ciclo_franjas f
                 INNER JOIN ciclo_cargas cc ON cc.idcarga = f.idcarga
@@ -790,7 +791,7 @@ namespace DigLab.conexion
                 ORDER BY l.nombre_laboratorio", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -801,10 +802,10 @@ namespace DigLab.conexion
         }
 
         /// <summary>Las personas docentes de la configuracion sin codigo (usuarios.codigo_clase vacio), por id, con su nombre corto. Necesita db/09.</summary>
-        private static List<KeyValuePair<int, string>> DocentesSinCodigo(MySqlConnection conexion, MySqlTransaction transaccion, int idCiclo)
+        private static List<KeyValuePair<int, string>> DocentesSinCodigo(ConexionBd conexion, TransaccionBd transaccion, int idCiclo)
         {
             List<KeyValuePair<int, string>> docentes = new List<KeyValuePair<int, string>>();
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT DISTINCT u.idusuarios, u.nombre, u.apellido_paterno
                 FROM ciclo_cargas cc
                 INNER JOIN usuarios u ON u.idusuarios = cc.profesor
@@ -812,7 +813,7 @@ namespace DigLab.conexion
                 ORDER BY u.apellido_paterno, u.nombre", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -870,16 +871,16 @@ namespace DigLab.conexion
                 throw new ErrorDeDatos("El nombre con que se guarda el horario de ahora puede tener hasta " + LargoNombre + " letras.");
             }
 
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ExigirBaseParaAplicar(conexion, transaccion);
 
                 // a) Que siga en preparacion, que no haya otra aplicada por empezar y el nombre.
                 Bloquear(conexion, transaccion, idCiclo, EstadoConfiguracion.EnPreparacion);
                 string porEmpezar = Convert.ToString(ValorEnLaBase(conexion, transaccion,
-                    "SELECT nombre FROM ciclos_preliminares WHERE estado = 'publicado' AND desde > CURDATE()" + AlcanceDeSesion.PlantillasSql("")
-                    + " ORDER BY desde LIMIT 1 FOR UPDATE", null));
+                    "SELECT TOP 1 nombre FROM ciclos_preliminares WITH (UPDLOCK, HOLDLOCK) WHERE estado = 'publicado' AND desde > " + Bd.Hoy + AlcanceDeSesion.PlantillasSql("")
+                    + " ORDER BY desde", null));
                 if (!string.IsNullOrEmpty(porEmpezar))
                 {
                     throw new ErrorDeDatos("«" + porEmpezar + "» ya está aplicado y todavía no empieza: deshaz su aplicación para aplicar otro.");
@@ -903,7 +904,7 @@ namespace DigLab.conexion
 
                 // Las clases que se recortan, bloqueadas antes de leer: nadie las
                 // cambia entre la revision y el recorte.
-                ValorEnLaBase(conexion, transaccion, "SELECT COUNT(*) FROM clases c WHERE " + SeRecorta + " FOR UPDATE",
+                ValorEnLaBase(conexion, transaccion, "SELECT COUNT(*) FROM clases c WITH (UPDLOCK, HOLDLOCK) WHERE " + SeRecorta,
                     c => c.Parameters.AddWithValue("@Fin", fechas.Fin));
 
                 // Con "Ahora mismo", tambien las que empezaron hoy, separadas ya con todo bloqueado.
@@ -930,7 +931,7 @@ namespace DigLab.conexion
                     Hasta = fechas.Hasta,
                     Fin = fechas.Fin
                 };
-                Action<MySqlCommand> parametros = c =>
+                Action<ComandoBd> parametros = c =>
                 {
                     c.Parameters.AddWithValue("@C", idCiclo);
                     c.Parameters.AddWithValue("@Desde", fechas.Desde);
@@ -970,8 +971,8 @@ namespace DigLab.conexion
                     INSERT INTO ciclo_recortes (idciclo, clase, hasta_antes)
                     SELECT @C, c.idclases, c.vigente_hasta FROM clases c WHERE " + SeRecorta + " ORDER BY c.idclases", parametros);
                 CambiarEnLaBase(conexion, transaccion, @"
-                    UPDATE clases c INNER JOIN ciclo_recortes r ON r.clase = c.idclases AND r.idciclo = @C
-                       SET c.vigente_hasta = @Fin", parametros);
+                    UPDATE c SET c.vigente_hasta = @Fin
+                      FROM clases c INNER JOIN ciclo_recortes r ON r.clase = c.idclases AND r.idciclo = @C", parametros);
 
                 // d2) "Ahora mismo": se sustituye lo de hoy. Las que empezaron hoy se quitan o, con
                 //     algo registrado, terminan ayer como las recortadas, y a todas se les quitan
@@ -980,10 +981,10 @@ namespace DigLab.conexion
                 if (deHoy != null)
                 {
                     List<int> terminan = new List<int>(deHoy.ConRegistrosDeHoy);
-                    using (MySqlCommand comando = new MySqlCommand("SELECT clase FROM ciclo_recortes WHERE idciclo = @C", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd("SELECT clase FROM ciclo_recortes WHERE idciclo = @C", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@C", idCiclo);
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             while (reader.Read())
                             {
@@ -1015,7 +1016,7 @@ namespace DigLab.conexion
                 resultado.Clases = CambiarEnLaBase(conexion, transaccion, @"
                     INSERT INTO clases (usuarios_idusuarios, grupos_idgrupos, materias_id_materia, codigo, vigente_desde, vigente_hasta,
                                         activa, creada_por, creada_en)
-                    SELECT cc.profesor, cc.grupo, cc.materia, u.codigo_clase, @Desde, @Hasta, 1, @Admin, NOW()
+                    SELECT cc.profesor, cc.grupo, cc.materia, u.codigo_clase, @Desde, @Hasta, 1, @Admin, " + Bd.Ahora + @"
                     FROM ciclo_cargas cc
                     INNER JOIN usuarios u ON u.idusuarios = cc.profesor
                     WHERE cc.idciclo = @C AND cc.quitada = 0
@@ -1027,23 +1028,24 @@ namespace DigLab.conexion
                 }
 
                 CambiarEnLaBase(conexion, transaccion, @"
-                    UPDATE ciclo_cargas cc
-                    INNER JOIN clases c ON c.idclases > @Antes AND c.usuarios_idusuarios = cc.profesor AND c.grupos_idgrupos = cc.grupo
+                    UPDATE cc SET cc.clase_publicada = c.idclases
+                      FROM ciclo_cargas cc
+                     INNER JOIN clases c ON c.idclases > @Antes AND c.usuarios_idusuarios = cc.profesor AND c.grupos_idgrupos = cc.grupo
                                        AND c.materias_id_materia = cc.materia AND c.vigente_desde = @Desde AND c.vigente_hasta = @Hasta
-                                       AND c.creada_por <=> @Admin
-                       SET cc.clase_publicada = c.idclases
+                                       AND (c.creada_por = @Admin OR (c.creada_por IS NULL AND @Admin IS NULL))
                      WHERE cc.idciclo = @C AND cc.quitada = 0", c =>
                     {
                         parametros(c);
                         c.Parameters.AddWithValue("@Antes", antes);
                     });
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT COALESCE(SUM(clase_publicada IS NULL), 0), COUNT(DISTINCT clase_publicada), COALESCE(SUM(clase_publicada <= @Antes), 0)
+                using (ComandoBd comando = new ComandoBd(@"
+                    SELECT COALESCE(SUM(CASE WHEN clase_publicada IS NULL THEN 1 ELSE 0 END), 0), COUNT(DISTINCT clase_publicada),
+                           COALESCE(SUM(CASE WHEN clase_publicada <= @Antes THEN 1 ELSE 0 END), 0)
                     FROM ciclo_cargas WHERE idciclo = @C AND quitada = 0", conexion, transaccion))
                 {
                     parametros(comando);
                     comando.Parameters.AddWithValue("@Antes", antes);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         reader.Read();
                         if (Convert.ToInt32(reader.GetValue(0)) != 0 || Convert.ToInt32(reader.GetValue(1)) != esperadas || Convert.ToInt32(reader.GetValue(2)) != 0)
@@ -1086,7 +1088,7 @@ namespace DigLab.conexion
                 int aplicada = CambiarEnLaBase(conexion, transaccion, @"
                     UPDATE ciclos_preliminares
                        SET estado = 'publicado', nombre = @Nombre, desde = @Desde, hasta = @Hasta, fin_anterior = @FinAnterior,
-                           publicado_por = @Admin, publicado_en = NOW(), cambiado_en = NOW(), cambiado_por = @Admin
+                           publicado_por = @Admin, publicado_en = " + Bd.Ahora + @", cambiado_en = " + Bd.Ahora + @", cambiado_por = @Admin
                      WHERE idciclo = @C AND estado = 'borrador'", c =>
                     {
                         parametros(c);
@@ -1162,7 +1164,7 @@ namespace DigLab.conexion
         /// tambien en horas_por_asignar de la clase nueva que le toca. Sin db/25, o si
         /// esa clase no se creo, nada: la revision ya lo aviso.
         /// </summary>
-        private static void PasarLoQueFaltaAsignar(MySqlConnection conexion, MySqlTransaction transaccion, ResultadoAplicar resultado, int idCiclo, DateTime desde,
+        private static void PasarLoQueFaltaAsignar(ConexionBd conexion, TransaccionBd transaccion, ResultadoAplicar resultado, int idCiclo, DateTime desde,
             int idAdministrador)
         {
             if (!Esquema.HorasPorAsignar(conexion, transaccion))
@@ -1177,11 +1179,11 @@ namespace DigLab.conexion
             }
 
             Dictionary<int, int> claseDeCarga = new Dictionary<int, int>();
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idcarga, clase_publicada FROM ciclo_cargas WHERE idciclo = @C AND quitada = 0 AND clase_publicada IS NOT NULL", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1211,11 +1213,11 @@ namespace DigLab.conexion
         /// que esta en curso y las que faltan no se tocan: cuentan con el horario
         /// nuevo. Si en el servidor ya es otro dia, ErrorDeDatos (no cambia nada).
         /// </summary>
-        private static void CancelarLasYaTerminadas(MySqlConnection conexion, MySqlTransaction transaccion, ResultadoAplicar resultado,
-            DatosDeFechas fechas, string nombre, int idAdministrador, Action<MySqlCommand> parametros)
+        private static void CancelarLasYaTerminadas(ConexionBd conexion, TransaccionBd transaccion, ResultadoAplicar resultado,
+            DatosDeFechas fechas, string nombre, int idAdministrador, Action<ComandoBd> parametros)
         {
             resultado.EmpezoAhora = true;
-            resultado.EmpezoA = Convert.ToDateTime(ValorEnLaBase(conexion, transaccion, "SELECT NOW()", null), CultureInfo.InvariantCulture);
+            resultado.EmpezoA = Convert.ToDateTime(ValorEnLaBase(conexion, transaccion, "SELECT " + Bd.Ahora + "", null), CultureInfo.InvariantCulture);
             if (resultado.EmpezoA.Date != fechas.Desde.Date)
             {
                 throw new ErrorDeDatos("En el servidor ya es " + HistorialCambios.DiaYFecha(resultado.EmpezoA.Date)
@@ -1224,15 +1226,15 @@ namespace DigLab.conexion
 
             TimeSpan hora = new TimeSpan(resultado.EmpezoA.Hour, resultado.EmpezoA.Minute, resultado.EmpezoA.Second);
             List<int> terminadas = new List<int>();
-            using (MySqlCommand comando = new MySqlCommand(@"
+            using (ComandoBd comando = new ComandoBd(@"
                 SELECT h.idhorarios FROM horarios h
                 INNER JOIN ciclo_cargas cc ON cc.clase_publicada = h.clases_idclases
-                WHERE cc.idciclo = @C AND cc.quitada = 0 AND h.dia_semana = WEEKDAY(@Desde) + 1 AND h.hora_fin <= @Hora
+                WHERE cc.idciclo = @C AND cc.quitada = 0 AND h.dia_semana = (DATEDIFF(DAY, '19000101', @Desde) % 7 + 1) AND h.hora_fin <= @Hora
                 ORDER BY h.hora_inicio, h.laboratorios_idlaboratorios, h.idhorarios", conexion, transaccion))
             {
                 parametros(comando);
                 comando.Parameters.AddWithValue("@Hora", hora);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1263,24 +1265,24 @@ namespace DigLab.conexion
         /// en "Volver a contar". Una que ya estaba cancelada se queda cancelada, con su motivo
         /// (TerminarYQuitar le quita esa marca).
         /// </summary>
-        private static void CancelarLasQueNoTerminaron(MySqlConnection conexion, MySqlTransaction transaccion, List<int> clases, DateTime hoy, int idAdministrador)
+        private static void CancelarLasQueNoTerminaron(ConexionBd conexion, TransaccionBd transaccion, List<int> clases, DateTime hoy, int idAdministrador)
         {
             if (clases.Count == 0)
             {
                 return;
             }
 
-            using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Hoy", hoy.Date);
                 comando.Parameters.AddWithValue("@Motivo", "Se cambió el horario a las ");
                 comando.Parameters.AddWithValue("@Admin", idAdministrador > 0 ? (object)idAdministrador : DBNull.Value);
                 comando.CommandText = @"
                     INSERT INTO horario_excepciones (tipo, fecha, horarios_idhorarios, motivo, creada_por, creada_en)
-                    SELECT 'cancelada', @Hoy, h.idhorarios, CONCAT(@Motivo, TIME_FORMAT(NOW(), '%H:%i')), @Admin, NOW()
+                    SELECT 'cancelada', @Hoy, h.idhorarios, CONCAT(@Motivo, CONVERT(CHAR(5), " + Bd.Ahora + @", 108)), @Admin, " + Bd.Ahora + @"
                     FROM horarios h
                     WHERE h.clases_idclases IN (" + Lista(comando, "n", clases) + @")
-                      AND h.dia_semana = WEEKDAY(@Hoy) + 1 AND h.hora_fin > CURTIME()"
+                      AND h.dia_semana = (DATEDIFF(DAY, '19000101', @Hoy) % 7 + 1) AND h.hora_fin > " + Bd.HoraActual + @""
                     + (Esquema.VigenciaDeFranjas(conexion, transaccion)
                         ? " AND (h.vigente_desde IS NULL OR @Hoy >= h.vigente_desde) AND (h.vigente_hasta IS NULL OR @Hoy <= h.vigente_hasta)"
                         : "") + @"
@@ -1292,7 +1294,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>Sin db/16, db/23 o db/09 no se aplica (las pestanas ya lo explican).</summary>
-        private static void ExigirBaseParaAplicar(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static void ExigirBaseParaAplicar(ConexionBd conexion, TransaccionBd transaccion)
         {
             if (!Esquema.CicloPreliminar(conexion, transaccion) || !Esquema.HorariosGuardados(conexion, transaccion))
             {
@@ -1319,8 +1321,8 @@ namespace DigLab.conexion
         public ResultadoDeshacer Deshacer(int idCiclo, int idAdministrador)
         {
             Permisos.Exigir("Deshacer la aplicacion de un horario");
-            using (MySqlConnection conexion = mconexion.GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = mconexion.GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 AplicadaPorDeshacer aplicada = LeerPorDeshacer(conexion, transaccion, idCiclo, true);
                 if (aplicada.Motivo != null)
@@ -1329,7 +1331,7 @@ namespace DigLab.conexion
                 }
 
                 ResultadoDeshacer resultado = new ResultadoDeshacer { Nombre = aplicada.Nombre };
-                Action<MySqlCommand> parametros = c =>
+                Action<ComandoBd> parametros = c =>
                 {
                     c.Parameters.AddWithValue("@C", idCiclo);
                     c.Parameters.AddWithValue("@FinAnterior", aplicada.FinAnterior.Date);
@@ -1340,12 +1342,13 @@ namespace DigLab.conexion
                 // puso, menos las que se cruzarian con otra igual que no es de esta aplicada (R6).
                 List<int> recortadas = new List<int>();
                 List<int> sinCambios = new List<int>();
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT r.clase, c.vigente_hasta FROM ciclo_recortes r INNER JOIN clases c ON c.idclases = r.clase
-                     WHERE r.idciclo = @C ORDER BY r.clase FOR UPDATE", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd(@"
+                    SELECT r.clase, c.vigente_hasta FROM ciclo_recortes r WITH (UPDLOCK, HOLDLOCK)
+                     INNER JOIN clases c WITH (UPDLOCK, HOLDLOCK) ON c.idclases = r.clase
+                     WHERE r.idciclo = @C ORDER BY r.clase", conexion, transaccion))
                 {
                     parametros(comando);
-                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    using (LectorBd reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
@@ -1361,7 +1364,7 @@ namespace DigLab.conexion
                 HashSet<int> conOtraIgual = new HashSet<int>();
                 if (sinCambios.Count > 0)
                 {
-                    using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                     {
                         parametros(comando);
                         comando.CommandText = @"
@@ -1372,7 +1375,7 @@ namespace DigLab.conexion
                                                AND o.materias_id_materia = c.materias_id_materia AND o.idclases <> c.idclases AND o.activa = 1
                                                AND o.vigente_desde <= r.hasta_antes AND o.vigente_hasta > @FinAnterior
                             WHERE r.idciclo = @C AND c.activa = 1 AND o.idclases NOT IN (" + Lista(comando, "n", aplicada.Clases) + ")";
-                        using (MySqlDataReader reader = comando.ExecuteReader())
+                        using (LectorBd reader = comando.ExecuteReader())
                         {
                             while (reader.Read())
                             {
@@ -1385,12 +1388,12 @@ namespace DigLab.conexion
                 List<int> devolver = sinCambios.Where(id => !conOtraIgual.Contains(id)).ToList();
                 if (devolver.Count > 0)
                 {
-                    using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                     {
                         parametros(comando);
                         comando.CommandText = @"
-                            UPDATE clases c INNER JOIN ciclo_recortes r ON r.clase = c.idclases AND r.idciclo = @C
-                               SET c.vigente_hasta = r.hasta_antes
+                            UPDATE c SET c.vigente_hasta = r.hasta_antes
+                              FROM clases c INNER JOIN ciclo_recortes r ON r.clase = c.idclases AND r.idciclo = @C
                              WHERE c.vigente_hasta = @FinAnterior AND c.idclases IN (" + Lista(comando, "d", devolver) + ")";
                         resultado.Devueltas = comando.ExecuteNonQuery();
                     }
@@ -1403,20 +1406,21 @@ namespace DigLab.conexion
                 // tiene claves foraneas y se quedaria sin clase. La plantilla conserva lo suyo.
                 if (aplicada.Clases.Count > 0 && Esquema.HorasPorAsignar(conexion, transaccion))
                 {
-                    using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                     {
                         comando.CommandText = "DELETE FROM horas_por_asignar WHERE clases_idclases IN (" + Lista(comando, "p", aplicada.Clases) + ")";
                         comando.ExecuteNonQuery();
                     }
                 }
 
-                // Las clases que creo, por lista (no multitabla: la clave SET NULL de
-                // ciclo_cargas). Sus franjas y excepciones se van con ellas.
+                // Las clases que creo, por lista. Antes se sueltan de ciclo_cargas y se
+                // quitan sus extras (Bd.SoltarClases); sus franjas se van con ellas.
                 if (aplicada.Clases.Count > 0)
                 {
-                    using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                    using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                     {
-                        comando.CommandText = "DELETE FROM clases WHERE idclases IN (" + Lista(comando, "k", aplicada.Clases) + ")";
+                        string ks = Lista(comando, "k", aplicada.Clases);
+                        comando.CommandText = Bd.SoltarClases(ks) + "DELETE FROM clases WHERE idclases IN (" + ks + ")";
                         resultado.ClasesBorradas = comando.ExecuteNonQuery();
                     }
                 }
@@ -1426,7 +1430,7 @@ namespace DigLab.conexion
                 int vuelta = CambiarEnLaBase(conexion, transaccion, @"
                     UPDATE ciclos_preliminares
                        SET estado = 'borrador', fin_anterior = NULL, publicado_por = NULL, publicado_en = NULL,
-                           cambiado_en = NOW(), cambiado_por = @Admin
+                           cambiado_en = " + Bd.Ahora + @", cambiado_por = @Admin
                      WHERE idciclo = @C AND estado = 'publicado'", parametros);
                 if (vuelta != 1)
                 {
@@ -1465,7 +1469,7 @@ namespace DigLab.conexion
         /// <summary>Por que no se puede deshacer esa aplicada, o null si se puede. Solo lee.</summary>
         public string PuedeDeshacer(int idCiclo)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 return LeerPorDeshacer(conexion, null, idCiclo, false).Motivo;
             }
@@ -1474,7 +1478,7 @@ namespace DigLab.conexion
         /// <summary>Lo que ensena la pestana de una aplicada por empezar: cuantas recorto, cuantas creo y si se puede deshacer. Solo lee.</summary>
         public InfoDeAplicada LeerAplicada(int idCiclo)
         {
-            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (ConexionBd conexion = mconexion.GetConexion())
             {
                 AplicadaPorDeshacer aplicada = LeerPorDeshacer(conexion, null, idCiclo, false);
                 return new InfoDeAplicada
@@ -1503,19 +1507,19 @@ namespace DigLab.conexion
         /// otra en preparacion, y sin sesiones ni asistencias dadas en las clases
         /// que creo (VigenciaFranjas.SesionDeLaClase, por partes con indice).
         /// </summary>
-        private static AplicadaPorDeshacer LeerPorDeshacer(MySqlConnection conexion, MySqlTransaction transaccion, int idCiclo, bool bloquear)
+        private static AplicadaPorDeshacer LeerPorDeshacer(ConexionBd conexion, TransaccionBd transaccion, int idCiclo, bool bloquear)
         {
             AplicadaPorDeshacer aplicada = new AplicadaPorDeshacer();
-            string bloqueo = bloquear ? " FOR UPDATE" : "";
+            string bloqueo = Bd.Bloqueo(bloquear);
             string estado = null;
             bool empezo = false;
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT nombre, estado, desde, hasta, fin_anterior, (desde <= CURDATE()) AS empezo FROM ciclos_preliminares WHERE idciclo = @C"
-                + AlcanceDeSesion.PlantillasSql("") + bloqueo,
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT nombre, estado, desde, hasta, fin_anterior, CASE WHEN desde <= " + Bd.Hoy + " THEN 1 ELSE 0 END AS empezo FROM ciclos_preliminares"
+                + bloqueo + " WHERE idciclo = @C" + AlcanceDeSesion.PlantillasSql(""),
                 conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     if (reader.Read())
                     {
@@ -1547,18 +1551,18 @@ namespace DigLab.conexion
                 return aplicada;
             }
 
-            if (Convert.ToInt32(ValorEnLaBase(conexion, transaccion, "SELECT COUNT(*) FROM ciclos_preliminares WHERE estado = 'borrador'"
-                + AlcanceDeSesion.PlantillasSql("") + bloqueo, null)) > 0)
+            if (Convert.ToInt32(ValorEnLaBase(conexion, transaccion, "SELECT COUNT(*) FROM ciclos_preliminares" + bloqueo + " WHERE estado = 'borrador'"
+                + AlcanceDeSesion.PlantillasSql(""), null)) > 0)
             {
                 aplicada.Motivo = "Ya hay otro horario en preparación: guárdalo o descártalo antes de deshacer.";
                 return aplicada;
             }
 
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT clase_publicada FROM ciclo_cargas WHERE idciclo = @C AND clase_publicada IS NOT NULL ORDER BY clase_publicada", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@C", idCiclo);
-                using (MySqlDataReader reader = comando.ExecuteReader())
+                using (LectorBd reader = comando.ExecuteReader())
                 {
                     while (reader.Read())
                     {
@@ -1577,28 +1581,28 @@ namespace DigLab.conexion
                 // Tambien sus franjas y sus extras: una sesion nueva que se enlace a
                 // una de ellas espera a que esto termine (su clave foranea necesita
                 // la fila) y, si se borra, falla en vez de quedar sin enlace (SET NULL).
-                using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                 {
-                    comando.CommandText = "SELECT COUNT(*) FROM clases WHERE idclases IN (" + Lista(comando, "k", aplicada.Clases) + ") FOR UPDATE";
+                    comando.CommandText = "SELECT COUNT(*) FROM clases WITH (UPDLOCK, HOLDLOCK) WHERE idclases IN (" + Lista(comando, "k", aplicada.Clases) + ")";
                     comando.ExecuteScalar();
                 }
 
-                using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                 {
-                    comando.CommandText = "SELECT COUNT(*) FROM horarios WHERE clases_idclases IN (" + Lista(comando, "h", aplicada.Clases) + ") FOR UPDATE";
+                    comando.CommandText = "SELECT COUNT(*) FROM horarios WITH (UPDLOCK, HOLDLOCK) WHERE clases_idclases IN (" + Lista(comando, "h", aplicada.Clases) + ")";
                     comando.ExecuteScalar();
                 }
 
-                using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
                 {
-                    comando.CommandText = "SELECT COUNT(*) FROM horario_excepciones WHERE clases_idclases IN (" + Lista(comando, "x", aplicada.Clases) + ") FOR UPDATE";
+                    comando.CommandText = "SELECT COUNT(*) FROM horario_excepciones WITH (UPDLOCK, HOLDLOCK) WHERE clases_idclases IN (" + Lista(comando, "x", aplicada.Clases) + ")";
                     comando.ExecuteScalar();
                 }
             }
 
             string dia = VigenciaFranjas.DiaDeSesion("s");
             bool conDadas = Esquema.AsistenciaDada(conexion, transaccion);
-            using (MySqlCommand comando = new MySqlCommand("", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd("", conexion, transaccion))
             {
                 string a = Lista(comando, "a", aplicada.Clases);
                 string b = Lista(comando, "b", aplicada.Clases);
@@ -1628,9 +1632,9 @@ namespace DigLab.conexion
         // Utilidades de este archivo
         // ---------------------------------------------------------------------
 
-        private static object ValorEnLaBase(MySqlConnection conexion, MySqlTransaction transaccion, string sql, Action<MySqlCommand> parametros)
+        private static object ValorEnLaBase(ConexionBd conexion, TransaccionBd transaccion, string sql, Action<ComandoBd> parametros)
         {
-            using (MySqlCommand comando = new MySqlCommand(sql, conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(sql, conexion, transaccion))
             {
                 if (parametros != null)
                 {
@@ -1643,9 +1647,9 @@ namespace DigLab.conexion
         }
 
         /// <summary>Ejecuta y devuelve las filas tocadas (las encontradas, con MySql.Data).</summary>
-        private static int CambiarEnLaBase(MySqlConnection conexion, MySqlTransaction transaccion, string sql, Action<MySqlCommand> parametros)
+        private static int CambiarEnLaBase(ConexionBd conexion, TransaccionBd transaccion, string sql, Action<ComandoBd> parametros)
         {
-            using (MySqlCommand comando = new MySqlCommand(sql, conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(sql, conexion, transaccion))
             {
                 if (parametros != null)
                 {

@@ -620,7 +620,7 @@ namespace DigLab
 
             try
             {
-                using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     Dictionary<int, LecturaPersonal> personal = new Dictionary<int, LecturaPersonal>();
                     Dictionary<string, byte[]> imagenes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -2875,7 +2875,7 @@ namespace DigLab
                 }
                 else
                 {
-                    using (MySql.Data.MySqlClient.MySqlConnection conexion = new Conexion().GetConexion())
+                    using (ConexionBd conexion = new Conexion().GetConexion())
                     {
                         datos.ConAvisosDeRed = Esquema.EquiposSinInternet(conexion);
                     }

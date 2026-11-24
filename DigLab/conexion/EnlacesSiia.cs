@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -111,11 +111,11 @@ namespace DigLab.conexion
             // Primero UPDATE y, si no estaba, INSERT: MariaDB 5.5 pide para un
             // INSERT ... ON DUPLICATE KEY UPDATE permiso de UPDATE tambien en las
             // columnas que no cambia (numero_empleado), y digbit_equipo no lo tiene.
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 if (Escribir(conexion, @"
                     UPDATE siia_solicitudes SET nombre = @Nombre, apellido_paterno = @Paterno, apellido_materno = @Materno,
-                           nombre_completo = @Completo, correo = @Correo, tipo_siia = @Tipo, ultimo_intento = NOW(),
+                           nombre_completo = @Completo, correo = @Correo, tipo_siia = @Tipo, ultimo_intento = " + Bd.Ahora + @",
                            intentos = intentos + 1, estado = @Pendiente
                      WHERE numero_empleado = @Numero", numero, datos) > 0)
                 {
@@ -127,21 +127,21 @@ namespace DigLab.conexion
                     Escribir(conexion, @"
                         INSERT INTO siia_solicitudes (numero_empleado, nombre, apellido_paterno, apellido_materno, nombre_completo, correo, tipo_siia,
                                                       primer_intento, ultimo_intento, intentos, estado)
-                        VALUES (@Numero, @Nombre, @Paterno, @Materno, @Completo, @Correo, @Tipo, NOW(), NOW(), 1, @Pendiente)", numero, datos);
+                        VALUES (@Numero, @Nombre, @Paterno, @Materno, @Completo, @Correo, @Tipo, " + Bd.Ahora + @", " + Bd.Ahora + @", 1, @Pendiente)", numero, datos);
                 }
-                catch (MySqlException ex) when (ex.Number == 1062)
+                catch (SqlException ex) when (ErroresBd.ClaveDuplicada(ex))
                 {
                     // Otro equipo la dejo a la vez: un intento mas en la suya.
                     Escribir(conexion, @"
-                        UPDATE siia_solicitudes SET ultimo_intento = NOW(), intentos = intentos + 1, estado = @Pendiente
+                        UPDATE siia_solicitudes SET ultimo_intento = " + Bd.Ahora + @", intentos = intentos + 1, estado = @Pendiente
                          WHERE numero_empleado = @Numero", numero, datos);
                 }
             }
         }
 
-        private static int Escribir(MySqlConnection conexion, string sql, string numero, DatosSiia datos)
+        private static int Escribir(ConexionBd conexion, string sql, string numero, DatosSiia datos)
         {
-            using (MySqlCommand comando = new MySqlCommand(sql, conexion))
+            using (ComandoBd comando = new ComandoBd(sql, conexion))
             {
                 comando.Parameters.AddWithValue("@Numero", numero);
                 comando.Parameters.AddWithValue("@Nombre", Dato(datos == null ? null : datos.Nombre, LargoNombre));
@@ -158,8 +158,8 @@ namespace DigLab.conexion
         /// <summary>True si la administracion ya enlazo la cuenta de docente de ese numero. Lanza si no se puede leer.</summary>
         public static bool EstaEnlazado(string numero)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT COUNT(*) FROM usuarios WHERE numero_identificador = @Numero AND fk_tipo_usuario = @Tipo AND siia_enlazado_en IS NOT NULL", conexion))
             {
                 comando.Parameters.AddWithValue("@Numero", numero ?? "");
@@ -173,7 +173,7 @@ namespace DigLab.conexion
         /// <summary>Quien esta enlazado y quien espera. Sin db/24, LecturaEnlaces.Ninguna. Lanza si no se puede leer.</summary>
         public static LecturaEnlaces Leer()
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 if (!Esquema.EnlacesSiia(conexion))
                 {
@@ -181,11 +181,11 @@ namespace DigLab.conexion
                 }
 
                 LecturaEnlaces lectura = new LecturaEnlaces { Disponible = true };
-                using (MySqlCommand comando = new MySqlCommand(
+                using (ComandoBd comando = new ComandoBd(
                     "SELECT idusuarios, siia_enlazado_en FROM usuarios WHERE fk_tipo_usuario = @Tipo AND siia_enlazado_en IS NOT NULL", conexion))
                 {
                     comando.Parameters.AddWithValue("@Tipo", TiposUsuario.Profesor);
-                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    using (LectorBd lector = comando.ExecuteReader())
                     {
                         while (lector.Read())
                         {
@@ -200,17 +200,16 @@ namespace DigLab.conexion
         }
 
         /// <summary>Las pendientes, la del intento mas reciente primero (como mucho cuantas; 0 = todas).</summary>
-        private static List<SolicitudSiia> LeerPendientes(MySqlConnection conexion, int cuantas)
+        private static List<SolicitudSiia> LeerPendientes(ConexionBd conexion, int cuantas)
         {
             List<SolicitudSiia> pendientes = new List<SolicitudSiia>();
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT idsiia_solicitudes, numero_empleado, nombre, apellido_paterno, apellido_materno, nombre_completo, correo, tipo_siia,
+            using (ComandoBd comando = new ComandoBd(@"
+                SELECT " + (cuantas > 0 ? "TOP (" + cuantas.ToString(CultureInfo.InvariantCulture) + ") " : "") + @"idsiia_solicitudes, numero_empleado, nombre, apellido_paterno, apellido_materno, nombre_completo, correo, tipo_siia,
                        primer_intento, ultimo_intento, intentos
-                  FROM siia_solicitudes WHERE estado = @Pendiente ORDER BY ultimo_intento DESC, idsiia_solicitudes DESC"
-                + (cuantas > 0 ? " LIMIT " + cuantas.ToString(CultureInfo.InvariantCulture) : ""), conexion))
+                  FROM siia_solicitudes WHERE estado = @Pendiente ORDER BY ultimo_intento DESC, idsiia_solicitudes DESC", conexion))
             {
                 comando.Parameters.AddWithValue("@Pendiente", Pendiente);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -240,7 +239,7 @@ namespace DigLab.conexion
         /// hay (o sin db/24). Su momento es el ultimo intento: vuelve a ser nueva
         /// (y a avisar, como mucho una vez por hora) cuando alguien mas entra.
         /// </summary>
-        public static Alerta ParaAlertas(MySqlConnection conexion)
+        public static Alerta ParaAlertas(ConexionBd conexion)
         {
             if (!Esquema.EnlacesSiia(conexion))
             {
@@ -248,7 +247,7 @@ namespace DigLab.conexion
             }
 
             int cuantas;
-            using (MySqlCommand comando = new MySqlCommand("SELECT COUNT(*) FROM siia_solicitudes WHERE estado = @Pendiente", conexion))
+            using (ComandoBd comando = new ComandoBd("SELECT COUNT(*) FROM siia_solicitudes WHERE estado = @Pendiente", conexion))
             {
                 comando.Parameters.AddWithValue("@Pendiente", Pendiente);
                 cuantas = Convert.ToInt32(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -283,8 +282,8 @@ namespace DigLab.conexion
         public static void Enlazar(SolicitudSiia solicitud, ProfesorInfo docente)
         {
             Permisos.Exigir("Enlazar un docente con el SIIA");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ComprobarPendiente(conexion, transaccion, solicitud);
 
@@ -309,8 +308,8 @@ namespace DigLab.conexion
                         + "Revisa esa cuenta en Docentes o en Estudiantes.");
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    UPDATE usuarios SET numero_identificador = @Numero, siia_enlazado_en = NOW(), password = @SinHuella
+                using (ComandoBd comando = new ComandoBd(@"
+                    UPDATE usuarios SET numero_identificador = @Numero, siia_enlazado_en = " + Bd.Ahora + @", password = @SinHuella
                      WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo AND siia_enlazado_en IS NULL", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Numero", solicitud.Numero);
@@ -320,8 +319,8 @@ namespace DigLab.conexion
                     comando.ExecuteNonQuery();
                 }
 
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    UPDATE siia_solicitudes SET estado = @Enlazada, usuario_id = @Id, numero_anterior = @Antes, resuelta_en = NOW(), resuelta_por = @Admin
+                using (ComandoBd comando = new ComandoBd(@"
+                    UPDATE siia_solicitudes SET estado = @Enlazada, usuario_id = @Id, numero_anterior = @Antes, resuelta_en = " + Bd.Ahora + @", resuelta_por = @Admin
                      WHERE idsiia_solicitudes = @Solicitud", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Enlazada", Enlazada);
@@ -355,12 +354,12 @@ namespace DigLab.conexion
         public static void Descartar(SolicitudSiia solicitud)
         {
             Permisos.Exigir("Descartar una solicitud de enlace con el SIIA");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 ComprobarPendiente(conexion, transaccion, solicitud);
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    UPDATE siia_solicitudes SET estado = @Descartada, resuelta_en = NOW(), resuelta_por = @Admin WHERE idsiia_solicitudes = @Solicitud",
+                using (ComandoBd comando = new ComandoBd(@"
+                    UPDATE siia_solicitudes SET estado = @Descartada, resuelta_en = " + Bd.Ahora + @", resuelta_por = @Admin WHERE idsiia_solicitudes = @Solicitud",
                     conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Descartada", Descartada);
@@ -393,8 +392,8 @@ namespace DigLab.conexion
         public static string Desenlazar(ProfesorInfo docente)
         {
             Permisos.Exigir("Desenlazar un docente del SIIA");
-            using (MySqlConnection conexion = new Conexion().GetConexion())
-            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            using (ConexionBd conexion = new Conexion().GetConexion())
+            using (TransaccionBd transaccion = conexion.BeginTransaction())
             {
                 string numero;
                 bool enlazado;
@@ -406,9 +405,9 @@ namespace DigLab.conexion
                 }
 
                 string anterior = null;
-                using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT numero_anterior FROM siia_solicitudes WHERE usuario_id = @Id AND estado = @Enlazada
-                     ORDER BY resuelta_en DESC, idsiia_solicitudes DESC LIMIT 1", conexion, transaccion))
+                using (ComandoBd comando = new ComandoBd(@"
+                    SELECT TOP 1 numero_anterior FROM siia_solicitudes WHERE usuario_id = @Id AND estado = @Enlazada
+                     ORDER BY resuelta_en DESC, idsiia_solicitudes DESC", conexion, transaccion))
                 {
                     comando.Parameters.AddWithValue("@Id", docente.Id);
                     comando.Parameters.AddWithValue("@Enlazada", Enlazada);
@@ -420,7 +419,7 @@ namespace DigLab.conexion
                     && QuienTieneElNumero(conexion, transaccion, anterior, docente.Id) == null
                     ? anterior : Provisional(conexion, transaccion, docente.Id);
 
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     UPDATE usuarios SET numero_identificador = @Nuevo, siia_enlazado_en = NULL, password = @SinHuella
                      WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo", conexion, transaccion))
                 {
@@ -432,7 +431,7 @@ namespace DigLab.conexion
                 }
 
                 // Que el numero de empleado se pueda enlazar otra vez, con quien si es.
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     UPDATE siia_solicitudes SET estado = @Pendiente, usuario_id = NULL, numero_anterior = NULL, resuelta_en = NULL, resuelta_por = NULL
                      WHERE numero_empleado = @Numero", conexion, transaccion))
                 {
@@ -512,10 +511,10 @@ namespace DigLab.conexion
 
         // --- Interior ------------------------------------------------------------------
 
-        private static void ComprobarPendiente(MySqlConnection conexion, MySqlTransaction transaccion, SolicitudSiia solicitud)
+        private static void ComprobarPendiente(ConexionBd conexion, TransaccionBd transaccion, SolicitudSiia solicitud)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT estado FROM siia_solicitudes WHERE idsiia_solicitudes = @Solicitud FOR UPDATE", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT estado FROM siia_solicitudes WITH (UPDLOCK, HOLDLOCK) WHERE idsiia_solicitudes = @Solicitud", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Solicitud", solicitud.Id);
                 object estado = comando.ExecuteScalar();
@@ -526,16 +525,16 @@ namespace DigLab.conexion
             }
         }
 
-        private static void LeerDocente(MySqlConnection conexion, MySqlTransaction transaccion, int id, out string numero, out bool enlazado, out bool activo)
+        private static void LeerDocente(ConexionBd conexion, TransaccionBd transaccion, int id, out string numero, out bool enlazado, out bool activo)
         {
             string columnaActivo = Esquema.TieneBajas(conexion, transaccion) ? "activo" : "1 AS activo";
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT numero_identificador, siia_enlazado_en, " + columnaActivo + " FROM usuarios WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo FOR UPDATE",
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT numero_identificador, siia_enlazado_en, " + columnaActivo + " FROM usuarios WITH (UPDLOCK, HOLDLOCK) WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo",
                 conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Id", id);
                 comando.Parameters.AddWithValue("@Tipo", TiposUsuario.Profesor);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     if (!lector.Read())
                     {
@@ -550,15 +549,15 @@ namespace DigLab.conexion
         }
 
         /// <summary>"estudiante Ana Ruiz", si otra cuenta (no la de ese id) ya tiene ese numero; null si esta libre.</summary>
-        private static string QuienTieneElNumero(MySqlConnection conexion, MySqlTransaction transaccion, string numero, int salvoId)
+        private static string QuienTieneElNumero(ConexionBd conexion, TransaccionBd transaccion, string numero, int salvoId)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT fk_tipo_usuario, nombre, apellido_paterno FROM usuarios WHERE numero_identificador = @Numero AND idusuarios <> @Id LIMIT 1",
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 fk_tipo_usuario, nombre, apellido_paterno FROM usuarios WHERE numero_identificador = @Numero AND idusuarios <> @Id",
                 conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Numero", numero);
                 comando.Parameters.AddWithValue("@Id", salvoId);
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     if (!lector.Read())
                     {
@@ -574,7 +573,7 @@ namespace DigLab.conexion
         }
 
         /// <summary>"SINSIIA" y su id (con una letra mas si ya lo tiene otra cuenta): un numero provisional, como los del horario real.</summary>
-        private static string Provisional(MySqlConnection conexion, MySqlTransaction transaccion, int id)
+        private static string Provisional(ConexionBd conexion, TransaccionBd transaccion, int id)
         {
             string basico = "SINSIIA" + id.ToString(CultureInfo.InvariantCulture);
             foreach (string candidato in new[] { "" }.Concat("ABCDEFGHIJKLMNOPQRSTUVWXYZ".Select(c => c.ToString())))
@@ -589,10 +588,10 @@ namespace DigLab.conexion
             throw new ErrorDeDatos("No se encontró un número provisional libre para esta cuenta. Cámbiale el número en Docentes y vuelve a intentarlo.");
         }
 
-        private static object IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static object IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Yo LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Yo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Yo", Datos_User.getUser() ?? "");
                 object valor = comando.ExecuteScalar();
@@ -621,7 +620,7 @@ namespace DigLab.conexion
             return texto.Length == 0 ? (object)DBNull.Value : texto;
         }
 
-        private static string Texto(MySqlDataReader lector, string columna)
+        private static string Texto(LectorBd lector, string columna)
         {
             object valor = lector[columna];
             return valor == null || valor == DBNull.Value ? "" : Convert.ToString(valor, CultureInfo.InvariantCulture).Trim();

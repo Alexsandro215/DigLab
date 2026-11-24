@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using DigLab.Infraestructura;
-using MySql.Data.MySqlClient;
+using System.Data.SqlClient;
 
 namespace DigLab.conexion
 {
@@ -47,7 +47,7 @@ namespace DigLab.conexion
         /// <summary>Si la base ya las tiene (db/28) y esta cuenta puede leerlas. Lanza si no hay servidor.</summary>
         public static bool Disponibles()
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 return Esquema.MemoriasEmergencia(conexion);
             }
@@ -57,17 +57,17 @@ namespace DigLab.conexion
         public static List<MemoriaRegistrada> Vigentes()
         {
             List<MemoriaRegistrada> lista = new List<MemoriaRegistrada>();
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTabla(conexion);
-                using (MySqlCommand comando = new MySqlCommand(@"
+                using (ComandoBd comando = new ComandoBd(@"
                     SELECT m.idmemorias_emergencia, m.nombre, m.modelo, m.agregada_en,
-                           TRIM(CONCAT(IFNULL(u.nombre, ''), ' ', IFNULL(u.apellido_paterno, ''))) AS por
+                           TRIM(CONCAT(COALESCE(u.nombre, ''), ' ', COALESCE(u.apellido_paterno, ''))) AS por
                     FROM memorias_emergencia m
                     LEFT JOIN usuarios u ON u.idusuarios = m.agregada_por
                     WHERE m.quitada_en IS NULL
                     ORDER BY m.agregada_en, m.idmemorias_emergencia", conexion))
-                using (MySqlDataReader lector = comando.ExecuteReader())
+                using (LectorBd lector = comando.ExecuteReader())
                 {
                     while (lector.Read())
                     {
@@ -90,7 +90,7 @@ namespace DigLab.conexion
         /// Las huellas de las vigentes, o null si la base no tiene db/28 (o esta cuenta no
         /// puede leerla: lo avisa Esquema en el log). Lanza si no hay servidor.
         /// </summary>
-        public static List<HuellaDeMemoria> HuellasVigentes(MySqlConnection conexion, MySqlTransaction transaccion = null)
+        public static List<HuellaDeMemoria> HuellasVigentes(ConexionBd conexion, TransaccionBd transaccion = null)
         {
             if (!Esquema.MemoriasEmergencia(conexion, transaccion))
             {
@@ -98,10 +98,10 @@ namespace DigLab.conexion
             }
 
             List<HuellaDeMemoria> huellas = new List<HuellaDeMemoria>();
-            using (MySqlCommand comando = new MySqlCommand(
+            using (ComandoBd comando = new ComandoBd(
                 "SELECT idmemorias_emergencia, huella FROM memorias_emergencia WHERE quitada_en IS NULL ORDER BY idmemorias_emergencia",
                 conexion, transaccion))
-            using (MySqlDataReader lector = comando.ExecuteReader())
+            using (LectorBd lector = comando.ExecuteReader())
             {
                 while (lector.Read())
                 {
@@ -115,7 +115,7 @@ namespace DigLab.conexion
         /// <summary>El nombre con que ya esta registrada esa memoria, o null. Lanza si no hay servidor.</summary>
         public static string YaRegistrada(string serie)
         {
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTabla(conexion);
                 return NombreDeLaQueCoincide(conexion, null, serie, false);
@@ -145,10 +145,10 @@ namespace DigLab.conexion
             string huella = Contrasenas.Hash(memoria.Serie.Trim());
             string modelo = HistorialCambios.Limpiar(memoria.Modelo, LargoModelo);
             int id;
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTabla(conexion);
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     // FOR UPDATE: dos administradores a la vez no registran la misma dos veces.
                     string yaEsta = NombreDeLaQueCoincide(conexion, transaccion, memoria.Serie, true);
@@ -157,7 +157,7 @@ namespace DigLab.conexion
                         throw new ErrorDeDatos("Esa memoria ya está registrada como «" + yaEsta + "».");
                     }
 
-                    using (MySqlCommand contar = new MySqlCommand(
+                    using (ComandoBd contar = new ComandoBd(
                         "SELECT COUNT(*) FROM memorias_emergencia WHERE quitada_en IS NULL", conexion, transaccion))
                     {
                         if (Convert.ToInt32(contar.ExecuteScalar(), CultureInfo.InvariantCulture) >= MaximoVigentes)
@@ -166,7 +166,7 @@ namespace DigLab.conexion
                         }
                     }
 
-                    using (MySqlCommand repetido = new MySqlCommand(
+                    using (ComandoBd repetido = new ComandoBd(
                         "SELECT COUNT(*) FROM memorias_emergencia WHERE quitada_en IS NULL AND nombre = @Nombre", conexion, transaccion))
                     {
                         repetido.Parameters.AddWithValue("@Nombre", limpio);
@@ -176,9 +176,9 @@ namespace DigLab.conexion
                         }
                     }
 
-                    using (MySqlCommand comando = new MySqlCommand(@"
+                    using (ComandoBd comando = new ComandoBd(@"
                         INSERT INTO memorias_emergencia (nombre, modelo, huella, agregada_en, agregada_por)
-                        VALUES (@Nombre, @Modelo, @Huella, NOW(), @Por)", conexion, transaccion))
+                        VALUES (@Nombre, @Modelo, @Huella, " + Bd.Ahora + @", @Por)", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Nombre", limpio);
                         comando.Parameters.AddWithValue("@Modelo", (object)modelo ?? DBNull.Value);
@@ -210,14 +210,14 @@ namespace DigLab.conexion
         public static void Quitar(int id)
         {
             Permisos.ExigirMaster("Quitar la memoria de emergencia n.o " + id);
-            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (ConexionBd conexion = new Conexion().GetConexion())
             {
                 ExigirTabla(conexion);
-                using (MySqlTransaction transaccion = conexion.BeginTransaction())
+                using (TransaccionBd transaccion = conexion.BeginTransaction())
                 {
                     string nombre;
-                    using (MySqlCommand leer = new MySqlCommand(
-                        "SELECT nombre FROM memorias_emergencia WHERE idmemorias_emergencia = @Id AND quitada_en IS NULL FOR UPDATE", conexion, transaccion))
+                    using (ComandoBd leer = new ComandoBd(
+                        "SELECT nombre FROM memorias_emergencia WITH (UPDLOCK, HOLDLOCK) WHERE idmemorias_emergencia = @Id AND quitada_en IS NULL", conexion, transaccion))
                     {
                         leer.Parameters.AddWithValue("@Id", id);
                         nombre = Convert.ToString(leer.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -228,8 +228,8 @@ namespace DigLab.conexion
                         throw new ErrorDeDatos("Esa memoria ya no está registrada: alguien más la quitó. Actualiza la lista.");
                     }
 
-                    using (MySqlCommand comando = new MySqlCommand(@"
-                        UPDATE memorias_emergencia SET quitada_en = NOW(), quitada_por = @Por
+                    using (ComandoBd comando = new ComandoBd(@"
+                        UPDATE memorias_emergencia SET quitada_en = " + Bd.Ahora + @", quitada_por = @Por
                         WHERE idmemorias_emergencia = @Id AND quitada_en IS NULL", conexion, transaccion))
                     {
                         comando.Parameters.AddWithValue("@Id", id);
@@ -266,7 +266,7 @@ namespace DigLab.conexion
             DateTime ahora;
             try
             {
-                using (MySqlConnection conexion = new Conexion().GetConexion())
+                using (ConexionBd conexion = new Conexion().GetConexion())
                 {
                     huellas = HuellasVigentes(conexion);
                     if (huellas == null)
@@ -275,7 +275,7 @@ namespace DigLab.conexion
                         return 3;
                     }
 
-                    using (MySqlCommand comando = new MySqlCommand("SELECT NOW()", conexion))
+                    using (ComandoBd comando = new ComandoBd("SELECT " + Bd.Ahora + "", conexion))
                     {
                         ahora = Convert.ToDateTime(comando.ExecuteScalar(), CultureInfo.InvariantCulture);
                     }
@@ -302,12 +302,12 @@ namespace DigLab.conexion
         }
 
         /// <summary>El nombre de la vigente cuya huella es la de esa serie, o null. Un PBKDF2 por cada una.</summary>
-        private static string NombreDeLaQueCoincide(MySqlConnection conexion, MySqlTransaction transaccion, string serie, bool bloquear)
+        private static string NombreDeLaQueCoincide(ConexionBd conexion, TransaccionBd transaccion, string serie, bool bloquear)
         {
             List<KeyValuePair<string, string>> vigentes = new List<KeyValuePair<string, string>>();
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT nombre, huella FROM memorias_emergencia WHERE quitada_en IS NULL" + (bloquear ? " FOR UPDATE" : ""), conexion, transaccion))
-            using (MySqlDataReader lector = comando.ExecuteReader())
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT nombre, huella FROM memorias_emergencia" + (bloquear ? " WITH (UPDLOCK, HOLDLOCK)" : "") + " WHERE quitada_en IS NULL", conexion, transaccion))
+            using (LectorBd lector = comando.ExecuteReader())
             {
                 while (lector.Read())
                 {
@@ -336,7 +336,7 @@ namespace DigLab.conexion
             return null;
         }
 
-        private static void ExigirTabla(MySqlConnection conexion)
+        private static void ExigirTabla(ConexionBd conexion)
         {
             if (!Esquema.MemoriasEmergencia(conexion))
             {
@@ -344,10 +344,10 @@ namespace DigLab.conexion
             }
         }
 
-        private static object IdDeLaSesion(MySqlConnection conexion, MySqlTransaction transaccion)
+        private static object IdDeLaSesion(ConexionBd conexion, TransaccionBd transaccion)
         {
-            using (MySqlCommand comando = new MySqlCommand(
-                "SELECT idusuarios FROM usuarios WHERE numero_identificador = @Yo LIMIT 1", conexion, transaccion))
+            using (ComandoBd comando = new ComandoBd(
+                "SELECT TOP 1 idusuarios FROM usuarios WHERE numero_identificador = @Yo", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Yo", Datos_User.getUser() ?? "");
                 object valor = comando.ExecuteScalar();
