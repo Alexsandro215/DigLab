@@ -111,6 +111,10 @@ Cada computadora se instala otra vez con **DigLab-Setup.exe 2.0**, que pide:
 - **Usuario:** `diglab_admin` en la administración y `diglab_equipo` en los laboratorios.
 - **Contraseña:** la del inicio de sesión.
 
+**No publiques la 2.0 desde la 1.4** (Laboratorios › «Versión de DigLab...» o «Equipos y versiones»
+del master): los equipos se actualizarían solos a una versión que ya no se conecta a MySQL y se
+quedarían sin DigLab. El cambio a la 2.0 se hace a mano, equipo por equipo, con el Setup.
+
 Antes de instalar, comprueba la conexión y la lista de laboratorios. La conexión queda cifrada en el
 equipo, como en la 1.x. Si el equipo tenía la de MySQL, el Setup la descarta y vuelve a pedir los
 datos.
