@@ -7,8 +7,8 @@
     Necesita sqlcmd (viene con SQL Server; o "Microsoft Command Line Utilities for SQL Server") y una
     cuenta que pueda crear bases o, si la base ya existe, que sea db_owner de ella.
     Repetible: lo que ya esta no se cambia ni se borra.
-    No crea los inicios de sesion ni pone contrasenas: eso esta al final de 02_seguridad.sql, para que lo
-    haga quien administra el servidor.
+    No crea los inicios de sesion ni pone contrasenas: eso lo hace despues crear_cuentas.ps1 (o, a mano,
+    lo comentado al final de 02_seguridad.sql).
 
 .PARAMETER Servidor
     El servidor de SQL Server ("SERVIDOR", "SERVIDOR\INSTANCIA" o "SERVIDOR,PUERTO").
@@ -81,7 +81,7 @@ SELECT (SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0) AS tablas,
        (SELECT COUNT(*) FROM sys.triggers WHERE name = N'trg_usuarios_admin_protegido') AS disparador,
        DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS orden;
 "@)
-    'Listo. Siguen los inicios de sesion (final de 02_seguridad.sql) y, si hay datos de antes, copiar_datos.ps1.'
+    'Listo. Siguen las cuentas (crear_cuentas.ps1) y, si hay datos de antes, copiar_datos.ps1.'
 }
 finally {
     Remove-Item Env:\SQLCMDPASSWORD -ErrorAction SilentlyContinue

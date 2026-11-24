@@ -12,7 +12,8 @@ todos los equipos pasan a la 2.0.
 |---|---|
 | `instalar_bd.ps1` | Crea la base (o la completa) y le aplica los dos `.sql`. Repetible. |
 | `01_esquema.sql` | Las 37 tablas, sus índices y sus llaves foráneas. Repetible. |
-| `02_seguridad.sql` | Los 4 roles, sus permisos y el disparador que protege las cuentas de administración. Al final, comentados, los inicios de sesión que hay que crear. Repetible. |
+| `02_seguridad.sql` | Los 4 roles, sus permisos y el disparador que protege las cuentas de administración. Al final, comentados, los inicios de sesión (por si se hacen a mano). Repetible. |
+| `crear_cuentas.ps1` | Crea las 4 cuentas (inicios de sesión), cada una en su rol, pidiendo las contraseñas en pantalla, y comprueba que entren. Repetible. |
 | `copiar_datos.ps1` | Pasa los datos de la base de MySQL/MariaDB a la de SQL Server. Solo lee MySQL. |
 | `comparar_esquema.py` | Compara la estructura de un respaldo de MySQL con la de SQL Server (sin leer datos). |
 | `convertir_esquema.py` | Genera `01_esquema.sql` a partir de las tablas de MySQL. Solo para desarrollo. |
@@ -53,8 +54,20 @@ Sin PowerShell se puede hacer a mano en SQL Server Management Studio: crear la b
 
 ### 2. Los inicios de sesión
 
-Al final de `02_seguridad.sql` está, comentado, lo que hay que ejecutar. Son cuatro, cada uno con su
-contraseña propia y larga, y cada uno en **un** rol:
+Son cuatro, cada uno con su contraseña propia y larga, y cada uno en **un** rol. Lo más fácil:
+
+```powershell
+.\db\sqlserver\crear_cuentas.ps1 -Servidor SERVIDOR            # con la cuenta de Windows
+.\db\sqlserver\crear_cuentas.ps1 -Servidor SERVIDOR -Usuario sa # con un inicio de sesión
+```
+
+Pide cada contraseña dos veces (al menos 12 caracteres) y no la escribe en ningún archivo ni en la
+pantalla. Crea el inicio de sesión, su usuario en la base y lo mete en su rol. Al final entra con
+cada cuenta para comprobar que funciona. Si una cuenta ya existe, Enter sin escribir nada la deja como
+está. Necesita una cuenta que pueda crear inicios de sesión (sysadmin, o securityadmin y db_owner de
+la base). Si el servidor no está en modo mixto, lo dice y no hace nada.
+
+A mano, en Management Studio, es lo que está comentado al final de `02_seguridad.sql`.
 
 | Inicio de sesión | Rol | Quién lo usa |
 |---|---|---|
@@ -64,7 +77,8 @@ contraseña propia y larga, y cada uno en **un** rol:
 | `diglab_api` | `rol_diglab_api` | La API de recuperación de contraseña por correo (`api/`). |
 
 `diglab_consulta` no se teclea en ningún equipo: DigLab la toma de la tabla `configuracion`
-(`consulta_usuario` y `consulta_clave`, la última línea de `02_seguridad.sql`). Las contraseñas no
+(`consulta_usuario` y `consulta_clave`; las guarda `crear_cuentas.ps1`, o la última línea de
+`02_seguridad.sql`). Las contraseñas no
 van en ningún archivo del repositorio.
 
 Ninguna de estas cuentas puede cambiar tablas, borrar la base ni dar permisos. Para eso, la cuenta
@@ -167,7 +181,10 @@ El botón «Probar» de Ajustes, en DigLab, dice si falta algo.
 
 SQL Server 2019 Developer en la misma PC, la base creada con `instalar_bd.ps1`, las cuatro cuentas
 con sus roles y los datos de la base local de pruebas copiados con `copiar_datos.ps1` (873 filas,
-llaves sin problemas). Con DigLab 2.0:
+llaves sin problemas). También, en una base aparte, los pasos 1, 2 y 3 en el orden de esta guía:
+`crear_cuentas.ps1` creó o cambió cada cuenta, la dejó como estaba con Enter, rechazó una contraseña
+corta y volvió a enlazar un usuario que había perdido su inicio de sesión; luego `copiar_datos.ps1`
+respetó la cuenta de solo consulta y trajo la configuración de la base de antes. Con DigLab 2.0:
 
 - **Administración.** Como administrador de grupo y como master, todas las secciones y todas sus
   pestañas, sin un error de SQL Server.

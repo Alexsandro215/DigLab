@@ -179,7 +179,8 @@ GO
 -- =============================================================================
 -- 8) Los inicios de sesion (lo hace quien administra el servidor)
 -- =============================================================================
--- Uno por rol, con contrasena propia y larga. El servidor necesita el modo de
+-- Lo mas facil es crear_cuentas.ps1, que hace todo esto pidiendo las contrasenas.
+-- A mano: uno por rol, con contrasena propia y larga. El servidor necesita el modo de
 -- autenticacion mixto (SQL Server y Windows). Cambia CONTRASENA_... y quita los
 -- "-- ". Las contrasenas no van a ningun archivo del repositorio.
 --
