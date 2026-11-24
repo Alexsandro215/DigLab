@@ -98,6 +98,9 @@ Lo que no es igual en las dos bases, y cómo queda:
   `ordenes_equipos`): son instaladores de DigLab 1.x, que no funcionan con SQL Server.
 - `codigos_accesos.hora_salida` es texto en la base de la escuela y en SQL Server es `TIME`: se
   convierte. Una hora que no se entienda queda vacía y se cuenta en un AVISO al final.
+- `configuracion` se junta: las claves que ya pusiste en el paso 2 (`consulta_usuario` y
+  `consulta_clave`) se respetan, y lo demás (cómo funcionan los códigos, el SIIA, el correo…) viene
+  de la base de antes.
 - Las columnas de texto de la escuela más largas que las del repositorio (nombres y apellidos de
   100, `numero_identificador` de 45…) ya están así de largas en `01_esquema.sql`.
 

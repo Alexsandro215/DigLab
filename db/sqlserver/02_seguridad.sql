@@ -197,4 +197,7 @@ GO
 --
 -- Las responsables de laboratorio entran con diglab_consulta desde cualquier
 -- equipo: DigLab lee su usuario y su contrasena de configuracion (como en db/18).
--- INSERT INTO configuracion (clave, valor) VALUES (N'consulta_usuario', N'diglab_consulta'), (N'consulta_clave', N'CONTRASENA_CONSULTA');
+-- Sirve antes o despues de copiar_datos.ps1 (la copia respeta estas dos claves, y
+-- esto reemplaza las de la base de antes si ya se copiaron).
+-- MERGE configuracion AS d USING (VALUES (N'consulta_usuario', N'diglab_consulta'), (N'consulta_clave', N'CONTRASENA_CONSULTA')) AS o (clave, valor)
+--   ON d.clave = o.clave WHEN MATCHED THEN UPDATE SET valor = o.valor WHEN NOT MATCHED THEN INSERT (clave, valor) VALUES (o.clave, o.valor);

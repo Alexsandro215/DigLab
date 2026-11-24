@@ -20,6 +20,8 @@
         ordenes de los equipos): son instaladores de DigLab 1.x para MySQL, que no sirven con SQL Server.
 
     Si una tabla de SQL Server ya tiene filas, no se toca (salvo con -Vaciar, que antes la vacia).
+    La excepcion es configuracion, que se junta: las claves que ya estan en SQL Server (consulta_usuario
+    y consulta_clave, si ya se pusieron) se respetan y las demas se copian.
     La contrasena de MySQL se pide en pantalla (no va en la linea de comandos ni en ningun archivo).
 
 .PARAMETER MySql
@@ -108,11 +110,21 @@ try {
     foreach ($t in $tablas) {
         if ($Omitir -contains $t) { "  $t : no se copia (-Omitir)"; continue }
         if ($deMySql -notcontains $t) { "  $t : no esta en la base de antes, queda vacia"; continue }
-        $c.CommandText = "SELECT COUNT(*) FROM dbo.[$t]"
-        $ya = [int]$c.ExecuteScalar()
-        if ($ya -gt 0) {
-            if (-not $Vaciar) { "  $t : ya tiene $ya filas en SQL Server, se deja"; continue }
-            $c.CommandText = "DELETE FROM dbo.[$t]"; $null = $c.ExecuteNonQuery()
+        # configuracion se junta (aun con -Vaciar): las claves que ya estan en SQL Server, como las de la
+        # cuenta de solo consulta del paso 2, se respetan; las demas (modo de los codigos, SIIA, correo...)
+        # vienen de la base de antes.
+        $yaEstan = $null; $respetadas = @()
+        if ($t -eq 'configuracion') {
+            $yaEstan = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            $c.CommandText = 'SELECT clave FROM dbo.configuracion'
+            $r = $c.ExecuteReader(); while ($r.Read()) { $null = $yaEstan.Add($r.GetString(0)) }; $r.Close()
+        } else {
+            $c.CommandText = "SELECT COUNT(*) FROM dbo.[$t]"
+            $ya = [int]$c.ExecuteScalar()
+            if ($ya -gt 0) {
+                if (-not $Vaciar) { "  $t : ya tiene $ya filas en SQL Server, se deja"; continue }
+                $c.CommandText = "DELETE FROM dbo.[$t]"; $null = $c.ExecuteNonQuery()
+            }
         }
 
         # Las columnas y tipos de SQL Server mandan.
@@ -131,6 +143,10 @@ try {
         $fila = 0
         while ($lector.Read()) {
             $fila++
+            if ($yaEstan) {
+                $clave = [string]$lector.GetValue([Array]::IndexOf($nombres, 'clave'))
+                if ($yaEstan.Contains($clave)) { $respetadas += $clave; continue }
+            }
             $nueva = $destino.NewRow()
             foreach ($col in $destino.Columns) {
                 $idx = [Array]::IndexOf($nombres, $col.ColumnName)
@@ -161,7 +177,7 @@ try {
         $bulk.BulkCopyTimeout = 600
         foreach ($col in $destino.Columns) { $null = $bulk.ColumnMappings.Add($col.ColumnName, $col.ColumnName) }
         $bulk.WriteToServer($destino)
-        "  $t : $($destino.Rows.Count) filas"
+        "  $t : $($destino.Rows.Count) filas" + $(if ($respetadas.Count) { " (se respetan las que ya estaban en SQL Server: $($respetadas -join ', '))" } else { '' })
         $total += $destino.Rows.Count
     }
 
