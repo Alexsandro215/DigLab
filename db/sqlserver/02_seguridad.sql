@@ -137,7 +137,9 @@ GO
 GRANT SELECT ON dbo.usuarios (idusuarios, numero_identificador, nombre, correo, fk_tipo_usuario, activo) TO rol_diglab_api;
 GRANT UPDATE ON dbo.usuarios (password) TO rol_diglab_api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON dbo.recuperacion_contrasena TO rol_diglab_api;
-GRANT SELECT ON dbo.configuracion TO rol_diglab_api;
+-- configuracion no: guarda la contrasena de la cuenta de solo consulta y la API no la lee
+-- (se quita por si una version anterior de este archivo la dio).
+REVOKE SELECT ON dbo.configuracion FROM rol_diglab_api;
 GO
 
 -- -----------------------------------------------------------------------------

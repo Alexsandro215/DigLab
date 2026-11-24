@@ -184,7 +184,10 @@ con sus roles y los datos de la base local de pruebas copiados con `copiar_datos
 llaves sin problemas). También, en una base aparte, los pasos 1, 2 y 3 en el orden de esta guía:
 `crear_cuentas.ps1` creó o cambió cada cuenta, la dejó como estaba con Enter, rechazó una contraseña
 corta y volvió a enlazar un usuario que había perdido su inicio de sesión; luego `copiar_datos.ps1`
-respetó la cuenta de solo consulta y trajo la configuración de la base de antes. Con DigLab 2.0:
+respetó la cuenta de solo consulta y trajo la configuración de la base de antes. Y las 587 consultas
+de DigLab se compilaron en SQL Server sin ejecutarlas (también las que ninguna prueba recorre), y se
+probó con un inicio de sesión en español (el idioma cambia cómo SQL Server lee las fechas escritas
+como texto). Con DigLab 2.0:
 
 - **Administración.** Como administrador de grupo y como master, todas las secciones y todas sus
   pestañas, sin un error de SQL Server.

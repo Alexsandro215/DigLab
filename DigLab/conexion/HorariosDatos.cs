@@ -2539,8 +2539,9 @@ namespace DigLab.conexion
         private static void DesenlazarSesionDeHoy(ConexionBd conexion, TransaccionBd transaccion, int idFranja)
         {
             using (ComandoBd comando = new ComandoBd(@"
-                UPDATE codigos_accesos ca
+                UPDATE ca
                    SET ca.horarios_idhorarios = NULL
+                  FROM codigos_accesos ca
                  WHERE ca.horarios_idhorarios = @Id AND ca.fecha = " + Bd.Hoy + @"
                    AND " + SinRegistros(Esquema.AsistenciaDada(conexion, transaccion), "ca"), conexion, transaccion))
             {
@@ -5315,10 +5316,12 @@ namespace DigLab.conexion
                     for (int i = 0; i < tanda.Count; i++)
                     {
                         DateTime inicio = tanda[i].Value.Fecha + tanda[i].Value.Inicio;
-                        filas.Add("SELECT " + i + " AS i, @S" + i + " AS sesion, CAST(@D" + i + " AS DATETIME) AS desde, CAST(@H" + i + " AS DATETIME) AS hasta");
+                        // Las horas como DATETIME2, no como texto: un texto "aaaa-mm-dd hh:mm:ss" pasado a
+                        // DATETIME depende del idioma del inicio de sesion (en espanol cambia dia por mes).
+                        filas.Add("SELECT " + i + " AS i, @S" + i + " AS sesion, CAST(@D" + i + " AS DATETIME2(0)) AS desde, CAST(@H" + i + " AS DATETIME2(0)) AS hasta");
                         comando.Parameters.AddWithValue("@S" + i, tanda[i].Key.SesionId.Value);
-                        comando.Parameters.AddWithValue("@D" + i, (inicio - margen).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
-                        comando.Parameters.AddWithValue("@H" + i, (inicio + llenado).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                        comando.Parameters.AddWithValue("@D" + i, inicio - margen);
+                        comando.Parameters.AddWithValue("@H" + i, inicio + llenado);
                     }
 
                     comando.CommandText = @"
