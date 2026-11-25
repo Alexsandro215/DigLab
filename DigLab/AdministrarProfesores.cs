@@ -173,6 +173,8 @@ namespace DigLab
             // Enlazado / Pendiente (pidio enlace) / Sin enlazar: solo con db/24 (Recargar).
             grid.Columns.Add("enlace", "Enlace con el SIIA");
             grid.Columns["enlace"].Visible = false;
+            // Sin el sistema de correo para recuperar contrasenas, el correo no se ensena.
+            grid.Columns["correo"].Visible = RecuperacionContrasena.HaySistemaDeCorreo;
             // A 10 pt: el Correo entero a 1366 de ancho, tambien con Estado
             // (ColumnasDeLista.TextoEntero, al leer); las cortas, con el peso de su
             // encabezado entero (ListaDigLab no las deja mas angostas que su titulo),
@@ -289,9 +291,10 @@ namespace DigLab
         /// </summary>
         private static string Subtitulo()
         {
+            bool conCorreo = RecuperacionContrasena.HaySistemaDeCorreo;
             return (Permisos.VeCodigosDeProfesor
-                    ? "Busca por número de empleado, nombre, correo o código."
-                    : "Busca por número de empleado, nombre o correo.")
+                    ? (conCorreo ? "Busca por número de empleado, nombre, correo o código." : "Busca por número de empleado, nombre o código.")
+                    : (conCorreo ? "Busca por número de empleado, nombre o correo." : "Busca por número de empleado o nombre."))
                 + (Permisos.SoloConsulta
                     ? " Doble clic para ver todo lo suyo."
                     : " Doble clic para editar.")
@@ -405,7 +408,9 @@ namespace DigLab
             textoBusqueda.Clear();
             foreach (ProfesorInfo profesor in profesores)
             {
-                textoBusqueda[profesor.Id] = EstiloAdmin.Normalizar(profesor.Matricula + " " + profesor.NombreCompleto + " " + profesor.Correo
+                // Sin el sistema de correo, el correo no se ve: una fila no sale por algo que no se ve.
+                textoBusqueda[profesor.Id] = EstiloAdmin.Normalizar(profesor.Matricula + " " + profesor.NombreCompleto
+                    + (RecuperacionContrasena.HaySistemaDeCorreo ? " " + profesor.Correo : "")
                     + (conCodigo ? " " + profesor.Codigo : ""));
             }
 

@@ -337,7 +337,7 @@ namespace DigLab
             AgregarSeccion(fila, 2, "Mis bitácoras", "Todas tus sesiones: quién registró, qué reportó y su PDF.", AbrirBitacoras);
             if (conPerfil)
             {
-                AgregarSeccion(fila, 3, "Mi perfil", "Tu nombre, tu correo y tu contraseña.", AbrirPerfil);
+                AgregarSeccion(fila, 3, "Mi perfil", RecuperacionContrasena.HaySistemaDeCorreo ? "Tu nombre, tu correo y tu contraseña." : "Tu nombre y tu contraseña.", AbrirPerfil);
             }
 
             return fila;

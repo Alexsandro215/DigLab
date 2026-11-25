@@ -2754,7 +2754,7 @@ namespace DigLab
                 Font = new DrawingFont("Century Gothic", 10.5F),
                 LinkColor = Color.DarkGreen,
                 ActiveLinkColor = Color.Green,
-                Text = "Mi perfil (nombre, correo y contraseña)"
+                Text = RecuperacionContrasena.HaySistemaDeCorreo ? "Mi perfil (nombre, correo y contraseña)" : "Mi perfil (nombre y contraseña)"
             };
             enlace.LinkClicked += (s, e) => AbrirPerfil();
             return enlace;

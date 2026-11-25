@@ -24,6 +24,10 @@ namespace DigLab
         private const int Derecha = Izquierda + AnchoGrupos + 20;
         private const int AnchoDerecha = Ancho - Derecha - 24;
         private static readonly Color Gris = Color.FromArgb(90, 90, 90);
+        // Mas oscura que EstiloHorarios.LineaSuave: aqui tiene que verse que botones van con que cuadro.
+        private static readonly Color ColorLinea = Color.FromArgb(200, 209, 203);
+        // La ultima fila de botones de las dos columnas ("Borrar grupo" y los de las cuentas).
+        private const int FilaBotones = 522;
 
         private readonly ListBox lstGrupos;
         private readonly Label lblLaboratorios;
@@ -36,6 +40,7 @@ namespace DigLab
         private readonly Button btnBorrar;
         private readonly Button btnAgregar;
         private readonly Button btnQuitar;
+        private readonly Button btnEditar;
         private readonly Button btnNuevoAdmin;
         private MapaDeGrupos mapa = new MapaDeGrupos();
         // Mientras se llena la lista de laboratorios, marcar no es un cambio del usuario.
@@ -51,7 +56,7 @@ namespace DigLab
 
         private DialogoGrupos()
         {
-            EstiloHorarios.PrepararDialogo(this, "Grupos y administradores", new Size(Ancho, 640));
+            EstiloHorarios.PrepararDialogo(this, "Grupos y administradores", new Size(Ancho, 652));
             Controls.Add(EstiloAdmin.TituloDialogo("Grupos y administradores", 600));
             Controls.Add(new Label
             {
@@ -72,17 +77,22 @@ namespace DigLab
                 IntegralHeight = false,
                 ItemHeight = 22,
                 Location = new Point(Izquierda, 128),
-                Size = new Size(AnchoGrupos, 330)
+                Size = new Size(AnchoGrupos, 338)
             };
             lstGrupos.SelectedIndexChanged += (s, e) => MostrarGrupo();
             Controls.Add(lstGrupos);
-            Button btnNuevo = EstiloHorarios.CrearBoton("Nuevo grupo...", new Point(Izquierda, 468), new Size(145, 38));
+            Button btnNuevo = EstiloHorarios.CrearBoton("Nuevo grupo...", new Point(Izquierda, 476), new Size(145, 38));
             btnNuevo.Click += (s, e) => NuevoGrupo();
-            btnRenombrar = EstiloHorarios.CrearBoton("Renombrar...", new Point(Izquierda + 155, 468), new Size(145, 38));
+            btnRenombrar = EstiloHorarios.CrearBoton("Renombrar...", new Point(Izquierda + 155, 476), new Size(145, 38));
             btnRenombrar.Click += (s, e) => RenombrarGrupo();
-            btnBorrar = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Borrar grupo", new Point(Izquierda, 514), new Size(145, 38)));
+            btnBorrar = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Borrar grupo", new Point(Izquierda, FilaBotones), new Size(145, 38)));
             btnBorrar.Click += (s, e) => BorrarGrupo();
             Controls.AddRange(new Control[] { btnNuevo, btnRenombrar, btnBorrar });
+
+            // Lineas que dicen que botones son de que cuadro (pedido del 2026-11-24: "confunde un poco"):
+            // una vertical entre los grupos y lo del grupo elegido, y otra entre sus laboratorios y sus cuentas.
+            Controls.Add(Linea(new Point(Derecha - 11, 104), new Size(1, FilaBotones + 38 - 104)));
+            Controls.Add(Linea(new Point(Derecha, 300), new Size(AnchoDerecha, 1)));
 
             // Sus laboratorios.
             lblLaboratorios = EstiloHorarios.CrearEtiqueta("Laboratorios del grupo", new Point(Derecha, 104));
@@ -103,46 +113,63 @@ namespace DigLab
             Controls.Add(chkLaboratorios);
 
             // Quien esta en el.
-            lblCuentas = EstiloHorarios.CrearEtiqueta("Administradores y responsables del grupo", new Point(Derecha, 302));
+            lblCuentas = EstiloHorarios.CrearEtiqueta("Administradores y responsables del grupo", new Point(Derecha, 312));
             lblCuentas.AutoSize = false;
             lblCuentas.Size = new Size(AnchoDerecha, 22);
             Controls.Add(lblCuentas);
-            gridCuentas = EstiloHorarios.CrearGrid(new Point(Derecha, 326), new Size(AnchoDerecha, 132));
+            // Cuatro renglones a la vista (con 132 px se veian dos y medio).
+            gridCuentas = EstiloHorarios.CrearGrid(new Point(Derecha, 336), new Size(AnchoDerecha, FilaBotones - 10 - 336));
             gridCuentas.Columns.Add("nombre", "Nombre");
-            gridCuentas.Columns.Add("numero", "Número");
+            gridCuentas.Columns.Add("numero", "Usuario");
             gridCuentas.Columns.Add("tipo", "Cuenta");
             gridCuentas.Columns.Add("estado", "Estado");
-            EstiloHorarios.Pesos(gridCuentas, 300, 130, 170, 110);
-            gridCuentas.SelectionChanged += (s, e) => btnQuitar.Enabled = CuentaElegida() != null;
+            // "Responsable (solo ve)" entero.
+            EstiloHorarios.Pesos(gridCuentas, 270, 130, 210, 100);
+            gridCuentas.SelectionChanged += (s, e) => ActivarBotonesDeCuenta();
+            // Doble clic: como "Editar..." (un administrador se edita aqui; una responsable, en Docentes).
+            gridCuentas.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) EditarCuenta(); };
             Controls.Add(gridCuentas);
-            btnAgregar = EstiloHorarios.CrearBoton("Agregar al grupo...", new Point(Derecha, 468), new Size(200, 38));
+            btnAgregar = EstiloHorarios.CrearBoton("Agregar al grupo...", new Point(Derecha, FilaBotones), new Size(180, 38));
             btnAgregar.Click += (s, e) => AgregarCuenta();
-            btnQuitar = EstiloHorarios.CrearBoton("Quitar del grupo...", new Point(Derecha + 210, 468), new Size(190, 38));
+            btnQuitar = EstiloHorarios.CrearBoton("Quitar del grupo...", new Point(Derecha + 190, FilaBotones), new Size(170, 38));
             btnQuitar.Click += (s, e) => QuitarCuenta();
-            btnNuevoAdmin = EstiloHorarios.CrearBoton("Registrar administrador...", new Point(Derecha + AnchoDerecha - 250, 468), new Size(250, 38));
+            btnEditar = EstiloHorarios.CrearBoton("Editar...", new Point(Derecha + 370, FilaBotones), new Size(110, 38));
+            btnEditar.Click += (s, e) => EditarCuenta();
+            btnEditar.Enabled = false;
+            btnNuevoAdmin = EstiloHorarios.CrearBoton("Registrar administrador...", new Point(Derecha + AnchoDerecha - 230, FilaBotones), new Size(230, 38));
             btnNuevoAdmin.Click += (s, e) => RegistrarAdministrador();
-            Controls.AddRange(new Control[] { btnAgregar, btnQuitar, btnNuevoAdmin });
+            Controls.AddRange(new Control[] { btnAgregar, btnQuitar, btnEditar, btnNuevoAdmin });
 
+            // Abajo, de lado a lado: no son de un cuadro sino de toda la ventana (quien es la
+            // administracion general y lo que salio de cualquier cambio), junto a Cerrar.
+            int pie = FilaBotones + 38 + 14;
+            Controls.Add(Linea(new Point(Izquierda, pie), new Size(Ancho - 2 * Izquierda, 1)));
+            int anchoPie = Ancho - 2 * Izquierda - 120 - 20;
             lblMaster = new Label
             {
                 AutoSize = false,
                 AutoEllipsis = true,
                 Font = new DrawingFont("Century Gothic", 9.5F),
-                ForeColor = EstiloAdmin.TextoOscuro,
-                Location = new Point(Derecha, 514),
-                Size = new Size(AnchoDerecha, 22)
+                ForeColor = EstiloAdmin.TextoSecundario,
+                Location = new Point(Izquierda, pie + 10),
+                Size = new Size(anchoPie, 22)
             };
             Controls.Add(lblMaster);
-            lblError = EstiloAdmin.LineaError(new Point(Derecha, 538), AnchoDerecha, 36);
+            lblError = EstiloAdmin.LineaError(new Point(Izquierda, pie + 34), anchoPie, 36);
             Controls.Add(lblError);
 
-            Button btnCerrar = EstiloHorarios.CrearBoton("Cerrar", new Point(Ancho - 24 - 120, 584), new Size(120, 40));
+            Button btnCerrar = EstiloHorarios.CrearBoton("Cerrar", new Point(Ancho - 24 - 120, pie + 18), new Size(120, 40));
             btnCerrar.DialogResult = DialogResult.Cancel;
             CancelButton = btnCerrar;
             Controls.Add(btnCerrar);
             ClientSize = new Size(Ancho, ClientSize.Height + EstiloAdmin.AireBajoBotones);
 
             Shown += (s, e) => Leer(null);
+        }
+
+        private static Label Linea(Point posicion, Size tamano)
+        {
+            return new Label { AutoSize = false, BackColor = ColorLinea, Location = posicion, Size = tamano };
         }
 
         private GrupoInfo GrupoElegido()
@@ -175,7 +202,8 @@ namespace DigLab
         }
 
         /// <summary>Vuelve a leer todo y deja elegido ese grupo (o el que estaba).</summary>
-        private void Leer(int? elegir)
+        /// <summary>Vuelve a leer los grupos. False si no pudo: el aviso rojo ya lo dice y no se tapa con un «listo».</summary>
+        private bool Leer(int? elegir)
         {
             int? antes = elegir ?? GrupoElegido()?.Id;
             try
@@ -185,14 +213,16 @@ namespace DigLab
             }
             catch (ErrorDeDatos ex)
             {
+                lblError.ForeColor = RojoError;
                 lblError.Text = ex.Message;
-                return;
+                return false;
             }
             catch (Exception ex)
             {
                 Log.Error("Leer los grupos de laboratorios", ex);
+                lblError.ForeColor = RojoError;
                 lblError.Text = AvisoDeFalloAdmin.Texto("No se pudieron leer los grupos", ex);
-                return;
+                return false;
             }
             finally
             {
@@ -221,6 +251,7 @@ namespace DigLab
             lblMaster.Text = "Administración general (master): " + (masters.Count == 0 ? "nadie" : string.Join(", ", masters.Select(c => c.Nombre)))
                 + ". Laboratorios sin grupo: " + mapa.Laboratorios.Count(l => !l.Grupo.HasValue) + ".";
             MostrarGrupo();
+            return true;
         }
 
         /// <summary>Los laboratorios y las cuentas del grupo elegido.</summary>
@@ -271,7 +302,19 @@ namespace DigLab
                 ListaDigLab.PonerTextoVacio(gridCuentas, mapa.Grupos.Count == 0 ? "Todavía no hay grupos: empieza con «Nuevo grupo...»." : "Elige un grupo.");
             }
 
-            btnQuitar.Enabled = CuentaElegida() != null;
+            ActivarBotonesDeCuenta();
+        }
+
+        /// <summary>"Quitar" y "Editar" con cualquier cuenta elegida ("Editar" con una responsable dice donde se edita).</summary>
+        private void ActivarBotonesDeCuenta()
+        {
+            CuentaDeGrupo cuenta = CuentaElegida();
+            btnQuitar.Enabled = cuenta != null;
+            if (btnEditar != null)
+            {
+                // Tambien con una responsable: en gris no decia por que; asi dice donde se edita (EditarCuenta).
+                btnEditar.Enabled = cuenta != null;
+            }
         }
 
         private void NuevoGrupo()
@@ -287,8 +330,8 @@ namespace DigLab
             {
                 int id = GruposDatos.CrearGrupo(nombre);
                 lblError.Text = "";
-                Leer(id);
-                Listo("Grupo «" + nombre + "» creado. Ahora marca sus laboratorios y agrega a sus administradores.");
+                if (Leer(id))
+                    Listo("Grupo «" + nombre + "» creado. Ahora marca sus laboratorios y agrega a sus administradores.");
             }
             catch (Exception ex)
             {
@@ -310,8 +353,8 @@ namespace DigLab
             {
                 GruposDatos.RenombrarGrupo(grupo.Id, grupo.Nombre, nombre);
                 lblError.Text = "";
-                Leer(grupo.Id);
-                Listo("Ahora se llama «" + nombre + "».");
+                if (Leer(grupo.Id))
+                    Listo("Ahora se llama «" + nombre + "».");
             }
             catch (Exception ex)
             {
@@ -336,8 +379,8 @@ namespace DigLab
             {
                 GruposDatos.BorrarGrupo(grupo.Id, grupo.Nombre);
                 lblError.Text = "";
-                Leer(null);
-                Listo("Se borró el grupo «" + grupo.Nombre + "».");
+                if (Leer(null))
+                    Listo("Se borró el grupo «" + grupo.Nombre + "».");
             }
             catch (Exception ex)
             {
@@ -372,6 +415,15 @@ namespace DigLab
                 return;
             }
 
+            // Quitarlo tambien se pregunta (pedido del 2026-11-24): con un solo clic se iba sin querer.
+            if (!meter && !DialogoConfirmacion.Preguntar(this, "Quitar del grupo",
+                "¿Quitar «" + laboratorio.Nombre + "» de «" + grupo.Nombre + "»?",
+                "Los administradores de «" + grupo.Nombre + "» dejarán de verlo. Quedará sin grupo: solo lo verá la administración general.", "Quitar"))
+            {
+                e.NewValue = e.CurrentValue;
+                return;
+            }
+
             string hecho = meter ? "«" + laboratorio.Nombre + "» ya es de «" + grupo.Nombre + "»." : "«" + laboratorio.Nombre + "» quedó sin grupo.";
             try
             {
@@ -388,8 +440,8 @@ namespace DigLab
             // Despues de que la lista termine de marcarse: Leer la vuelve a llenar.
             BeginInvoke((Action)(() =>
             {
-                Leer(grupo.Id);
-                Listo(hecho);
+                if (Leer(grupo.Id))
+                    Listo(hecho);
             }));
         }
 
@@ -420,8 +472,8 @@ namespace DigLab
             {
                 GruposDatos.PonerCuenta(cuenta.Id, cuenta.Nombre, grupo.Id, antes, grupo.Nombre);
                 lblError.Text = "";
-                Leer(grupo.Id);
-                Listo(cuenta.Nombre + " ya está en «" + grupo.Nombre + "».");
+                if (Leer(grupo.Id))
+                    Listo(cuenta.Nombre + " ya está en «" + grupo.Nombre + "».");
             }
             catch (Exception ex)
             {
@@ -448,8 +500,8 @@ namespace DigLab
             {
                 GruposDatos.PonerCuenta(cuenta.Id, cuenta.Nombre, null, grupo.Nombre, null);
                 lblError.Text = "";
-                Leer(grupo.Id);
-                Listo(cuenta.Nombre + " ya no está en «" + grupo.Nombre + "»" + (cuenta.EsAdministrador ? ": ahora es administración general." : "."));
+                if (Leer(grupo.Id))
+                    Listo(cuenta.Nombre + " ya no está en «" + grupo.Nombre + "»" + (cuenta.EsAdministrador ? ": ahora es administración general." : "."));
             }
             catch (Exception ex)
             {
@@ -478,8 +530,8 @@ namespace DigLab
             {
                 GruposDatos.PonerCuentaNueva(numero, grupo.Id, grupo.Nombre);
                 lblError.Text = "";
-                Leer(grupo.Id);
-                Listo("Se registró la cuenta " + numero + " como administrador de «" + grupo.Nombre + "». Ya puede entrar con su contraseña.");
+                if (Leer(grupo.Id))
+                    Listo("Se registró la cuenta " + numero + " como administrador de «" + grupo.Nombre + "». Ya puede entrar con su contraseña.");
                 return;
             }
             catch (Exception ex)
@@ -493,6 +545,74 @@ namespace DigLab
 
         private static readonly Color VerdeListo = Color.FromArgb(0, 120, 60);
         private static readonly Color RojoError = Color.FromArgb(190, 30, 30);
+
+        /// <summary>
+        /// El usuario, el nombre y la contrasena de un administrador del grupo (pedido del 2026-11-24):
+        /// no dependen del SIIA, asi que el master los cambia cuando quiera. Si cambia el usuario, entra
+        /// con el nuevo la proxima vez que inicie sesion. Las responsables se editan en Docentes.
+        /// </summary>
+        private void EditarCuenta()
+        {
+            GrupoInfo grupo = GrupoElegido();
+            CuentaDeGrupo cuenta = CuentaElegida();
+            if (grupo == null || cuenta == null) return;
+            if (!cuenta.EsAdministrador)
+            {
+                // Con «Editar...» o doble clic en una responsable: se edita en Docentes, no aqui.
+                lblError.ForeColor = Gris;
+                lblError.Text = "A las personas responsables se les edita en Docentes › «Responsables de laboratorio...».";
+                return;
+            }
+
+            if (Permisos.Bloquear(this, "Editar un administrador")) return;
+            UsuarioInfo existente;
+            try
+            {
+                existente = GruposDatos.LeerAdministrador(cuenta.Id);
+            }
+            catch (Exception ex)
+            {
+                Fallo("Leer la cuenta de " + cuenta.Nombre, ex);
+                return;
+            }
+
+            if (existente == null)
+            {
+                Leer(grupo.Id);
+                lblError.ForeColor = RojoError;
+                lblError.Text = cuenta.Nombre + " ya no es administrador o se borró su cuenta mientras tanto.";
+                return;
+            }
+
+            string usuario;
+            string nombre;
+            using (DialogoUsuario dialogo = new DialogoUsuario(new AdministradoresDatos(), existente, 0))
+            {
+                dialogo.Text = "Editar administrador del grupo «" + grupo.Nombre + "»";
+                if (dialogo.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                usuario = dialogo.IdentificadorGuardado;
+                nombre = dialogo.NombreGuardado;
+            }
+
+            lblError.Text = "";
+            bool releido = Leer(grupo.Id);
+            // Sin distinguir mayusculas, como la base: "Ana" y "ana" son la misma cuenta.
+            bool otroUsuario = !string.Equals(usuario, existente.Matricula, StringComparison.OrdinalIgnoreCase);
+            if (releido) Listo("Se guardaron los cambios de " + nombre + (otroUsuario ? ": ahora entra con el usuario " + usuario + "." : "."));
+            if (otroUsuario)
+            {
+                // Su sesion abierta sigue con el usuario de antes (Datos_User): no le aceptaria la
+                // contrasena para los cambios y, a los 3 intentos, la cerraria.
+                MessageBox.Show(this, "Desde ahora " + nombre + " entra con el usuario " + usuario + "." + Environment.NewLine + Environment.NewLine
+                    + "Si tiene DigLab abierto, que cierre sesión y vuelva a entrar con él: hasta entonces, "
+                    + "DigLab no le aceptará su contraseña cuando se la pida para un cambio.",
+                    "Usuario cambiado", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
 
         /// <summary>Lo que salio bien, en verde en la linea de avisos (criterio "operacion exitosa").</summary>
         private void Listo(string texto)
