@@ -427,6 +427,41 @@ namespace DigLab.conexion
             PonerCuenta(id, nombre, idGrupo, null, grupo);
         }
 
+        /// <summary>
+        /// Un administrador (tipo 3) por su id, para editarlo desde «Grupos y administradores» (pedido del
+        /// 2026-11-24). Null si ya no existe o ya no es administrador.
+        /// </summary>
+        public static UsuarioInfo LeerAdministrador(int id)
+        {
+            ExigirMaster("Editar un administrador");
+            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (MySqlCommand comando = new MySqlCommand(
+                "SELECT idusuarios, numero_identificador, nombre, apellido_paterno, apellido_materno, correo FROM usuarios WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo", conexion))
+            {
+                comando.Parameters.AddWithValue("@Id", id);
+                comando.Parameters.AddWithValue("@Tipo", TiposUsuario.Administrador);
+                using (MySqlDataReader lector = comando.ExecuteReader())
+                {
+                    if (!lector.Read())
+                    {
+                        return null;
+                    }
+
+                    Func<int, string> texto = i => lector.IsDBNull(i) ? "" : Convert.ToString(lector.GetValue(i), CultureInfo.InvariantCulture);
+                    return new UsuarioInfo
+                    {
+                        Id = Convert.ToInt32(lector.GetValue(0), CultureInfo.InvariantCulture),
+                        Matricula = texto(1),
+                        Nombre = texto(2),
+                        ApellidoPaterno = texto(3),
+                        ApellidoMaterno = texto(4),
+                        Correo = texto(5),
+                        Activo = true
+                    };
+                }
+            }
+        }
+
         /// <summary>Que al meter a alguien en un grupo quede al menos otro administrador activo sin grupo.</summary>
         private static void ComprobarQueQuedaMaster(MySqlConnection conexion, MySqlTransaction transaccion, int idUsuario)
         {
@@ -525,12 +560,41 @@ namespace DigLab.conexion
 
         public override string NombreIdentificador
         {
-            get { return "el número de empleado"; }
+            get { return "el usuario"; }
         }
 
         protected override string NombreDelTipo
         {
             get { return "administrador"; }
+        }
+
+        // Solo la administracion general crea, edita o da de baja administradores. Antes solo lo
+        // exigia la lectura (LeerAdministrador): ahora tambien lo que escribe (auditoria del 2026-11-24).
+        protected override void ExigirPermiso(string accion)
+        {
+            Permisos.ExigirMaster(accion);
+        }
+
+        // Editar un administrador deja su renglon en el historial, como agregarlo o quitarlo de un grupo.
+        protected override void AnotarCambio(MySqlConnection conexion, MySqlTransaction transaccion, int id, string identificadorAntes,
+            DatosUsuario datos, bool conContrasena)
+        {
+            string nombre = string.Join(" ", new[] { datos.Nombre, datos.ApellidoPaterno, datos.ApellidoMaterno }
+                .Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()));
+            bool otroUsuario = !string.Equals(identificadorAntes ?? "", datos.Matricula ?? "", StringComparison.OrdinalIgnoreCase);
+            HistorialCambios.Anotar(conexion, transaccion, new CambioPorAnotar
+            {
+                Tipo = TipoDeCambio.Cuenta,
+                Accion = AccionDeCambio.Editar,
+                Tabla = "usuarios",
+                RegistroId = id,
+                Descripcion = "Se editó la cuenta de administrador de " + nombre
+                    + (otroUsuario ? ": ahora entra con el usuario " + datos.Matricula : "")
+                    + (conContrasena ? (otroUsuario ? ", y" : ":") + " tiene contraseña nueva" : "") + ".",
+                Antes = HistorialCambios.Datos("Usuario", identificadorAntes ?? ""),
+                Despues = conContrasena ? HistorialCambios.Datos("Usuario", datos.Matricula ?? "", "Contraseña", "Nueva")
+                    : HistorialCambios.Datos("Usuario", datos.Matricula ?? "")
+            });
         }
     }
 }

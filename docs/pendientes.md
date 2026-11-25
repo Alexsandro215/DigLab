@@ -407,6 +407,27 @@ Pedido: «las actualizaciones ya no serán desde ADMIN, será desde el master; e
   - **Con datos reales, 15 de las 29 clases de DESARROLLO DE SOFTWARE también tienen horas en otros laboratorios**, así que ese laboratorio solo en un grupo no puede aplicar. Con el plan del usuario no pasa: un grupo con todos los laboratorios actuales y otro prestado sin maestros. Si un día se parten, cada grupo debe juntar los laboratorios entre los que rotan las clases. **Decisión del usuario (2026-11-23): se deja así (no aplicar y avisar); si llega a pasar, los administradores lo resuelven entre ellos.** No cree que suceda.
   - Una vez, recién actualizada la VM de la administración (un CPU), el primer inicio de sesión dijo «Sin conexión», porque la red de la VM tardó más de 4 s. El segundo intento entró.
 
+### 1t. DigLab 1.4.1: sin correo, administradores con usuario y Grupos más claro (pedido del usuario, 2026-11-24; sin migración)
+
+- **Sin correo en ninguna parte.** La escuela no tiene sistema de correo y el SIIA maneja las cuentas de docentes y estudiantes. Un solo interruptor, `RecuperacionContrasena.HaySistemaDeCorreo = false`, quita el correo de:
+  - registrar y editar cuentas, Mi perfil, las listas (columna y búsqueda) y los textos de ayuda;
+  - Ajustes: la sección «Recuperar contraseña por correo» y lo que el aviso de privacidad decía de ella.
+
+  «¿Olvidaste tu contraseña?» ya no manda códigos, aunque la base tenga una dirección guardada. El correo que ya tuviera una cuenta se conserva. Si algún día hay sistema de correo, se cambia el interruptor y vuelve todo.
+- **Administradores con un usuario libre**, que no depende del SIIA ni es el número de empleado. En «Grupos y administradores», «Editar...» o doble clic cambia su usuario, su nombre o su contraseña.
+  - Registrar a uno, o cambiarle el usuario o la contraseña, pide la contraseña del master.
+  - El cambio queda en el historial como «Administrador editado».
+  - Guardar exige ser master en la capa de datos (`AdministradoresDatos.ExigirPermiso`).
+  - Si se le cambia el usuario con la sesión abierta, se avisa que vuelva a entrar.
+  - Con una persona responsable, «Editar...» dice dónde se edita (Docentes › «Responsables de laboratorio...»).
+- **Grupos y administradores más claro:**
+  - líneas que separan los grupos, sus laboratorios y sus cuentas;
+  - abajo, de lado a lado, quién es el master y el aviso de lo que salió;
+  - la tabla de cuentas con cuatro renglones;
+  - quitar un laboratorio del grupo pregunta antes.
+- **Auditorías del 2026-11-24.** Hubo dos, y lo que encontraron está arreglado. Se probó en la copia local (MySQL) y en el SQL Server local con la 2.0. En la 2.0 (rama `sql-server`) va lo mismo.
+- **Diseño en Figma:** Fig 154, 155 y 165 al día, y Fig 166 nueva (quitar un laboratorio del grupo).
+
 ### 1k. Aviso del SIIA en el inicio de sesión (pedido del usuario, 2026-11-07)
 
 En el kiosco, con la entrada de los estudiantes por el SIIA encendida en Ajustes, en lugar del subtítulo gris sale un recuadro verde: «Entra con tu cuenta del SIIA: la misma matrícula y contraseña con las que consultas tus calificaciones.» En el paso del NIP se quita. Sin el SIIA, todo como antes. En los equipos de la administración y de los docentes no cambia.

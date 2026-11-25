@@ -87,10 +87,20 @@ namespace DigLab
             get { return datos.Tipo == TiposUsuario.Administrador; }
         }
 
+        /// <summary>
+        /// Con su correo solo si la escuela tiene el sistema para recuperar contrasenas
+        /// (RecuperacionContrasena.HaySistemaDeCorreo; hoy no). La administracion nunca: la API no
+        /// recupera la suya. Sin la caja, el correo que ya tuviera se conserva al guardar.
+        /// </summary>
+        private bool ConCorreo
+        {
+            get { return RecuperacionContrasena.HaySistemaDeCorreo && !EsAdministrador; }
+        }
+
         private void Construir()
         {
             // Los datos (nombre, correo y, el alumno, su carrera) y debajo la contrasena.
-            int finDatos = 84 + Fila * (EsAlumno ? 3 : 2);
+            int finDatos = 84 + Fila * ((EsAlumno ? 3 : 2) - (ConCorreo ? 0 : 1));
             int finContrasena = finDatos + 90 + Fila;
             // Debajo, la linea de error (tres renglones) y los botones.
             EstiloHorarios.PrepararDialogo(this, "Mi perfil", new Size(Ancho, finContrasena + 62 + 64));
@@ -142,10 +152,18 @@ namespace DigLab
             y += Fila;
             // El administrador no recupera su contrasena por correo (api/recuperar.php).
             // Con el SIIA, la contrasena se recupera en el SIIA, no con este correo.
-            txtCorreo = Campo(EsAdministrador || contrasenaDelSiia ? "Correo" : "Correo (para recuperar tu contraseña)", 24, y, Columna2 + AnchoCampo - 24);
-            // En la base de la escuela correo es VARCHAR(45).
-            txtCorreo.MaxLength = ReglasCuenta.LargoMaximoCorreo;
-            y += Fila;
+            if (ConCorreo)
+            {
+                txtCorreo = Campo(contrasenaDelSiia ? "Correo" : "Correo (para recuperar tu contraseña)", 24, y, Columna2 + AnchoCampo - 24);
+                // En la base de la escuela correo es VARCHAR(45).
+                txtCorreo.MaxLength = ReglasCuenta.LargoMaximoCorreo;
+                y += Fila;
+            }
+            else
+            {
+                // Sin caja: guarda el que ya tuviera (Cargar lo pone aqui).
+                txtCorreo = new TextBox();
+            }
 
             if (EsAlumno)
             {
@@ -180,7 +198,8 @@ namespace DigLab
                 Size = new Size(Ancho - 48, 34),
                 Text = contrasenaDelSiia
                     ? "Tu contraseña es la del SIIA del TESCHI: se cambia en el SIIA, no aquí. Para cambiar tu correo, escribe la contraseña y el NIP con los que entraste."
-                    : "Para cambiar tu contraseña o tu correo, escribe la actual. Si no quieres otra contraseña, deja vacías las otras dos."
+                    : ConCorreo ? "Para cambiar tu contraseña o tu correo, escribe la actual. Si no quieres otra contraseña, deja vacías las otras dos."
+                    : "Para cambiar tu contraseña, escribe la actual y la nueva dos veces."
             });
             y += 90;
 
@@ -247,7 +266,7 @@ namespace DigLab
             btnGuardar = EstiloAdmin.BotonesDialogo(this, "Guardar", Guardar);
             // Sin modal, DialogResult no cierra la ventana: Cancelar y Esc la cierran aqui.
             ((Button)CancelButton).Click += (s, e) => Close();
-            ActiveControl = cambiaNombre ? txtNombre : txtCorreo;
+            ActiveControl = cambiaNombre ? txtNombre : ConCorreo ? (Control)txtCorreo : txtActual;
         }
 
         /// <summary>Con que entra y quien lo cambia: el identificador no se edita aqui.</summary>
@@ -383,7 +402,8 @@ namespace DigLab
             }
 
             string correo = txtCorreo.Text.Trim();
-            string problemaCorreo = ReglasCuenta.ProblemaDeCorreo(correo);
+            // Sin la caja (ConCorreo) no se revisa: es el que ya tenia y no se cambia aqui.
+            string problemaCorreo = ConCorreo ? ReglasCuenta.ProblemaDeCorreo(correo) : null;
             if (problemaCorreo != null)
             {
                 // Es a donde le llega el codigo de "Olvidaste tu contrasena?": uno mal

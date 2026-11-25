@@ -68,6 +68,8 @@ namespace DigLab
             grid.Columns.Add("correo", "Correo");
             grid.Columns.Add("estado", "Estado");
             EstiloHorarios.Pesos(grid, 110, 240, 240, 110);
+            // Sin el sistema de correo para recuperar contrasenas, el correo no se ensena.
+            grid.Columns["correo"].Visible = RecuperacionContrasena.HaySistemaDeCorreo;
 
             Button cerrar = BotonAbajo("Cerrar", 110);
             cerrar.Click += (s, e) => Close();
@@ -108,7 +110,9 @@ namespace DigLab
             textoBusqueda.Clear();
             foreach (EncargadoInfo encargado in encargados)
             {
-                textoBusqueda[encargado.Id] = EstiloAdmin.Normalizar(encargado.Matricula + " " + encargado.NombreCompleto + " " + encargado.Correo);
+                // Sin el sistema de correo, el correo no se ve: una fila no sale por algo que no se ve.
+                textoBusqueda[encargado.Id] = EstiloAdmin.Normalizar(encargado.Matricula + " " + encargado.NombreCompleto
+                    + (RecuperacionContrasena.HaySistemaDeCorreo ? " " + encargado.Correo : ""));
             }
 
             // Sin la migracion 08 no hay bajas: se ve a todos y no se da de baja a nadie.

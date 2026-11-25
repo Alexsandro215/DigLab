@@ -72,7 +72,7 @@ namespace DigLab
         }
 
         private AdministrarAlumnos(bool conSiia)
-            : base("Estudiantes", (conSiia ? "Busca por matrícula o nombre." : "Busca por matrícula, nombre o correo.")
+            : base("Estudiantes", (conSiia || !RecuperacionContrasena.HaySistemaDeCorreo ? "Busca por matrícula o nombre." : "Busca por matrícula, nombre o correo.")
                 + (Permisos.SoloConsulta
                     ? " Doble clic para ver sus bitácoras. F5 actualiza."
                     : " Doble clic para editar. F5 actualiza."
@@ -152,7 +152,7 @@ namespace DigLab
             // Con el SIIA su cuenta se crea con lo que da su inicio de sesion (matricula,
             // nombre y carrera): semestre y correo estarian siempre vacios.
             grid.Columns["semestre"].Visible = !estudiantesConSiia;
-            grid.Columns["correo"].Visible = !estudiantesConSiia;
+            grid.Columns["correo"].Visible = !estudiantesConSiia && RecuperacionContrasena.HaySistemaDeCorreo;
             grid.CellFormatting += PintarFallas;
 
             Button cerrar = BotonAbajo("Cerrar", 110);
@@ -320,8 +320,9 @@ namespace DigLab
             textoBusqueda.Clear();
             foreach (AlumnoInfo alumno in alumnos)
             {
-                // Con el SIIA el correo no se ve: una fila no sale por algo que no se ve.
-                textoBusqueda[alumno.Id] = EstiloAdmin.Normalizar(alumno.Matricula + " " + alumno.NombreCompleto + (estudiantesConSiia ? "" : " " + alumno.Correo));
+                // Con el SIIA o sin el sistema de correo, el correo no se ve: una fila no sale por algo que no se ve.
+                textoBusqueda[alumno.Id] = EstiloAdmin.Normalizar(alumno.Matricula + " " + alumno.NombreCompleto
+                    + (estudiantesConSiia || !RecuperacionContrasena.HaySistemaDeCorreo ? "" : " " + alumno.Correo));
             }
 
             // Sin la migracion 08 no hay bajas: se ve a todos y no se da de baja a nadie.

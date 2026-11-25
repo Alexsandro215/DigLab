@@ -767,7 +767,9 @@ namespace DigLab
                 avisoPrivacidad = AvisoDePrivacidad.Leer();
             }
 
-            nombreIdentificador = EsAlumno ? "matrícula" : "número de empleado";
+            // La administracion no depende del SIIA: su identificador es un usuario libre (pedido del
+            // 2026-11-24), no el numero de empleado. La regla es la misma (sin espacios ni emojis).
+            nombreIdentificador = EsAlumno ? "matrícula" : EsAdministrador ? "usuario" : "número de empleado";
             // Quien entra con el SIIA (Ajustes): su contrasena es la del SIIA (en DigLab
             // solo esta la huella para cuando el SIIA no responde): aqui no se pide ni
             // se cambia. Estudiantes al editarlos (no se registran: su cuenta se crea
@@ -869,13 +871,29 @@ namespace DigLab
         /// </summary>
         private bool SinCorreo
         {
-            get { return EsAlumno && contrasenaDelSiia; }
+            // Sin el sistema de correo (RecuperacionContrasena.HaySistemaDeCorreo), a nadie (pedido del
+            // 2026-11-24). Con el, tampoco a la administracion (la API no recupera la suya) ni a
+            // quien entra con el SIIA (su contrasena se recupera alla).
+            get
+            {
+                return !RecuperacionContrasena.HaySistemaDeCorreo || EsAdministrador
+                    || (contrasenaDelSiia && (EsAlumno || EsProfesor));
+            }
         }
 
         /// <summary>Encargado de laboratorio (db/18): sin carrera, codigo ni color.</summary>
         private bool EsEncargado
         {
             get { return datos is EncargadosDatos; }
+        }
+
+        /// <summary>
+        /// Administrador de un grupo de laboratorios (db/31), desde «Grupos y administradores» del master:
+        /// el formulario es el del docente sin codigo ni color, pero el encabezado dice "administrador".
+        /// </summary>
+        private bool EsAdministrador
+        {
+            get { return datos is AdministradoresDatos; }
         }
 
         /// <summary>"Crear cuenta" con aviso de privacidad: se ensena y hay que marcar que se leyo.</summary>
@@ -886,7 +904,7 @@ namespace DigLab
 
         private void InicializarComponentes()
         {
-            string quien = EsAlumno ? "estudiante" : EsEncargado ? "responsable de laboratorio" : "docente";
+            string quien = EsAlumno ? "estudiante" : EsEncargado ? "responsable de laboratorio" : EsAdministrador ? "administrador" : "docente";
             // Los campos de contrasena estan tambien al editar (opcionales): 74; con el SIIA, una nota.
             // Con el SIIA la carrera sube junto a la matricula: sin correo ni semestre, una fila menos.
             int alto = 338 + (EsAlumno ? (SoloLoDelSiia ? 0 : 66) : conCodigo ? 88 : 0) + (contrasenaDelSiia ? AltoNotaSiia : 74) + (autoregistro ? 26 : 0)
@@ -921,7 +939,26 @@ namespace DigLab
             {
                 // Sin caja: guarda el que ya tuviera (TerminarDialogo), como las contrasenas.
                 txtCorreo = new TextBox();
-                AgregarCarrera(224, y, 392);
+                if (EsAlumno)
+                {
+                    AgregarCarrera(224, y, 392);
+                }
+                else
+                {
+                    // Donde iba el correo, que diga para que es el identificador (sin un hueco a la derecha).
+                    Controls.Add(new Label
+                    {
+                        AutoSize = false,
+                        Font = new DrawingFont("Century Gothic", 9F),
+                        ForeColor = Color.FromArgb(95, 99, 96),
+                        Location = new Point(224, y + 22),
+                        Size = new Size(392, 36),
+                        TextAlign = ContentAlignment.MiddleLeft,
+                        Text = EsAdministrador ? "Lo eliges tú y se puede cambiar cuando quieras: no depende del SIIA. Con él y su contraseña entra en DigLab."
+                            : EsEncargado ? "Con él y su contraseña entra en DigLab; no usa el SIIA."
+                            : "Con este número entra en DigLab."
+                    });
+                }
             }
             else
             {
@@ -963,7 +1000,9 @@ namespace DigLab
                     ForeColor = Color.FromArgb(90, 90, 90),
                     Location = new Point(24, y - 6),
                     Size = new Size(592, 36),
-                    Text = "Servicio social: SS más su matrícula (por ejemplo SS2023123456) y otro correo que el de su cuenta de estudiante, o ninguno."
+                    Text = SinCorreo
+                        ? "Servicio social: SS más su matrícula (por ejemplo SS2023123456), que no choque con su cuenta de estudiante."
+                        : "Servicio social: SS más su matrícula (por ejemplo SS2023123456) y otro correo que el de su cuenta de estudiante, o ninguno."
                 });
                 y += AltoNotaServicioSocial;
             }
@@ -1456,6 +1495,14 @@ namespace DigLab
             nuevos.Correo = correo;
             nuevos.ContrasenaNueva = !EsNuevo && txtContrasena.Text.Length > 0 ? txtContrasena.Text : null;
 
+            // Un administrador (Grupos y administradores): registrarlo, o cambiar el usuario o la contrasena
+            // con que entra, pide la contrasena de quien lo hace, como agregar o quitar a alguien de un
+            // grupo (auditoria del 2026-11-24).
+            if (EsAdministrador && !ConfirmarCambioDeAdministrador(identificador, nuevos))
+            {
+                return;
+            }
+
             Cursor = Cursors.WaitCursor;
             try
             {
@@ -1521,6 +1568,33 @@ namespace DigLab
         // defecto de db/10 (se nombra fk_tipo_usuario y no se puede).
         private const int SinPermisoTabla = 1142;
         private const int SinPermisoColumna = 1143;
+
+        /// <summary>
+        /// La contrasena de quien registra a un administrador o le cambia el usuario o la contrasena
+        /// (solo el nombre no la pide). False si no la confirmo.
+        /// </summary>
+        private bool ConfirmarCambioDeAdministrador(string identificador, DatosUsuario nuevos)
+        {
+            string nombre = string.Join(" ", new[] { nuevos.Nombre, nuevos.ApellidoPaterno }.Where(p => p.Length > 0));
+            if (EsNuevo)
+            {
+                return DialogoContrasenaAdmin.Confirmar(this, "¿Registrar a " + nombre + " como administrador?",
+                    "Entrará con el usuario " + identificador + " y la contraseña que escribiste.", "Registrar", "Registrar un administrador");
+            }
+
+            bool otroUsuario = !string.Equals(identificador, existente.Matricula ?? "", StringComparison.OrdinalIgnoreCase);
+            bool otraContrasena = nuevos.ContrasenaNueva != null;
+            if (!otroUsuario && !otraContrasena)
+            {
+                return true;
+            }
+
+            string usuario = "el usuario (" + existente.Matricula + " → " + identificador + ")";
+            return DialogoContrasenaAdmin.Confirmar(this,
+                "¿Cambiar " + (otroUsuario && otraContrasena ? usuario + " y la contraseña" : otroUsuario ? usuario : "la contraseña") + " de " + nombre + "?",
+                "Desde ahora entrará con " + (otroUsuario && otraContrasena ? "ese usuario y la contraseña nueva" : otroUsuario ? "ese usuario" : "la contraseña nueva") + ".",
+                "Guardar", "Editar un administrador");
+        }
 
         /// <summary>Si la recuperacion de contrasena por correo esta activada (Ajustes); ante la duda, no.</summary>
         private static bool RecuperacionActiva()

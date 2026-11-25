@@ -1,17 +1,17 @@
 # DigLab: lo primero al abrir este proyecto
 
-## ⚠ Tarea pendiente en la escuela: aplicar db/30 y db/31 antes de publicar DigLab 1.4.0
+## ⚠ Tarea pendiente en la escuela: aplicar db/30 y db/31 antes de publicar DigLab 1.4.1
 
-**Estado: PENDIENTE** (24/11/2026). La 1.3.5 nunca se publicó en la escuela: va directo la 1.4.0.
+**Estado: PENDIENTE** (24/11/2026). Ni la 1.3.5 ni la 1.4.0 se publicaron en la escuela: va directo la 1.4.1, que no trae migraciones propias.
 
 - **`db/30_equipos.sql`** crea dos tablas: `equipos_estado` y `laboratorios_kiosco` (con su columna `al_terminar`).
 - **`db/31_grupos.sql`** crea tres tablas (`grupos_laboratorios`, `laboratorios_grupo` y `usuarios_grupo`). También agrega una columna vacía a `suspensiones` y otra a `ciclos_preliminares`.
 
-Ninguna de las dos cambia datos. Sin ellas la 1.4.0 funciona, pero sin Mantenimiento de los equipos ni grupos de laboratorios.
+Ninguna de las dos cambia datos. Sin ellas la 1.4.1 funciona, pero sin Mantenimiento de los equipos ni grupos de laboratorios.
 
 **Cómo aplicarlas:** igual que la db/29 de abajo (pasos 1 a 4). En la consulta del paso 2 van las tablas `equipos_estado` y `grupos_laboratorios`. `deploy/migrar_bd.ps1` ya las incluye y respalda la base antes. Las dos se probaron el 23/11/2026 en la VM con MariaDB 5.5 y la cuenta `teschi_otru`; sale el AVISO de permisos de siempre.
 
-**Después:** se publica `instalador/DigLab-Setup.exe` (1.4.0) desde un equipo de la administración, que todavía tiene la 1.3.4: Laboratorios › «Versión de DigLab...». En adelante, las versiones las publica la administración general (el master) desde su panel, en «Equipos y versiones».
+**Después:** se publica `instalador/DigLab-Setup.exe` (1.4.1) desde un equipo de la administración, que todavía tiene la 1.3.4: Laboratorios › «Versión de DigLab...». En adelante, las versiones las publica la administración general (el master) desde su panel, en «Equipos y versiones».
 
 Al terminar, cambia este estado por «HECHA el dd/mm/aaaa».
 

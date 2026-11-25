@@ -1050,6 +1050,8 @@ namespace DigLab
                 MessageBox.Show((api.NoSeSupo
                     ? "Ahora no hay conexión con el servidor, así que no se puede recuperar la contraseña. "
                         + "Inténtalo más tarde o pide a la administración de DigLab que te ponga una contraseña nueva."
+                    : !RecuperacionContrasena.HaySistemaDeCorreo
+                        ? "Pide a la administración de DigLab que te ponga una contraseña nueva."
                     : "La recuperación de contraseña por correo todavía no está activada. "
                         + "Pide a la administración de DigLab que te ponga una contraseña nueva.")
                     + (siia.Activo ? Environment.NewLine + Environment.NewLine + InicioConSiia.TextoSiEresDocente(siia) : ""),

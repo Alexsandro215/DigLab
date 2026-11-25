@@ -20,6 +20,15 @@ namespace DigLab.conexion
     /// </summary>
     internal static class RecuperacionContrasena
     {
+        /// <summary>
+        /// Si la escuela tiene el sistema de correo para recuperar contrasenas (api/recuperar.php). No lo
+        /// tiene (2026-11-24: "no tenemos sistema para eso", y con el SIIA las contrasenas de docentes y
+        /// estudiantes se cambian alla): DigLab no pide ni ensena el correo de nadie (registrar y editar
+        /// cuentas, Mi perfil, las listas) ni la seccion de Ajustes. El correo que una cuenta ya tuviera
+        /// se conserva. El dia que se monte el sistema, cambiar a true.
+        /// </summary>
+        public static readonly bool HaySistemaDeCorreo = false;
+
         private const int SegundosDeEspera = 20;
         private static readonly object candado = new object();
         // Lo ultimo leido de la base (null: nada todavia): sin conexion con ella se sigue usando.
@@ -36,6 +45,13 @@ namespace DigLab.conexion
         /// </summary>
         public static ApiRecuperacion Buscar()
         {
+            // Sin sistema de correo no se manda ningun codigo, aunque la base o este equipo
+            // tengan guardada una direccion de antes.
+            if (!HaySistemaDeCorreo)
+            {
+                return ApiRecuperacion.Ninguna;
+            }
+
             ApiRecuperacion propia = DeEsteEquipo();
             if (propia.Configurada)
             {

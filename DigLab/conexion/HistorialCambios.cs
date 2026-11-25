@@ -88,6 +88,8 @@ namespace DigLab.conexion
     {
         public const string Alta = "alta";
         public const string Cambio = "cambio";
+        /// <summary>El master cambio el usuario, el nombre o la contrasena de un administrador (TipoDeCambio.Cuenta, 2026-11-24).</summary>
+        public const string Editar = "editar";
         /// <summary>Se le puso fin en una fecha: lo que ya paso queda como fue.</summary>
         public const string Fin = "fin";
         public const string Quitar = "quitar";
@@ -495,6 +497,7 @@ namespace DigLab.conexion
                         : accion == AccionDeCambio.Suspender ? "Acceso suspendido"
                         : accion == AccionDeCambio.QuitarSuspension ? "Suspensión quitada"
                         : accion == AccionDeCambio.Alta ? "Cuenta creada con el SIIA"
+                        : accion == AccionDeCambio.Editar ? "Administrador editado"
                         : accion == AccionDeCambio.Cambio ? "Carrera tomada del SIIA" : "Cuenta anonimizada";
                 case TipoDeCambio.MemoriaEmergencia:
                     return accion == AccionDeCambio.Quitar ? "Memoria de emergencia quitada" : "Memoria de emergencia registrada";

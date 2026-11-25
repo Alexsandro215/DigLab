@@ -62,5 +62,8 @@ using System.Runtime.InteropServices;
 // grupo, "Equipos y versiones" (versiones de DigLab solo desde el master), suspender en lugar de reiniciar
 // al terminar la clase (al_terminar en db/30), conexiones que se sueltan a los 10 s, bitacora en PDF nueva,
 // contrasenas que otro programa no puede leer, animaciones y lo que encontro la auditoria del 2026-11-23.
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+// 1.4.1: sin correo en ninguna parte (no hay sistema de correo: RecuperacionContrasena.HaySistemaDeCorreo), los
+// administradores con un usuario libre y "Editar..." en Grupos (con la contrasena del master y su renglon en el
+// historial), Grupos con lineas que separan cada cuadro y pregunta antes de quitar un laboratorio. Sin migracion.
+[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyFileVersion("1.4.1.0")]

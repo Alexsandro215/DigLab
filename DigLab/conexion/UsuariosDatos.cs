@@ -147,7 +147,7 @@ namespace DigLab.conexion
         /// </param>
         public void Crear(DatosUsuario datos, string contrasena)
         {
-            Permisos.Exigir("Dar de alta un usuario de tipo " + TipoUsuario);
+            ExigirPermiso("Dar de alta un usuario de tipo " + TipoUsuario);
             string hash = contrasena == null ? EnlacesSiia.SinHuella : Contrasenas.Hash(contrasena);
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlTransaction transaccion = conexion.BeginTransaction())
@@ -216,7 +216,7 @@ namespace DigLab.conexion
         /// <summary>Sus datos y, si datos.ContrasenaNueva trae una, tambien la contrasena: todo o nada.</summary>
         public void Actualizar(int id, DatosUsuario datos)
         {
-            Permisos.Exigir("Editar el usuario id " + id);
+            ExigirPermiso("Editar el usuario id " + id);
             bool conContrasena = !string.IsNullOrEmpty(datos.ContrasenaNueva);
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlTransaction transaccion = conexion.BeginTransaction())
@@ -224,6 +224,7 @@ namespace DigLab.conexion
                 try
                 {
                     object correoAntes = null;
+                    string identificadorAntes = null;
                     using (MySqlCommand leer = new MySqlCommand(
                         "SELECT correo, numero_identificador FROM usuarios WHERE idusuarios = @Id AND fk_tipo_usuario = @Tipo", conexion, transaccion))
                     {
@@ -234,6 +235,7 @@ namespace DigLab.conexion
                             if (reader.Read())
                             {
                                 correoAntes = reader["correo"];
+                                identificadorAntes = Texto(reader, "numero_identificador");
                                 // Lo anonimizado no vuelve: darle otra vez un nombre seria deshacerlo.
                                 if (string.Equals(Texto(reader, "numero_identificador"), IdentificadorAnonimo(id), StringComparison.OrdinalIgnoreCase))
                                 {
@@ -268,6 +270,7 @@ namespace DigLab.conexion
                     }
 
                     GuardarExtras(conexion, transaccion, id, datos);
+                    AnotarCambio(conexion, transaccion, id, identificadorAntes, datos, conContrasena);
                     transaccion.Commit();
                     Log.Info("Cambios en el usuario " + datos.Matricula + " (id " + id + ")" + (conContrasena ? ", con contrasena nueva," : "")
                         + " por " + Quien() + ".");
@@ -283,6 +286,21 @@ namespace DigLab.conexion
                     throw;
                 }
             }
+        }
+
+        /// <summary>
+        /// El permiso para escribir en las cuentas de este tipo. Por omision, no estar en solo consulta;
+        /// las de administrador, solo la administracion general (AdministradoresDatos, 2026-11-24).
+        /// </summary>
+        protected virtual void ExigirPermiso(string accion)
+        {
+            Permisos.Exigir(accion);
+        }
+
+        /// <summary>El renglon del historial de un cambio en la cuenta, en su transaccion (por omision, ninguno).</summary>
+        protected virtual void AnotarCambio(MySqlConnection conexion, MySqlTransaction transaccion, int id, string identificadorAntes,
+            DatosUsuario datos, bool conContrasena)
+        {
         }
 
         /// <summary>Lo que cada tipo guarda ademas de la fila de usuarios, en la misma transaccion.</summary>
@@ -308,7 +326,7 @@ namespace DigLab.conexion
 
         public void RestablecerContrasena(int id, string nueva)
         {
-            Permisos.Exigir("Restablecer la contrasena del usuario id " + id);
+            ExigirPermiso("Restablecer la contrasena del usuario id " + id);
             using (MySqlConnection conexion = mconexion.GetConexion())
             {
                 using (MySqlCommand comando = new MySqlCommand(
@@ -376,7 +394,7 @@ namespace DigLab.conexion
         /// <summary>Baja o reactivacion; la usan tambien ProfesoresDatos.DarDeBaja y las bajas de encargados.</summary>
         protected void CambiarEstado(MySqlConnection conexion, MySqlTransaction transaccion, int id, bool activo)
         {
-            Permisos.Exigir((activo ? "Reactivar" : "Dar de baja") + " el usuario id " + id);
+            ExigirPermiso((activo ? "Reactivar" : "Dar de baja") + " el usuario id " + id);
             if (!Esquema.TieneBajas(conexion, transaccion))
             {
                 throw new ErrorDeDatos("La base de datos todavía no admite bajas: falta aplicar db/08_migracion_bajas.sql. "
@@ -448,7 +466,7 @@ namespace DigLab.conexion
         /// </summary>
         public void Anonimizar(int id)
         {
-            Permisos.Exigir("Anonimizar la cuenta del usuario id " + id);
+            ExigirPermiso("Anonimizar la cuenta del usuario id " + id);
             ExigirTipoAnonimizable();
             string anonimo = IdentificadorAnonimo(id);
             // Cuantos detalles de asistencias dadas se vaciaron (solo para el log).

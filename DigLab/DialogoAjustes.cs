@@ -80,7 +80,9 @@ namespace DigLab
 
         private DialogoAjustes()
         {
-            EstiloHorarios.PrepararDialogo(this, "Ajustes", new Size(Ancho, Alto));
+            // Sin el sistema de correo no hay seccion para configurarlo (RecuperacionContrasena.HaySistemaDeCorreo).
+            bool conCorreo = RecuperacionContrasena.HaySistemaDeCorreo;
+            EstiloHorarios.PrepararDialogo(this, "Ajustes", new Size(Ancho, Alto - (conCorreo ? 0 : EntreTemas)));
             TopMost = Kiosco.Activo;
             Controls.Add(EstiloAdmin.TituloDialogo("Ajustes", Ancho - 48));
             Controls.Add(new Label
@@ -135,18 +137,32 @@ namespace DigLab
 
             // "Olvidaste tu contrasena?" (db/13): como esta y "Configurar...", que abre
             // la direccion y la clave del servicio con "Probar" (DialogoRecuperacionCorreo).
-            const int yRecuperacion = yHorario + EntreTemas;
-            Controls.Add(Seccion("Recuperar contraseña por correo", yRecuperacion));
+            // Sin el sistema de correo, la seccion no se ensena (sus controles existen, sin pantalla)
+            // y las de abajo suben.
+            int yRecuperacion = yHorario + (conCorreo ? EntreTemas : 0);
             lblRecuperacion = Estado(yRecuperacion + 28);
-            Controls.Add(lblRecuperacion);
             btnRecuperacion = BotonDelTitulo("Configurar...", 160, yRecuperacion);
             btnRecuperacion.Click += (s, e) => ConfigurarRecuperacion();
             ayuda.SetToolTip(btnRecuperacion, "La dirección y la clave del servicio de recuperación, con «Probar».");
-            Controls.Add(btnRecuperacion);
+            if (conCorreo)
+            {
+                Controls.Add(Seccion("Recuperar contraseña por correo", yRecuperacion));
+                Controls.Add(lblRecuperacion);
+                Controls.Add(btnRecuperacion);
+            }
+            else
+            {
+                // Fuera de Controls la ventana no los libera: se liberan con ella.
+                Disposed += (s, e) =>
+                {
+                    lblRecuperacion.Dispose();
+                    btnRecuperacion.Dispose();
+                };
+            }
 
             // El aviso de privacidad del TESCHI (RNF72): lo muestra "Crear cuenta" y lo
             // menciona "Olvidaste tu contrasena?". Sin texto no se muestra nada.
-            const int yAviso = yRecuperacion + EntreTemas;
+            int yAviso = yRecuperacion + EntreTemas;
             Controls.Add(Seccion("Aviso de privacidad", yAviso));
             lblAviso = Estado(yAviso + 28);
             Controls.Add(lblAviso);
@@ -158,7 +174,7 @@ namespace DigLab
 
             // Los docentes con su contrasena del SIIA del TESCHI (InicioConSiia): el
             // interruptor y la direccion de login.ashx, con "Comprobar", en su ventana.
-            const int ySiia = yAviso + EntreTemas;
+            int ySiia = yAviso + EntreTemas;
             Controls.Add(Seccion("Inicio de sesión con el SIIA (docentes y estudiantes)", ySiia));
             lblSiia = Estado(ySiia + 28);
             Controls.Add(lblSiia);
@@ -378,7 +394,10 @@ namespace DigLab
             if (avisoGuardado.Trim().Length == 0)
             {
                 lblAviso.ForeColor = Gris;
-                lblAviso.Text = "Sin aviso: el inicio de sesión con el SIIA y «¿Olvidaste tu contraseña?» no muestran ninguno. Con «Configurar...» pega el aviso "
+                // Sin el sistema de correo, «¿Olvidaste tu contraseña?» ya no abre la ventana que lo mencionaba.
+                lblAviso.Text = (RecuperacionContrasena.HaySistemaDeCorreo
+                        ? "Sin aviso: el inicio de sesión con el SIIA y «¿Olvidaste tu contraseña?» no muestran ninguno."
+                        : "Sin aviso: el inicio de sesión con el SIIA no muestra ninguno.") + " Con «Configurar...» pega el aviso "
                     + "simplificado que publique la Unidad de Transparencia del TESCHI y la dirección del integral.";
                 ayuda.SetToolTip(lblAviso, null);
                 return;
@@ -387,8 +406,8 @@ namespace DigLab
             int caracteres = avisoGuardado.Trim().Length;
             lblAviso.ForeColor = Gris;
             lblAviso.Text = "Activado (" + caracteres.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("es-MX"))
-                + (caracteres == 1 ? " carácter" : " caracteres") + "): el paso del NIP del inicio de sesión lo enlaza; "
-                + "«¿Olvidaste tu contraseña?» lo menciona. "
+                + (caracteres == 1 ? " carácter" : " caracteres") + "): el paso del NIP del inicio de sesión lo enlaza"
+                + (RecuperacionContrasena.HaySistemaDeCorreo ? "; «¿Olvidaste tu contraseña?» lo menciona. " : ". ")
                 + (avisoUrlGuardada.Length == 0 ? "Sin enlace al aviso integral."
                     : "Con enlace al aviso integral" + (Uri.TryCreate(avisoUrlGuardada, UriKind.Absolute, out uri) ? " (" + uri.Host + ")." : "."));
             string inicio = avisoGuardado.Trim();
@@ -1342,7 +1361,6 @@ namespace DigLab
             Controls.Add(vista);
 
             Label etiquetaRecuperar = EstiloHorarios.CrearEtiqueta("Y en «¿Olvidaste tu contraseña?»", new Point(XVista, 400));
-            Controls.Add(etiquetaRecuperar);
             lblRecuperar = new Label
             {
                 AutoSize = false,
@@ -1351,7 +1369,6 @@ namespace DigLab
                 Location = new Point(XVista, 424),
                 Size = new Size(AnchoColumna, 20)
             };
-            Controls.Add(lblRecuperar);
             lnkRecuperar = new LinkLabel
             {
                 AutoSize = true,
@@ -1363,7 +1380,23 @@ namespace DigLab
                 Text = TextoEnlace
             };
             lnkRecuperar.LinkClicked += (s, e) => ProbarEnlace();
-            Controls.Add(lnkRecuperar);
+            // Sin el sistema de correo, «¿Olvidaste tu contraseña?» ya no lo menciona: no se ensena (sus
+            // piezas existen para ActualizarVista y se liberan con la ventana).
+            if (RecuperacionContrasena.HaySistemaDeCorreo)
+            {
+                Controls.Add(etiquetaRecuperar);
+                Controls.Add(lblRecuperar);
+                Controls.Add(lnkRecuperar);
+            }
+            else
+            {
+                Disposed += (s, e) =>
+                {
+                    etiquetaRecuperar.Dispose();
+                    lblRecuperar.Dispose();
+                    lnkRecuperar.Dispose();
+                };
+            }
 
             // El error, nunca encima de la nota; si hace falta, el dialogo crece.
             lblError = EstiloAdmin.LineaError(new Point(24, Math.Max(520, notaUrl.Bottom + 6)), Ancho - 48, 40);

@@ -329,7 +329,8 @@ namespace DigLab.Infraestructura
             lista.Add(new KeyValuePair<string, string>("Lo cambia la administración",
                 "Dar de alta, editar o dar de baja a estudiantes, docentes y responsables; los horarios, las clases y los cambios de un día; "
                 + "corregir bitácoras; los códigos de las clases y los ajustes. Si hace falta un cambio, pídeselo a la administración de DigLab."));
-            lista.Add(new KeyValuePair<string, string>("Lo cambias tú", "Tu correo y tu contraseña, en «Mi perfil» del panel."));
+            lista.Add(new KeyValuePair<string, string>("Lo cambias tú", RecuperacionContrasena.HaySistemaDeCorreo
+                ? "Tu correo y tu contraseña, en «Mi perfil» del panel." : "Tu contraseña, en «Mi perfil» del panel."));
             return lista;
         }
 

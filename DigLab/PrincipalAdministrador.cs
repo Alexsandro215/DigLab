@@ -331,8 +331,9 @@ namespace DigLab
             // lo demas solo consulta, tambien cambia ahi su correo y su contrasena.
             BotonCabecera btnPerfil = new BotonCabecera("Mi perfil");
             btnPerfil.Click += (s, e) => AbrirPerfil();
-            Ayuda(btnPerfil, Permisos.SoloConsulta ? "Tus datos; puedes cambiar tu correo y tu contraseña."
-                : "Tu nombre, tu correo y tu contraseña.");
+            bool conCorreo = RecuperacionContrasena.HaySistemaDeCorreo;
+            Ayuda(btnPerfil, Permisos.SoloConsulta ? (conCorreo ? "Tus datos; puedes cambiar tu correo y tu contraseña." : "Tus datos; puedes cambiar tu contraseña.")
+                : conCorreo ? "Tu nombre, tu correo y tu contraseña." : "Tu nombre y tu contraseña.");
             pastillas.Add(btnPerfil);
 
             if (Permisos.SoloConsulta)
@@ -343,7 +344,7 @@ namespace DigLab
                 BotonCabecera btnSoloConsulta = new BotonCabecera("Solo consulta");
                 btnSoloConsulta.Click += (s, e) => ExplicarSoloConsulta();
                 Ayuda(btnSoloConsulta, "Entraste como responsable de laboratorio: puedes ver todo, pero los cambios los hace la administración de DigLab "
-                    + "(salvo tu correo y tu contraseña, en Mi perfil). Pulsa para ver qué incluye.");
+                    + (conCorreo ? "(salvo tu correo y tu contraseña, en Mi perfil)" : "(salvo tu contraseña, en Mi perfil)") + ". Pulsa para ver qué incluye.");
                 pastillas.Add(btnSoloConsulta);
             }
             else
@@ -351,7 +352,8 @@ namespace DigLab
                 // Ajustes de toda la escuela (db/13): a donde llama "Olvidaste tu contrasena?".
                 BotonCabecera btnAjustes = new BotonCabecera("Ajustes");
                 btnAjustes.Click += (s, e) => AbrirAjustes();
-                Ayuda(btnAjustes, "Códigos de las clases, cambios de horario, recuperar contraseña por correo y aviso de privacidad, para todos los equipos.");
+                Ayuda(btnAjustes, conCorreo ? "Códigos de las clases, cambios de horario, recuperar contraseña por correo y aviso de privacidad, para todos los equipos."
+                    : "Códigos de las clases, cambios de horario y aviso de privacidad, para todos los equipos.");
 
                 // Como entran los alumnos a sus clases (db/11): a la vista, junto a
                 // Ajustes (antes solo estaba el enlace pequeno de "Los laboratorios ahora").
