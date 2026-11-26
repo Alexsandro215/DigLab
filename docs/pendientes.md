@@ -183,7 +183,7 @@ Lo que quedó sin arreglar, porque ya pasaba antes con «Ahora mismo» y es raro
 
 - **Cuentas de MySQL:** siguen siendo `digbit_equipo`, `digbit_admin`, `digbit_consulta` y `digbit_api`. Cambiarlas pide root en el servidor, repetir `db/07` y `db/18` con los nombres nuevos y volver a configurar cada equipo. Hasta entonces, esos nombres casi no se ven: solo en el asistente del instalador antiguo y en los mensajes de permisos para quien administra el servidor.
 - **Cuenta de Gmail:** `digbit.teschi@gmail.com` sigue siendo la de la recuperación de contraseña. El nombre que ve quien recibe el correo sí es DigLab (`nombre_remitente` de `api/config.example.php`; una `api/config.php` ya hecha conserva el suyo).
-- **Repositorio de GitHub y carpeta del proyecto:** `DigBit-2.0` y `A:\Digbit_2.0-Produccion`. Renombrar el repositorio lo hace el dueño en GitHub.
+- **Repositorio de GitHub y carpeta del proyecto:** ya hechos. El repositorio se llama `DigLab` en GitHub; la dirección vieja (`DigBit-2.0`), que todavía usa el remoto `origin`, redirige ahí. La carpeta es `A:\Diglab` desde el 26/11/2026 (antes, `A:\Digbit_2.0-Produccion`).
 - **Documentos Word del capítulo III:** no están aquí y dicen DigBit.
 
 ### 1g. Marcar como resueltas las fallas reportadas (pedido del usuario, 2026-11-06)
