@@ -4,8 +4,8 @@
 
 .DESCRIPTION
     Lleva lo que IIS necesita: bin\, Global.asax, Web.config (con sus redirecciones), swagger\,
-    connections.config.example y las instrucciones de instalación. NUNCA lleva connections.config:
-    esa la escribe el servidor con su contraseña. Las rutas dentro del .zip van con "/", para que
+    connections.config.example, claves.config.example y las instrucciones de instalación. NUNCA
+    lleva connections.config ni claves.config: esas las escribe el servidor con su contraseña y su clave. Las rutas dentro del .zip van con "/", para que
     un panel web lo descomprima bien. Deja el .zip en paquetes\ (fuera del repositorio).
 
 .EXAMPLE
@@ -40,11 +40,13 @@ try {
     New-Item -ItemType Directory -Force (Join-Path $carga 'bin'), (Join-Path $carga 'swagger') | Out-Null
     Get-ChildItem (Join-Path $sitio 'bin') -Filter *.dll | Copy-Item -Destination (Join-Path $carga 'bin')
     Copy-Item (Join-Path $sitio 'swagger\*') (Join-Path $carga 'swagger')
-    foreach ($archivo in 'Global.asax', 'Web.config', 'connections.config.example') { Copy-Item (Join-Path $sitio $archivo) $carga }
+    foreach ($archivo in 'Global.asax', 'Web.config', 'connections.config.example', 'claves.config.example') { Copy-Item (Join-Path $sitio $archivo) $carga }
     Copy-Item (Join-Path $raiz 'docs\instalacion-servidor.md') (Join-Path $carga 'LEEME-instalacion.md')
     & (Join-Path $PSScriptRoot 'redirecciones.ps1') -Sitio $sitio -WebConfig (Join-Path $carga 'Web.config')
 
-    if (Get-ChildItem $carga -Recurse -Filter 'connections.config') { throw 'Hay un connections.config dentro del paquete: no se arma.' }
+    foreach ($secreto in 'connections.config', 'claves.config') {
+        if (Get-ChildItem $carga -Recurse -Filter $secreto) { throw "Hay un $secreto dentro del paquete: no se arma." }
+    }
     Write-Host ("   {0} archivos" -f @(Get-ChildItem $carga -Recurse -File).Count)
 
     Paso '3. Armar el .zip'

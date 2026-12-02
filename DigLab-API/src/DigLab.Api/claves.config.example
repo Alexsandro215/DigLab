@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copia este archivo como claves.config (junto a Web.config) y escribe la clave de los equipos en
+  lugar de ESCRIBE_AQUI_LA_CLAVE (0.2.2).
+  - Una sola clave para toda la escuela, de 32 letras o más. La mandan los equipos en la cabecera
+    X-DigLab-Clave; sin ella, todo lo de los equipos responde 403 (y 503 si este archivo falta).
+  - Para sacar una al azar, en PowerShell:
+      [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(36))
+    (en Windows PowerShell 5.1: $b = New-Object byte[] 36; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b))
+  - Este archivo solo vive en el servidor: no lo subas a ningún repositorio ni lo mandes por correo.
+    La misma clave se le da a DigLab al instalar los equipos.
+  - En una computadora de desarrollo no hace falta: herramientas\probar_local.ps1 pone una de prueba
+    en la variable DIGLAB_API_CLAVE_EQUIPOS.
+-->
+<appSettings>
+  <add key="ClaveEquipos" value="ESCRIBE_AQUI_LA_CLAVE" />
+</appSettings>

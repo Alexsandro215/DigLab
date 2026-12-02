@@ -62,6 +62,10 @@ namespace DigLab.Api.Contrato
         /// <br/>- Cuando cumple una orden, lo dice en `ordenCumplida` (con estado `apagando`, `reiniciando`
         /// <br/>  o `suspendido`). La de suspender la cumple una vez: al despertar, el equipo no la vuelve
         /// <br/>  a cumplir (lo recuerda él, porque su tiempo encendido sigue contando).
+        /// <br/>- Si el laboratorio ya no existe (se renombró o se borró), guarda el estado del equipo sin
+        /// <br/>  laboratorio, para que Mantenimiento lo vea, y responde 404 (0.2.2).
+        /// <br/>- Si falla algo que no son las órdenes ni el laboratorio (la copia local, las huellas, los
+        /// <br/>  ajustes, la versión o la clase), responde igual con lo último que se supo (0.2.2).
         /// </remarks>
         /// <param name="nombre">El nombre de Windows del equipo (Environment.MachineName).</param>
         /// <returns>Se guardó el estado; esta es la situación del equipo.</returns>
@@ -96,14 +100,16 @@ namespace DigLab.Api.Contrato
         /// </summary>
         /// <remarks>
         /// Lo que el kiosco guarda en `horario_local.xml` para seguir registrando bitácoras si se cae
-        /// <br/>la red (CacheHorario.Actualizar): las clases activas, las franjas del laboratorio que aún se
-        /// <br/>dan, las excepciones de 1 día atrás a 14 adelante, los equipos de los últimos 30 días y los
-        /// <br/>estudiantes activos no suspendidos (solo id y matrícula).
+        /// <br/>la red (CacheHorario.Actualizar): las clases activas que se dan en ese laboratorio (las de sus
+        /// <br/>franjas y sus sesiones extra; desde 0.2.2, no las de toda la escuela), las franjas del
+        /// <br/>laboratorio que aún se dan, las excepciones de 1 día atrás a 14 adelante, los equipos de los
+        /// <br/>últimos 30 días y los estudiantes activos no suspendidos (solo id y matrícula).
         /// <br/>
         /// <br/>- Se pide cada 10 minutos, y al caerse o volver la red.
         /// <br/>- Con `If-None-Match` responde **304** si no cambió (la firma también viene en
         /// <br/>  `SituacionDelEquipo.firmas.copiaLocal`, así que el equipo sabe si hace falta pedirla).
-        /// <br/>- Lleva matrículas y códigos de clase: por eso la API solo acepta las IP de la escuela.
+        /// <br/>- Lleva matrículas y códigos de clase: por eso pide la clave de los equipos y la API solo
+        /// <br/>  acepta las IP de la escuela.
         /// </remarks>
         /// <returns>La copia del laboratorio.</returns>
         [System.Web.Http.HttpGet, System.Web.Http.Route("v1/laboratorios/{id}/copia-local")]
@@ -135,6 +141,10 @@ namespace DigLab.Api.Contrato
         /// <br/>administrador escribe su número y su contraseña para abrir el escritorio
         /// <br/>(AdminDeEmergencia.Verificar). Con servidor vale cualquier administrador activo; sin servidor,
         /// <br/>el equipo usa su copia local (`admin_emergencia.txt`). Queda en el registro del servidor.
+        /// <br/>
+        /// <br/>Tras 5 intentos fallidos en 15 minutos con el mismo número, o desde la misma dirección, se
+        /// <br/>bloquea 15 minutos (429, con `Retry-After`), aunque luego la contraseña sea la correcta.
+        /// <br/>Se comprueban como mucho 2 contraseñas a la vez en todo el servidor (0.2.2).
         /// </remarks>
         /// <param name="nombre">El nombre de Windows del equipo (Environment.MachineName).</param>
         /// <returns>Es un administrador activo y la contraseña es correcta.</returns>
@@ -382,10 +392,9 @@ namespace DigLab.Api.Contrato
         public string Laboratorio { get; set; }
 
         /// <summary>
-        /// El número de máquina con que se instaló («12», «PC-07»), si se dio.
+        /// El número de máquina con que se instaló («12», «PC-07»), si se dio. Se guardan 40 letras como mucho (0.2.2, el resto se recorta).
         /// </summary>
         [Newtonsoft.Json.JsonProperty("numeroMaquina", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
-        [System.ComponentModel.DataAnnotations.StringLength(40)]
         public string NumeroMaquina { get; set; }
 
         /// <summary>
@@ -396,10 +405,15 @@ namespace DigLab.Api.Contrato
         [System.ComponentModel.DataAnnotations.StringLength(20)]
         public string Version { get; set; }
 
+        /// <summary>
+        /// Uno de los de `EstadoDelEquipo`. Desde 0.2.2 es texto: un estado que esta versión de la
+        /// <br/>API no conoce (de un DigLab más nuevo) se guarda tal cual, en 20 letras como mucho, en
+        /// <br/>lugar de rechazar el latido. Vacío cuenta como `libre`.
+        /// <br/>
+        /// </summary>
         [Newtonsoft.Json.JsonProperty("estado", Required = Newtonsoft.Json.Required.Always)]
         [System.ComponentModel.DataAnnotations.Required(AllowEmptyStrings = true)]
-        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
-        public EstadoDelEquipo Estado { get; set; }
+        public string Estado { get; set; }
 
         /// <summary>
         /// Con `en_uso`, cuánto le queda a quien registró su bitácora (hasta su hora de salida).
@@ -409,10 +423,9 @@ namespace DigLab.Api.Contrato
         public int? EnUsoSegundos { get; set; }
 
         /// <summary>
-        /// Cómo va la actualización, en palabras.
+        /// Cómo va la actualización, en palabras. Se guardan 200 letras como mucho (0.2.2, el resto se recorta).
         /// </summary>
         [Newtonsoft.Json.JsonProperty("actualizacion", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
-        [System.ComponentModel.DataAnnotations.StringLength(200)]
         public string Actualizacion { get; set; }
 
         /// <summary>
@@ -422,10 +435,10 @@ namespace DigLab.Api.Contrato
         public int? OrdenCumplida { get; set; }
 
         /// <summary>
-        /// Cuánto lleva encendido el equipo (GetTickCount64). Decide qué órdenes de apagar o reiniciar le tocan.
+        /// Cuánto lleva encendido el equipo (GetTickCount64). Decide qué órdenes de apagar o reiniciar le tocan. Como mucho 10 años (0.2.2).
         /// </summary>
         [Newtonsoft.Json.JsonProperty("segundosEncendido", Required = Newtonsoft.Json.Required.Always)]
-        [System.ComponentModel.DataAnnotations.Range(0L, long.MaxValue)]
+        [System.ComponentModel.DataAnnotations.Range(0L, 315360000L)]
         public long SegundosEncendido { get; set; }
 
         private System.Collections.Generic.IDictionary<string, object> _additionalProperties;

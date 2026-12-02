@@ -5,8 +5,9 @@ obj/
 *.user
 paquetes/
 
-# La cadena de la base con su contraseña: solo vive en el servidor.
+# La cadena de la base con su contraseña y la clave de los equipos: solo viven en el servidor.
 connections.config
+claves.config
 
 # Lo que la API escribe al correr: el registro y los instaladores armados.
 App_Data/

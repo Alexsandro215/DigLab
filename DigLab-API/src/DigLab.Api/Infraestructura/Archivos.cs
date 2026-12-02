@@ -48,7 +48,9 @@ namespace DigLab.Api.Infraestructura
             HttpRequestMessage peticion = contexto.Request;
             HttpResponseMessage respuesta = null;
             RangeHeaderValue rango = peticion.Headers.Range;
-            if (rango != null)
+            // Un solo rango (0.2.2): con miles («bytes=0-,0-,...») se mandaba el archivo miles de
+            // veces en una respuesta. Un equipo solo pide uno, para seguir su descarga.
+            if (rango != null && rango.Ranges.Count == 1)
             {
                 try
                 {
@@ -57,7 +59,10 @@ namespace DigLab.Api.Infraestructura
                 catch (InvalidByteRangeException ex)
                 {
                     archivo.Dispose();
-                    contexto.Response = peticion.CreateErrorResponse(ex);
+                    HttpResponseMessage fuera = peticion.CreateResponse(HttpStatusCode.RequestedRangeNotSatisfiable,
+                        new Error { Motivo = "Esa parte del archivo no existe (el archivo es más corto)." });
+                    fuera.Content.Headers.ContentRange = ex.ContentRange;
+                    contexto.Response = fuera;
                     return;
                 }
                 catch (ArgumentException)

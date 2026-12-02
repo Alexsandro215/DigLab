@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Text.RegularExpressions;
+using System.Threading;
 using DigLab.Api.Contrato;
 using DigLab.Api.Infraestructura;
 using MySql.Data.MySqlClient;
@@ -71,17 +75,19 @@ namespace DigLab.Api.Datos
                     }
                 }
 
-                // El que publicó la versión vigente, si sigue siendo administrador y está activo.
+                // El que publicó la versión vigente, si sigue siendo administrador y está activo. Si ya
+                // no lo es, ninguno (0.2.2: antes salía el de una versión más vieja, por el filtro en el WHERE).
                 using (MySqlCommand comando = new MySqlCommand(@"
-                    SELECT u.numero_identificador, u.password
+                    SELECT u.numero_identificador, u.password, u.fk_tipo_usuario, u.activo
                     FROM actualizaciones a JOIN usuarios u ON u.idusuarios = a.publicada_por
-                    WHERE a.completa = 1 AND a.retirada_en IS NULL AND u.fk_tipo_usuario = @Admin AND u.activo = 1
+                    WHERE a.completa = 1 AND a.retirada_en IS NULL
                     ORDER BY a.idactualizaciones DESC LIMIT 1", conexion))
                 {
-                    comando.Parameters.AddWithValue("@Admin", TipoAdministrador);
                     using (MySqlDataReader lector = comando.ExecuteReader())
                     {
-                        if (lector.Read() && !lector.IsDBNull(0) && !lector.IsDBNull(1))
+                        if (lector.Read() && !lector.IsDBNull(0) && !lector.IsDBNull(1)
+                            && !lector.IsDBNull(2) && Convert.ToInt32(lector.GetValue(2), CultureInfo.InvariantCulture) == TipoAdministrador
+                            && !lector.IsDBNull(3) && Convert.ToInt32(lector.GetValue(3), CultureInfo.InvariantCulture) == 1)
                         {
                             armadas.Administrador = new AdministradorDeEmergencia
                             {
@@ -127,23 +133,57 @@ namespace DigLab.Api.Datos
                 }
             }
 
-            // La conexión ya se devolvió: PBKDF2 tarda y no hace falta tenerla ocupada.
-            foreach (string huella in huellas)
+            if (huellas.Count == 0)
             {
-                if (Contrasenas.Verificar(contrasena, huella))
+                return false;
+            }
+
+            // La conexión ya se devolvió: PBKDF2 tarda y no hace falta tenerla ocupada. Como mucho
+            // CalculosALaVez a la vez en todo el servidor (0.2.2): muchos intentos juntos no se comen
+            // el procesador que comparte con el SIIA.
+            if (!Calculos.Wait(EsperaPorUnCalculo))
+            {
+                throw new ErrorDeApi(HttpStatusCode.ServiceUnavailable, "El servidor está ocupado comprobando contraseñas. Inténtalo en un momento.");
+            }
+
+            try
+            {
+                foreach (string huella in huellas)
                 {
-                    return true;
+                    if (Contrasenas.Verificar(contrasena, huella))
+                    {
+                        return true;
+                    }
                 }
+            }
+            finally
+            {
+                Calculos.Release();
             }
 
             return false;
         }
 
-        /// <summary>Para el registro: el número tal cual se escribió, sin pasar de su largo.</summary>
+        /// <summary>
+        /// Para el registro: el número tal cual se escribió, sin pasar de su largo. Si no parece un
+        /// número (por ejemplo, alguien escribió ahí su contraseña), solo cuántas letras tenía (0.2.2).
+        /// </summary>
         public static string NumeroParaElRegistro(CredencialesDeAdministrador credenciales)
         {
             string numero = credenciales == null ? "" : (credenciales.Numero ?? "").Trim();
+            if (numero.Length > 0 && !PareceNumero.IsMatch(numero))
+            {
+                return "(no parece un número: " + numero.Length + " letras)";
+            }
+
             return numero.Length > LargoNumero ? numero.Substring(0, LargoNumero) + "…" : numero;
         }
+
+        /// <summary>Lo que puede ser un número de administrador: letras, cifras, guion, punto o guion bajo.</summary>
+        private static readonly Regex PareceNumero = new Regex(@"^[A-Za-z0-9._-]+$");
+
+        private const int CalculosALaVez = 2;
+        private static readonly TimeSpan EsperaPorUnCalculo = TimeSpan.FromSeconds(10);
+        private static readonly SemaphoreSlim Calculos = new SemaphoreSlim(CalculosALaVez, CalculosALaVez);
     }
 }

@@ -36,6 +36,8 @@ $api = Split-Path $PSScriptRoot -Parent
 $sitio = if ($Sitio) { (Resolve-Path $Sitio).Path } else { Join-Path $api 'src\DigLab.Api' }
 if ($Sitio) { $SinCompilar = $true }
 $base = "http://localhost:$Puerto"
+# 0.2.2: la clave de los equipos de esta prueba (la API la recibe en DIGLAB_API_CLAVE_EQUIPOS).
+$script:Clave = 'clave-de-prueba-local-' + [Guid]::NewGuid().ToString('N')
 $mysql = Join-Path $env:LOCALAPPDATA 'Programs\MariaDB\mariadb-5.5.68-winx64\bin\mysql.exe'
 $conexion = @('--no-defaults', '-h', '127.0.0.1', '-P', '3307', '-u', 'root', '--default-character-set=utf8mb4', '-D', 'diglab_local', '-N', '-B')
 
@@ -70,7 +72,10 @@ function Pedir([string]$metodo, [string]$ruta, $cuerpo = $null, [hashtable]$cabe
     $p.Method = $metodo
     $p.Timeout = 300000
     $p.ReadWriteTimeout = 300000
+    # 0.2.2: la clave de los equipos va siempre, salvo que la prueba mande otra o la quite (con '').
+    if (-not $cabeceras.ContainsKey('X-DigLab-Clave')) { $p.Headers.Add('X-DigLab-Clave', $script:Clave) }
     foreach ($k in $cabeceras.Keys) {
+        if ($k -eq 'X-DigLab-Clave' -and -not $cabeceras[$k]) { continue }
         if ($k -eq 'Range') { $p.AddRange([long]$cabeceras[$k]) } else { $p.Headers.Add($k, $cabeceras[$k]) }
     }
     if ($metodo -eq 'POST') {
@@ -83,7 +88,7 @@ function Pedir([string]$metodo, [string]$ruta, $cuerpo = $null, [hashtable]$cabe
     $reloj = [Diagnostics.Stopwatch]::StartNew()
     try { $r = $p.GetResponse() } catch [Net.WebException] { $r = $_.Exception.Response; if (-not $r) { throw } }
     try {
-        $resultado = [ordered]@{ Estado = [int]$r.StatusCode; ETag = $r.Headers['ETag']; Rango = $r.Headers['Content-Range']; Json = $null }
+        $resultado = [ordered]@{ Estado = [int]$r.StatusCode; ETag = $r.Headers['ETag']; Rango = $r.Headers['Content-Range']; Espera = $r.Headers['Retry-After']; Json = $null }
         if ($guardarEn) {
             $f = [IO.File]::Create($guardarEn); try { $r.GetResponseStream().CopyTo($f) } finally { $f.Close() }
             $resultado.Bytes = (Get-Item $guardarEn).Length
@@ -162,11 +167,29 @@ FROM usuarios u, grupos_laboratorios g WHERE u.numero_identificador = '20230002'
 "@ | Out-Null
 
     $env:DIGLAB_API_BD_CADENA = 'Server=127.0.0.1;Port=3307;Database=diglab_local;Uid=diglab_local;Pwd=diglab_local;'
+    $env:DIGLAB_API_CLAVE_EQUIPOS = $script:Clave
     $iis = Join-Path $env:ProgramFiles 'IIS Express\iisexpress.exe'
     $proceso = Start-Process $iis -ArgumentList "/path:`"$sitio`"", "/port:$Puerto", '/clr:v4.0', '/systray:false' -WindowStyle Hidden -PassThru
     for ($i = 0; $i -lt 40 -and -not (Get-NetTCPConnection -LocalPort $Puerto -State Listen -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
     $salud = Pedir GET '/v1/salud'
     Comprobar 'la API corre y llega a la base local' ($salud.Estado -eq 200 -and $salud.Json.baseDeDatos.conectada) "$($salud.Estado) $($salud.Json.baseDeDatos.error)"
+
+    # ---------------------------------------------------------------------------------
+    Paso 'La clave de los equipos y solo JSON (0.2.2)'
+    $ruta1 = '/v1/equipos/PRUEBA-KIOSCO/situacion?laboratorio=' + [Uri]::EscapeDataString('Laboratorio de Computo 1')
+    Comprobar 'sin la clave: 403' ((Pedir GET $ruta1 $null @{ 'X-DigLab-Clave' = '' }).Estado -eq 403)
+    Comprobar 'con otra clave: 403' ((Pedir GET $ruta1 $null @{ 'X-DigLab-Clave' = 'otra-clave-que-no-es-la-del-servidor-0123456789' }).Estado -eq 403)
+    Comprobar 'salud no la pide' ((Pedir GET '/v1/salud' $null @{ 'X-DigLab-Clave' = '' }).Estado -eq 200)
+    $p = [Net.HttpWebRequest]::Create("$base/v1/equipos/PRUEBA-FORM/latido")
+    $p.Method = 'POST'
+    $p.ContentType = 'application/x-www-form-urlencoded'
+    $p.Headers.Add('X-DigLab-Clave', $script:Clave)
+    $bytes = [Text.Encoding]::UTF8.GetBytes('laboratorio=Laboratorio+de+Computo+1&version=1.4.2.0&estado=libre&segundosEncendido=5')
+    $p.ContentLength = $bytes.Length
+    $s = $p.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close()
+    try { $r = $p.GetResponse() } catch [Net.WebException] { $r = $_.Exception.Response }
+    $estadoForm = [int]$r.StatusCode; $r.Close()
+    Comprobar 'un formulario web (x-www-form-urlencoded): 415, no se lee' ($estadoForm -eq 415) "$estadoForm"
 
     # ---------------------------------------------------------------------------------
     Paso 'Situación de cada laboratorio (el kiosco)'
@@ -199,9 +222,16 @@ FROM usuarios u, grupos_laboratorios g WHERE u.numero_identificador = '20230002'
     $f = Fila "SELECT COUNT(*), MAX(IFNULL(equipo, '-')), MAX(estado), MAX(IFNULL(en_uso_hasta, '-')) FROM equipos_estado WHERE nombre_windows = 'PRUEBA-01'"
     Comprobar 'el siguiente latido reescribe el mismo renglón (libre, sin número ni hora de salida)' ($f[0] -eq '1' -and $f[1] -eq '-' -and $f[2] -eq 'libre' -and $f[3] -eq '-') ($f -join ' | ')
     $l = Latido 'PRUEBA-404' 'No existe' 'libre' 60
-    Comprobar 'latido de un laboratorio que no existe: 404, y no guarda nada' ($l.Estado -eq 404 -and (Fila "SELECT COUNT(*) FROM equipos_estado WHERE nombre_windows = 'PRUEBA-404'")[0] -eq '0')
+    $f = Fila "SELECT COUNT(*), IFNULL(MAX(laboratorios_idlaboratorios), 'sin') FROM equipos_estado WHERE nombre_windows = 'PRUEBA-404'"
+    Comprobar 'latido de un laboratorio que no existe: 404, y guarda el equipo sin laboratorio (0.2.2)' ($l.Estado -eq 404 -and $f[0] -eq '1' -and $f[1] -eq 'sin') "$($l.Estado) $($f -join ' | ')"
     $l = Pedir POST '/v1/equipos/PRUEBA-01/latido' '{"laboratorio":"Laboratorio de Computo 1","version":"1.4.2.0","estado":"volando","segundosEncendido":5}'
-    Comprobar 'latido con un estado que no existe: 400 que dice el campo' ($l.Estado -eq 400 -and $l.Json.campo -eq 'estado')
+    $f = Fila "SELECT estado FROM equipos_estado WHERE nombre_windows = 'PRUEBA-01'"
+    Comprobar 'un estado que la API no conoce: 200, y se guarda tal cual (0.2.2)' ($l.Estado -eq 200 -and $f[0] -eq 'volando') "$($l.Estado) $($f -join ' | ')"
+    $l = Latido 'PRUEBA-01' 'Laboratorio de Computo 1' 'libre' 60 @{ actualizacion = ('x' * 300); numeroMaquina = ('9' * 50) }
+    $f = Fila "SELECT CHAR_LENGTH(actualizacion), CHAR_LENGTH(equipo) FROM equipos_estado WHERE nombre_windows = 'PRUEBA-01'"
+    Comprobar 'textos largos: 200, recortados a 200 y 40 letras (0.2.2)' ($l.Estado -eq 200 -and $f[0] -eq '200' -and $f[1] -eq '40') "$($l.Estado) $($f -join ' | ')"
+    $l = Latido 'PRUEBA-01' 'Laboratorio de Computo 1' 'libre' 99999999999
+    Comprobar 'segundosEncendido absurdo: 400 que dice el campo, no 500 (0.2.2)' ($l.Estado -eq 400 -and $l.Json.campo -eq 'segundosEncendido') "$($l.Estado) $($l.Json.campo)"
 
     # ---------------------------------------------------------------------------------
     Paso 'Órdenes: apagar, reiniciar, actualizar ya, quitar el kiosco y retirar la versión'
@@ -253,6 +283,9 @@ FROM usuarios u, grupos_laboratorios g WHERE u.numero_identificador = '20230002'
     Comprobar 'lab 1: la cancelación y la sesión extra' (@($cj.excepciones | Where-Object { $_.tipo -eq 'cancelada' }).Count -ge 1 -and @($cj.excepciones | Where-Object { $_.tipo -eq 'extra' -and $_.inicio -eq '16:00' }).Count -ge 1)
     Comprobar 'lab 1: franjas con día 1-7 y horas HH:mm' (@($cj.franjas).Count -gt 0 -and -not ($cj.franjas | Where-Object { $_.diaSemana -lt 1 -or $_.diaSemana -gt 7 -or $_.inicio -notmatch '^\d\d:\d\d$' }))
     Comprobar 'lab 1: clases con su código y vigencia (aaaa-mm-dd)' (@($cj.clases).Count -gt 0 -and "$(@($cj.clases)[0].vigenteDesde)" -match '^\d{4}-\d\d-\d\d')  "$(@($cj.clases)[0].vigenteDesde)"
+    $deAqui = @(@($cj.franjas | ForEach-Object { $_.claseId }) + @($cj.excepciones | Where-Object { $_.claseId } | ForEach-Object { $_.claseId }))
+    $ajenas = @($cj.clases | Where-Object { $deAqui -notcontains $_.id })
+    Comprobar 'lab 1: solo las clases que se dan aquí, no las de toda la escuela (0.2.2)' ($ajenas.Count -eq 0) "$($ajenas.Count) de otros laboratorios"
     Comprobar "lab 1: sin el suspendido de toda la escuela ($($activos - 1) de $activos estudiantes)" (@($cj.estudiantes).Count -eq $activos - 1 -and -not ($cj.estudiantes | Where-Object { $_.matricula -eq '20230001' }))
     Comprobar 'los estudiantes solo llevan id y matrícula' (-not (@($cj.estudiantes)[0].PSObject.Properties.Name | Where-Object { $_ -notin 'id', 'matricula' }))
     $c2 = Pedir GET '/v1/laboratorios/4/copia-local'
@@ -281,6 +314,10 @@ FROM usuarios u, grupos_laboratorios g WHERE u.numero_identificador = '20230002'
     $texto = [IO.File]::ReadAllText($registro.FullName)
     Comprobar 'el registro anota los accesos aceptados y rechazados' ($texto -match 'PRUEBA-01 .*«ADMINPRUEBA»: aceptado' -and $texto -match '«ADMINPRUEBA»: rechazado')
     Comprobar 'y nunca la contraseña' ($texto -notmatch 'prueba-local' -and $texto -notmatch 'admin123' -and $texto -notmatch 'alumno123')
+    # 0.2.2: van 3 fallos desde esta dirección; con 2 más se bloquea, aunque la contraseña sea buena.
+    foreach ($n in 1..2) { $null = Pedir POST '/v1/equipos/PRUEBA-01/accesos-emergencia' @{ numero = 'NOEXISTE'; contrasena = "mal$n" } }
+    $a = Pedir POST '/v1/equipos/PRUEBA-01/accesos-emergencia' @{ numero = 'ADMINPRUEBA'; contrasena = 'prueba-local' }
+    Comprobar 'tras 5 fallos desde la misma dirección: 429 con Retry-After (0.2.2)' ($a.Estado -eq 429 -and [int]$a.Espera -gt 0) "$($a.Estado) Retry-After $($a.Espera)"
 
     # ---------------------------------------------------------------------------------
     Paso 'Instalador'
@@ -305,6 +342,7 @@ FROM usuarios u, grupos_laboratorios g WHERE u.numero_identificador = '20230002'
         $p = [Net.HttpWebRequest]::Create("$base/v1/equipos/PRUEBA-C$('{0:000}' -f $_)/latido")
         $p.Method = 'POST'
         $p.ContentType = 'application/json'
+        $p.Headers.Add('X-DigLab-Clave', $script:Clave)
         $p.Timeout = 60000
         $bytes = [Text.Encoding]::UTF8.GetBytes("{`"laboratorio`":`"Laboratorio de Computo $((($_ - 1) % 3) + 1)`",`"version`":`"1.4.2.0`",`"estado`":`"libre`",`"segundosEncendido`":3600}")
         $p.ContentLength = $bytes.Length
@@ -324,6 +362,7 @@ FROM usuarios u, grupos_laboratorios g WHERE u.numero_identificador = '20230002'
 finally {
     if ($proceso -and -not $proceso.HasExited) { Stop-Process -Id $proceso.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item Env:DIGLAB_API_BD_CADENA -ErrorAction SilentlyContinue
+    Remove-Item Env:DIGLAB_API_CLAVE_EQUIPOS -ErrorAction SilentlyContinue
     try { Limpiar } catch { Write-Host "   No se pudo limpiar la base local: $($_.Exception.Message)" -ForegroundColor Yellow }
 }
 

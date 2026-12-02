@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -74,8 +75,10 @@ namespace DigLab.Api.Datos
             if (segundosEncendido.HasValue)
             {
                 // Solo las mandadas después de que se encendió: un equipo que se reinició por la orden
-                // no la vuelve a cumplir (OrdenesEquiposDatos.RevisarParaElEquipo).
-                DateTime encendidoDesde = ahora.AddSeconds(-(Math.Max(0, segundosEncendido.Value) + MargenEncendidoSegundos));
+                // no la vuelve a cumplir (OrdenesEquiposDatos.RevisarParaElEquipo). Con tope (0.2.2):
+                // un valor absurdo hacía fallar AddSeconds con un 500.
+                long segundos = Math.Min(EquiposDatos.MaximoSegundosEncendido, Math.Max(0, segundosEncendido.Value));
+                DateTime encendidoDesde = ahora.AddSeconds(-(segundos + MargenEncendidoSegundos));
                 ordenes.Apagar = MasReciente(vigentes, "apagar", encendidoDesde);
                 ordenes.Reiniciar = ordenes.Apagar.HasValue ? null : MasReciente(vigentes, "reiniciar", encendidoDesde);
                 // 0.2.1 (DigLab 1.4.3): suspender, solo si no hay de apagar ni de reiniciar.
@@ -100,12 +103,61 @@ namespace DigLab.Api.Datos
                 Version = delLab.Version,
                 Clase = delLab.Clase,
                 Ajustes = delLab.Ajustes,
+                // 0.2.2: si falla armar la copia local o las huellas, el latido responde igual (con la
+                // última firma, o vacía): las órdenes no deben depender de eso.
                 Firmas = new FirmasDelEquipo
                 {
-                    CopiaLocal = CopiaLocalDatos.Firma(lab.Id),
-                    Emergencia = EmergenciaDatos.Firma()
+                    CopiaLocal = SinFallar("firma de la copia local del laboratorio " + lab.Id.ToString(CultureInfo.InvariantCulture),
+                        () => CopiaLocalDatos.Firma(lab.Id), false) ?? "",
+                    Emergencia = SinFallar("firma de las huellas de emergencia", EmergenciaDatos.Firma, false) ?? ""
                 }
             };
+        }
+
+        /// <summary>Lo último que se pudo leer de cada cosa que no son las órdenes ni el laboratorio, y cuándo.</summary>
+        private sealed class LoUltimo
+        {
+            public object Valor;
+            public DateTime En;
+        }
+
+        private static readonly ConcurrentDictionary<string, LoUltimo> Ultimos = new ConcurrentDictionary<string, LoUltimo>(StringComparer.Ordinal);
+
+        /// <summary>Lo más viejo que se manda en lugar de algo que no se pudo leer.</summary>
+        private static readonly TimeSpan VidaDeLoUltimo = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// Lee algo de la situación que no son las órdenes ni el laboratorio (0.2.2, tras la auditoría):
+        /// si falla, va lo último que se supo (de hace 10 minutos como mucho) y queda un aviso en el
+        /// registro (cada 5 minutos como mucho). Sin nada que mandar en su lugar: null, o, con
+        /// sinNadaFalla (los ajustes, que deciden si se entra con el SIIA), la falla como antes.
+        /// </summary>
+        private static T SinFallar<T>(string que, Func<T> leer, bool sinNadaFalla) where T : class
+        {
+            try
+            {
+                T valor = leer();
+                Ultimos[que] = new LoUltimo { Valor = valor, En = DateTime.UtcNow };
+                return valor;
+            }
+            catch (Exception ex)
+            {
+                LoUltimo ultimo;
+                bool hay = Ultimos.TryGetValue(que, out ultimo) && DateTime.UtcNow - ultimo.En < VidaDeLoUltimo;
+                Registro.AvisoCadaTanto("situacion|" + que, TimeSpan.FromMinutes(5), "Situación: no se pudo leer «" + que + "» (" + ex.GetType().Name + ": "
+                    + ex.Message + "); " + (hay ? "va lo último que se supo." : sinNadaFalla ? "sin nada que mandar en su lugar, falla el latido." : "va vacío."));
+                if (hay)
+                {
+                    return (T)ultimo.Valor;
+                }
+
+                if (sinNadaFalla)
+                {
+                    throw;
+                }
+
+                return null;
+            }
         }
 
         /// <summary>La firma (ETag) de una situación: sin la hora, que cambia siempre.</summary>
@@ -138,11 +190,15 @@ namespace DigLab.Api.Datos
                     AhoraAlArmar = Formatos.Ahora(conexion),
                     Reloj = Stopwatch.StartNew()
                 };
+                // El laboratorio y las órdenes son lo que importa: si fallan, falla el latido (503).
                 delLab.Laboratorio = LaboratoriosDatos.PorNombre(conexion, laboratorio);
                 LeerOrdenes(conexion, delLab);
-                delLab.Version = VersionesDatos.Vigente(conexion);
-                delLab.Clase = ClaseEnCurso(conexion, delLab.Laboratorio.Id, delLab.AhoraAlArmar);
-                delLab.Ajustes = AjustesDatos.Publicos(conexion);
+                // Lo demás, sin tumbar el latido (0.2.2): lo último que se supo.
+                int idLaboratorio = delLab.Laboratorio.Id;
+                delLab.Version = SinFallar("versión vigente", () => VersionesDatos.Vigente(conexion), false);
+                delLab.Clase = SinFallar("clase en curso del laboratorio " + idLaboratorio.ToString(CultureInfo.InvariantCulture),
+                    () => ClaseEnCurso(conexion, idLaboratorio, delLab.AhoraAlArmar), false);
+                delLab.Ajustes = SinFallar("ajustes públicos", () => AjustesDatos.Publicos(conexion), true);
                 return delLab;
             }
         }

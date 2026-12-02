@@ -16,6 +16,7 @@ namespace DigLab.Api.Controladores
     /// GET v1/salud (contrato: ObtenerSalud). La ruta y el modelo vienen de Generado\Contrato.g.cs.
     /// 200 si llega a la base; 503 con el mismo cuerpo si no.
     /// </summary>
+    [SinClaveDeEquipos]
     public class SaludController : SaludControllerBase
     {
         public override Task<Salud> ObtenerSalud()

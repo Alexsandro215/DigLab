@@ -11,7 +11,7 @@
     <OutputType>Library</OutputType>
     <RootNamespace>DigLab.Api</RootNamespace>
     <AssemblyName>DigLab.Api</AssemblyName>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <Product>DigLab</Product>
     <Description>API de DigLab</Description>
     <LangVersion>latest</LangVersion>

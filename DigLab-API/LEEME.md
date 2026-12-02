@@ -26,6 +26,7 @@ DigLab-API\
     swagger\                         Swagger UI 5.36.0 (Apache 2.0)
     Web.config, Global.asax
     connections.config.example       la cadena de la base, sin contraseña
+    claves.config.example            la clave de los equipos (0.2.2), sin la clave
   herramientas\probar_local.ps1      compila y la abre aquí, en IIS Express (-Local o -ConBase)
   herramientas\base_local.ps1        la base de prueba de esta computadora (MariaDB 5.5.68, datos inventados)
   herramientas\datos_de_prueba.sql   lo inventado que base_local.ps1 agrega a los datos de ejemplo
@@ -54,6 +55,10 @@ Necesita: Build Tools de Visual Studio 2022 (MSBuild), el SDK de .NET (lo trae B
 - **La contraseña de la base no se escribe en ningún archivo del repositorio.**
   - En el servidor va en `connections.config`, que está en `.gitignore`.
   - En una computadora de desarrollo, `probar_local.ps1 -ConBase` la pide y la pasa en memoria, en la variable `DIGLAB_API_BD_CONTRASENA`.
+- **La clave de los equipos (0.2.2) tampoco.** Todo lo de `Equipos` y `Versiones` la pide en la cabecera `X-DigLab-Clave`: sin ella, 403.
+  - En el servidor va en `claves.config` (en `.gitignore`); sin ella, lo de los equipos responde 503.
+  - Las pruebas usan una de prueba en la variable `DIGLAB_API_CLAVE_EQUIPOS`, que `probar_local.ps1` muestra para usarla en Swagger (*Authorize*).
+  - Hacía falta tras la auditoría del 01/12/2026: sin clave, cualquiera en la red de la escuela podía hacerse pasar por un equipo, pedir las matrículas y los códigos, o el hash de la contraseña de un administrador.
 - **Lo que escribe en la base no se prueba en `teschi_otru`.** Va en la base local:
   - `base_local.ps1` la crea en `C:\DigLab-pruebas`, fuera del repositorio.
   - Es MariaDB 5.5.68, la misma versión que la escuela, en el puerto 3307 y solo para esta computadora.

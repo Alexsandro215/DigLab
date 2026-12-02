@@ -1,13 +1,17 @@
 openapi: 3.0.3
 info:
   title: DigLab API
-  version: 0.2.1
+  version: 0.2.2
   description: |
     La API de DigLab: lo que hoy cada computadora hace directo contra la base de datos de la escuela,
     hecho en el servidor. Este archivo es el contrato: primero se escribe y se revisa aquí, y de él
     salen el código del servidor (NSwag) y, más adelante, el cliente de DigLab.
 
     - Solo acepta conexiones desde las IP de la escuela (lo configura el servidor).
+    - Los equipos mandan la clave de los equipos en la cabecera `X-DigLab-Clave` (0.2.2). Sin ella,
+      o si no es la del servidor, todo lo de `Equipos` y `Versiones` responde 403. Es una sola
+      clave para toda la escuela: la conoce el servidor (`claves.config`) y la guarda cada equipo al
+      instalarse, como ya guarda la contraseña de la base. `Salud` no la pide.
     - El inicio de sesión será el mismo de hoy: SIIA o contraseña de DigLab (etapa 2).
     - Los equipos se identifican con su nombre de Windows y su laboratorio, como ya están registrados.
     - Las horas van con su zona (-06:00, la de DigLab). Las horas del día, como `HH:mm`.
@@ -22,12 +26,25 @@ info:
       - Con servidor, el acceso de emergencia vale para cualquier administrador activo.
     - 0.2.1 (01/12/2026): la orden de suspender de DigLab 1.4.3 (`ordenes.suspender`) y el
       estado `suspendido`.
+    - 0.2.2 (01/12/2026), tras una auditoría:
+      - la clave de los equipos (`X-DigLab-Clave`) y solo JSON (no formularios);
+      - el acceso de emergencia se bloquea un rato tras varios intentos fallidos (429);
+      - en el latido, los textos largos se recortan en lugar de rechazarse, un `estado` que la
+        API no conoce se guarda tal cual, y `segundosEncendido` tiene un máximo;
+      - si falla algo que no son las órdenes (la copia local, las huellas, los ajustes, la
+        versión o la clase), el latido responde igual, con lo último que se supo;
+      - con un laboratorio que ya no existe, el latido guarda el estado del equipo sin
+        laboratorio (para que Mantenimiento lo vea) y responde 404;
+      - la copia local solo trae las clases que se dan en ese laboratorio.
 
     Inventario de todo lo que falta: `docs/inventario-endpoints.md`.
 
 servers:
   - url: .
     description: La misma dirección donde está publicada esta API
+
+security:
+  - ClaveDeEquipos: []
 
 tags:
   - name: Salud
@@ -46,6 +63,7 @@ paths:
       tags: [Salud]
       operationId: ObtenerSalud
       summary: Si la API funciona y llega a la base
+      security: []
       description: |
         Sin sesión. Se conecta a la base y responde su versión y cuánto tardó. No dice nada que sirva
         para entrar (ni el usuario ni la base): si no llega, solo el número del error de MariaDB
@@ -84,6 +102,10 @@ paths:
         - Cuando cumple una orden, lo dice en `ordenCumplida` (con estado `apagando`, `reiniciando`
           o `suspendido`). La de suspender la cumple una vez: al despertar, el equipo no la vuelve
           a cumplir (lo recuerda él, porque su tiempo encendido sigue contando).
+        - Si el laboratorio ya no existe (se renombró o se borró), guarda el estado del equipo sin
+          laboratorio, para que Mantenimiento lo vea, y responde 404 (0.2.2).
+        - Si falla algo que no son las órdenes ni el laboratorio (la copia local, las huellas, los
+          ajustes, la versión o la clase), responde igual con lo último que se supo (0.2.2).
       parameters:
         - $ref: '#/components/parameters/NombreDelEquipo'
       requestBody:
@@ -103,6 +125,8 @@ paths:
           $ref: '#/components/responses/DatosInvalidos'
         '404':
           $ref: '#/components/responses/LaboratorioNoExiste'
+        '403':
+          $ref: '#/components/responses/SinClave'
         '503':
           $ref: '#/components/responses/BaseNoDisponible'
 
@@ -154,6 +178,8 @@ paths:
           $ref: '#/components/responses/DatosInvalidos'
         '404':
           $ref: '#/components/responses/LaboratorioNoExiste'
+        '403':
+          $ref: '#/components/responses/SinClave'
         '503':
           $ref: '#/components/responses/BaseNoDisponible'
 
@@ -164,14 +190,16 @@ paths:
       summary: 'La copia del horario para trabajar sin conexión'
       description: |
         Lo que el kiosco guarda en `horario_local.xml` para seguir registrando bitácoras si se cae
-        la red (CacheHorario.Actualizar): las clases activas, las franjas del laboratorio que aún se
-        dan, las excepciones de 1 día atrás a 14 adelante, los equipos de los últimos 30 días y los
-        estudiantes activos no suspendidos (solo id y matrícula).
+        la red (CacheHorario.Actualizar): las clases activas que se dan en ese laboratorio (las de sus
+        franjas y sus sesiones extra; desde 0.2.2, no las de toda la escuela), las franjas del
+        laboratorio que aún se dan, las excepciones de 1 día atrás a 14 adelante, los equipos de los
+        últimos 30 días y los estudiantes activos no suspendidos (solo id y matrícula).
 
         - Se pide cada 10 minutos, y al caerse o volver la red.
         - Con `If-None-Match` responde **304** si no cambió (la firma también viene en
           `SituacionDelEquipo.firmas.copiaLocal`, así que el equipo sabe si hace falta pedirla).
-        - Lleva matrículas y códigos de clase: por eso la API solo acepta las IP de la escuela.
+        - Lleva matrículas y códigos de clase: por eso pide la clave de los equipos y la API solo
+          acepta las IP de la escuela.
       parameters:
         - $ref: '#/components/parameters/IdLaboratorio'
         - name: If-None-Match
@@ -193,6 +221,8 @@ paths:
           $ref: '#/components/responses/NoCambio'
         '404':
           $ref: '#/components/responses/LaboratorioNoExiste'
+        '403':
+          $ref: '#/components/responses/SinClave'
         '503':
           $ref: '#/components/responses/BaseNoDisponible'
 
@@ -231,6 +261,8 @@ paths:
           $ref: '#/components/responses/NoCambio'
         '400':
           $ref: '#/components/responses/DatosInvalidos'
+        '403':
+          $ref: '#/components/responses/SinClave'
         '503':
           $ref: '#/components/responses/BaseNoDisponible'
 
@@ -244,6 +276,10 @@ paths:
         administrador escribe su número y su contraseña para abrir el escritorio
         (AdminDeEmergencia.Verificar). Con servidor vale cualquier administrador activo; sin servidor,
         el equipo usa su copia local (`admin_emergencia.txt`). Queda en el registro del servidor.
+
+        Tras 5 intentos fallidos en 15 minutos con el mismo número, o desde la misma dirección, se
+        bloquea 15 minutos (429, con `Retry-After`), aunque luego la contraseña sea la correcta.
+        Se comprueban como mucho 2 contraseñas a la vez en todo el servidor (0.2.2).
       parameters:
         - $ref: '#/components/parameters/NombreDelEquipo'
       requestBody:
@@ -263,6 +299,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          description: Demasiados intentos fallidos con ese número o desde esa dirección; dice en `Retry-After` cuántos segundos esperar (0.2.2).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/SinClave'
         '503':
           $ref: '#/components/responses/BaseNoDisponible'
 
@@ -309,12 +353,20 @@ paths:
               schema:
                 type: string
                 format: binary
+        '416':
+          description: La parte pedida con `Range` no existe (el archivo es más corto); trae `Content-Range` con el tamaño (0.2.2, antes sin `Error`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: No hay una versión vigente con ese id (no existe, está incompleta o se retiró).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/SinClave'
         '503':
           $ref: '#/components/responses/BaseNoDisponible'
 
@@ -359,11 +411,29 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     BaseNoDisponible:
-      description: La API no llega a la base, o la base está llena. El equipo sigue sin conexión.
+      description: |
+        La API no llega a la base, la base está llena, o al servidor le falta su configuración (la
+        cadena de la base o la clave de los equipos). El equipo sigue sin conexión y vuelve a
+        intentar; con la base llena viene `Retry-After`.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    SinClave:
+      description: Falta la clave de los equipos (`X-DigLab-Clave`) o no es la del servidor (0.2.2).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  securitySchemes:
+    ClaveDeEquipos:
+      type: apiKey
+      in: header
+      name: X-DigLab-Clave
+      description: |
+        La clave de los equipos (0.2.2): una sola para toda la escuela, de 32 letras o más. El
+        servidor la tiene en `claves.config` y cada equipo la guarda al instalarse.
 
   schemas:
     Salud:
@@ -458,16 +528,20 @@ components:
           example: DESARROLLO DE SOFTWARE
         numeroMaquina:
           type: string
-          maxLength: 40
           nullable: true
-          description: El número de máquina con que se instaló («12», «PC-07»), si se dio.
+          description: El número de máquina con que se instaló («12», «PC-07»), si se dio. Se guardan 40 letras como mucho (0.2.2, el resto se recorta).
         version:
           type: string
           maxLength: 20
           description: La versión de DigLab instalada.
           example: 1.4.2.0
         estado:
-          $ref: '#/components/schemas/EstadoDelEquipo'
+          type: string
+          description: |
+            Uno de los de `EstadoDelEquipo`. Desde 0.2.2 es texto: un estado que esta versión de la
+            API no conoce (de un DigLab más nuevo) se guarda tal cual, en 20 letras como mucho, en
+            lugar de rechazar el latido. Vacío cuenta como `libre`.
+          example: libre
         enUsoSegundos:
           type: integer
           format: int32
@@ -476,9 +550,8 @@ components:
           description: Con `en_uso`, cuánto le queda a quien registró su bitácora (hasta su hora de salida).
         actualizacion:
           type: string
-          maxLength: 200
           nullable: true
-          description: Cómo va la actualización, en palabras.
+          description: Cómo va la actualización, en palabras. Se guardan 200 letras como mucho (0.2.2, el resto se recorta).
           example: 'Descargando la 1.4.3: 45 %'
         ordenCumplida:
           type: integer
@@ -489,7 +562,8 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Cuánto lleva encendido el equipo (GetTickCount64). Decide qué órdenes de apagar o reiniciar le tocan.
+          maximum: 315360000
+          description: Cuánto lleva encendido el equipo (GetTickCount64). Decide qué órdenes de apagar o reiniciar le tocan. Como mucho 10 años (0.2.2).
 
     SituacionDelEquipo:
       type: object

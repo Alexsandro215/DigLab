@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.RegularExpressions;
+using System.Web.Http;
 using System.Web.Http.Controllers;
 using System.Web.Http.Filters;
 using System.Web.Http.ModelBinding;
@@ -87,8 +88,10 @@ namespace DigLab.Api.Infraestructura
     /// <summary>
     /// Toda excepción sale como Error del contrato, nunca con el detalle interno (ese va al registro):
     /// - ErrorDeApi: su estado y su texto.
-    /// - Sin base (MySqlException) o sin configuración: 503, para que el equipo siga sin conexión.
-    /// - Lo demás: 500.
+    /// - Sin base (un error pasajero de MariaDB): 503 con Retry-After, para que el equipo siga sin
+    ///   conexión y vuelva a intentar.
+    /// - La API mal configurada (contraseña de la base, sin connections.config): 503 y ERROR en el registro.
+    /// - Un error permanente de la base (tabla que falta, permisos...) o cualquier otro: 500 y ERROR.
     /// </summary>
     internal sealed class FiltroDeErrores : ExceptionFilterAttribute
     {
@@ -96,6 +99,18 @@ namespace DigLab.Api.Infraestructura
         {
             Exception ex = contexto.Exception;
             HttpRequestMessage peticion = contexto.Request;
+
+            // Una respuesta que Web API ya armó al leer el cuerpo (por ejemplo, 415 con un formulario
+            // en lugar de JSON): sale con su estado, no como 500 (0.2.2; antes caía en «algo falló»).
+            HttpResponseException hecha = ex as HttpResponseException;
+            if (hecha != null && hecha.Response != null)
+            {
+                contexto.Response = hecha.Response.StatusCode == HttpStatusCode.UnsupportedMediaType
+                    ? peticion.CreateResponse(HttpStatusCode.UnsupportedMediaType, new Error { Motivo = "Solo se acepta JSON (Content-Type: application/json)." })
+                    : hecha.Response;
+                return;
+            }
+
             ErrorDeApi deApi = ex as ErrorDeApi;
             if (deApi != null)
             {
@@ -103,19 +118,75 @@ namespace DigLab.Api.Infraestructura
                 return;
             }
 
-            if (ex is MySqlException || ex is ConfigurationErrorsException)
+            string ruta = peticion.Method + " " + peticion.RequestUri.AbsolutePath;
+            MySqlException deMySql = ex as MySqlException;
+            if (deMySql != null && EsPasajero(deMySql))
             {
-                MySqlException deMySql = ex as MySqlException;
-                Registro.Aviso(peticion.Method + " " + peticion.RequestUri.AbsolutePath + ": sin base ("
-                    + (deMySql != null ? deMySql.Number.ToString(System.Globalization.CultureInfo.InvariantCulture) : "configuracion") + "): " + ex.Message);
-                contexto.Response = peticion.CreateResponse(HttpStatusCode.ServiceUnavailable,
+                // Pasajero (0.2.2): el equipo sigue sin conexión y vuelve a intentar.
+                Registro.Aviso(ruta + ": sin base (" + deMySql.Number.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + ex.Message);
+                HttpResponseMessage respuesta = peticion.CreateResponse(HttpStatusCode.ServiceUnavailable,
                     new Error { Motivo = "La base de datos no responde o está llena. Inténtalo en un momento." });
+                respuesta.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(ReintentarEn);
+                contexto.Response = respuesta;
                 return;
             }
 
-            Registro.Error(peticion.Method + " " + peticion.RequestUri.AbsolutePath + ": " + ex);
+            if ((deMySql != null && deMySql.Number == AccesoNegado) || ex is ConfigurationErrorsException)
+            {
+                // De configuración (la contraseña de la base, o falta connections.config): no se arregla
+                // reintentando, pero para el equipo es lo mismo que no tener servidor.
+                Registro.Error(ruta + ": la API está mal configurada ("
+                    + (deMySql != null ? "MariaDB " + deMySql.Number.ToString(System.Globalization.CultureInfo.InvariantCulture) : "configuración") + "): " + ex.Message);
+                contexto.Response = peticion.CreateResponse(HttpStatusCode.ServiceUnavailable,
+                    new Error { Motivo = "La API no puede entrar a la base de datos. Avisa a quien la administra." });
+                return;
+            }
+
+            if (deMySql != null)
+            {
+                // Permanente (una tabla o columna que falta, permisos, un dato que no cabe): 500, y
+                // como ERROR en el registro, no como «sin base» (0.2.2: antes parecía pasajero).
+                Registro.Error(ruta + ": error de la base (MariaDB " + deMySql.Number.ToString(System.Globalization.CultureInfo.InvariantCulture) + "): " + ex.Message);
+                contexto.Response = peticion.CreateResponse(HttpStatusCode.InternalServerError,
+                    new Error { Motivo = "Algo falló en la base de datos. Ya quedó en el registro de la API." });
+                return;
+            }
+
+            Registro.Error(ruta + ": " + ex);
             contexto.Response = peticion.CreateResponse(HttpStatusCode.InternalServerError,
                 new Error { Motivo = "Algo falló en la API. Ya quedó en su registro." });
+        }
+
+        private const int AccesoNegado = 1045;
+
+        /// <summary>Lo que tarda un equipo en volver a intentar cuando la base no responde.</summary>
+        private static readonly TimeSpan ReintentarEn = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Errores que se arreglan solos: no se llega al servidor o se perdió la conexión (1042, 2002,
+        /// 2003, 2006, 2013), la base llena (1040, 1226), se está apagando (1053), un bloqueo (1205,
+        /// 1213), o 0, como MySql.Data marca el tiempo agotado esperando una conexión del pool.
+        /// </summary>
+        private static bool EsPasajero(MySqlException ex)
+        {
+            switch (ex.Number)
+            {
+                case 0:
+                case 1040:
+                case 1042:
+                case 1043:
+                case 1053:
+                case 1205:
+                case 1213:
+                case 1226:
+                case 2002:
+                case 2003:
+                case 2006:
+                case 2013:
+                    return true;
+                default:
+                    return ex.InnerException is TimeoutException;
+            }
         }
     }
 }

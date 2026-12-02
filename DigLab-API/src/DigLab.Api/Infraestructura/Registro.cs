@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
@@ -19,10 +20,22 @@ namespace DigLab.Api.Infraestructura
         /// <summary>Los días que se guardan.</summary>
         private const int DiasGuardados = 90;
 
+        /// <summary>
+        /// Lo más que crece el archivo de un día (0.2.2): el disco del servidor lo comparte el SIIA, y
+        /// alguien mandando peticiones que fallan no debe poder llenarlo. Al llegar, se anota una vez y
+        /// no se escribe más hasta el día siguiente.
+        /// </summary>
+        private const long TopeDiario = 20L * 1024 * 1024;
+
+        /// <summary>Lo más largo de un renglón (un error con toda su pila cabe de sobra).</summary>
+        private const int LargoMaximoRenglon = 8000;
+
         // Con BOM (solo al crear el archivo): así lo leen bien el Bloc de notas y Get-Content de PowerShell 5.1.
         private static readonly Encoding Utf8 = new UTF8Encoding(true);
         private static readonly object Candado = new object();
+        private static readonly ConcurrentDictionary<string, DateTime> UltimosAvisos = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
         private static string carpeta;
+        private static string diaConElTope;
 
         /// <summary>Al arrancar la aplicación: dónde escribir, y borra los días que ya no se guardan.</summary>
         public static void Iniciar(string carpetaDelRegistro)
@@ -46,6 +59,35 @@ namespace DigLab.Api.Infraestructura
             Escribir("ERROR", mensaje);
         }
 
+        /// <summary>
+        /// Un aviso que se anota como mucho una vez cada tanto por clave (0.2.2): lo que se repite en
+        /// cada petición (una dirección sin la clave de los equipos, la clave sin poner) no llena el registro.
+        /// </summary>
+        public static void AvisoCadaTanto(string clave, TimeSpan cada, string mensaje)
+        {
+            if (UltimosAvisos.Count > 10000)
+            {
+                UltimosAvisos.Clear();
+            }
+
+            DateTime ahora = DateTime.UtcNow;
+            bool toca = false;
+            UltimosAvisos.AddOrUpdate(clave ?? "", k => { toca = true; return ahora; }, (k, antes) =>
+            {
+                if (ahora - antes < cada)
+                {
+                    return antes;
+                }
+
+                toca = true;
+                return ahora;
+            });
+            if (toca)
+            {
+                Aviso(mensaje);
+            }
+        }
+
         /// <summary>De dónde vino una petición (la IP del equipo), para el registro.</summary>
         public static string Origen(HttpRequestMessage peticion)
         {
@@ -62,14 +104,34 @@ namespace DigLab.Api.Infraestructura
             }
 
             DateTime ahora = DateTime.Now;
-            string renglon = ahora.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + nivel + " "
-                + (mensaje ?? "").Replace("\r", " ").Replace("\n", " ") + Environment.NewLine;
+            string texto = (mensaje ?? "").Replace("\r", " ").Replace("\n", " ");
+            if (texto.Length > LargoMaximoRenglon)
+            {
+                texto = texto.Substring(0, LargoMaximoRenglon) + "… (recortado)";
+            }
+
+            string marca = ahora.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            string dia = ahora.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
             try
             {
                 lock (Candado)
                 {
                     Directory.CreateDirectory(carpeta);
-                    File.AppendAllText(Path.Combine(carpeta, "api-" + ahora.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".log"), renglon, Utf8);
+                    string archivo = Path.Combine(carpeta, "api-" + dia + ".log");
+                    FileInfo info = new FileInfo(archivo);
+                    if (info.Exists && info.Length >= TopeDiario)
+                    {
+                        if (diaConElTope != dia)
+                        {
+                            diaConElTope = dia;
+                            File.AppendAllText(archivo, marca + " AVISO El registro de hoy llegó a " + (TopeDiario / (1024 * 1024))
+                                + " MB: no se anota nada más hasta mañana." + Environment.NewLine, Utf8);
+                        }
+
+                        return;
+                    }
+
+                    File.AppendAllText(archivo, marca + " " + nivel + " " + texto + Environment.NewLine, Utf8);
                 }
             }
             catch (Exception)

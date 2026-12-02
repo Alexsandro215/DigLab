@@ -37,8 +37,15 @@ namespace DigLab.Api.Datos
             Validar(reporte);
         }
 
-        /// <summary>Guarda el estado del equipo (ya validado, con el laboratorio ya buscado).</summary>
-        public static void Guardar(string nombre, ReporteDelEquipo reporte, int idLaboratorio)
+        /// <summary>Lo más que se cree de segundosEncendido (10 años, como el máximo del contrato).</summary>
+        public const long MaximoSegundosEncendido = 315360000L;
+
+        /// <summary>
+        /// Guarda el estado del equipo (ya validado, con el laboratorio ya buscado; null si ya no existe,
+        /// como DigLab con un laboratorio que no encuentra). Los textos que solo informan se recortan a
+        /// lo que cabe en equipos_estado, como en DigLab (0.2.2: antes se rechazaba el latido).
+        /// </summary>
+        public static void Guardar(string nombre, ReporteDelEquipo reporte, int? idLaboratorio)
         {
             using (MySqlConnection conexion = BaseDeDatos.Abrir())
             {
@@ -60,18 +67,22 @@ namespace DigLab.Api.Datos
                         visto_en = VALUES(visto_en)", conexion))
                 {
                     comando.Parameters.AddWithValue("@Nombre", nombre.Trim());
-                    comando.Parameters.AddWithValue("@Lab", idLaboratorio);
-                    comando.Parameters.AddWithValue("@Equipo", string.IsNullOrWhiteSpace(reporte.NumeroMaquina) ? (object)DBNull.Value : reporte.NumeroMaquina.Trim());
+                    comando.Parameters.AddWithValue("@Lab", idLaboratorio.HasValue ? (object)idLaboratorio.Value : DBNull.Value);
+                    comando.Parameters.AddWithValue("@Equipo", string.IsNullOrWhiteSpace(reporte.NumeroMaquina) ? (object)DBNull.Value : Recortar(reporte.NumeroMaquina, LargoEquipo));
                     comando.Parameters.AddWithValue("@Version", reporte.Version.Trim());
                     comando.Parameters.AddWithValue("@Estado", Estado(reporte.Estado));
                     comando.Parameters.AddWithValue("@EnUso", reporte.EnUsoSegundos.HasValue ? (object)Math.Max(0, reporte.EnUsoSegundos.Value) : DBNull.Value);
-                    comando.Parameters.AddWithValue("@Actualizacion", string.IsNullOrWhiteSpace(reporte.Actualizacion) ? (object)DBNull.Value : reporte.Actualizacion.Trim());
+                    comando.Parameters.AddWithValue("@Actualizacion", string.IsNullOrWhiteSpace(reporte.Actualizacion) ? (object)DBNull.Value : Recortar(reporte.Actualizacion, LargoActualizacion));
                     comando.Parameters.AddWithValue("@Orden", reporte.OrdenCumplida.HasValue ? (object)reporte.OrdenCumplida.Value : DBNull.Value);
-                    comando.Parameters.AddWithValue("@Encendido", Math.Max(0, reporte.SegundosEncendido));
+                    comando.Parameters.AddWithValue("@Encendido", Math.Min(MaximoSegundosEncendido, Math.Max(0, reporte.SegundosEncendido)));
                     comando.ExecuteNonQuery();
                 }
             }
         }
+
+        private const int LargoEquipo = 40;
+        private const int LargoEstado = 20;
+        private const int LargoActualizacion = 200;
 
         private static void Validar(ReporteDelEquipo reporte)
         {
@@ -80,44 +91,27 @@ namespace DigLab.Api.Datos
                 throw ErrorDeApi.DatoInvalido("version", "Falta la versión de DigLab del equipo (20 letras como mucho).");
             }
 
-            if (reporte.NumeroMaquina != null && reporte.NumeroMaquina.Trim().Length > 40)
+            if (reporte.SegundosEncendido < 0 || reporte.SegundosEncendido > MaximoSegundosEncendido)
             {
-                throw ErrorDeApi.DatoInvalido("numeroMaquina", "El número de máquina pasa de 40 letras.");
-            }
-
-            if (reporte.Actualizacion != null && reporte.Actualizacion.Trim().Length > 200)
-            {
-                throw ErrorDeApi.DatoInvalido("actualizacion", "El avance de la actualización pasa de 200 letras.");
-            }
-
-            if (reporte.SegundosEncendido < 0)
-            {
-                throw ErrorDeApi.DatoInvalido("segundosEncendido", "Los segundos encendido no pueden ser negativos.");
+                throw ErrorDeApi.DatoInvalido("segundosEncendido", "Los segundos encendido no pueden ser negativos ni pasar de 10 años.");
             }
         }
 
-        /// <summary>Como se guarda en equipos_estado.estado (EquiposDatos de DigLab).</summary>
-        private static string Estado(EstadoDelEquipo estado)
+        /// <summary>
+        /// Como se guarda en equipos_estado.estado (EquiposDatos de DigLab). Desde 0.2.2 llega como
+        /// texto: uno que la API no conoce (de un DigLab más nuevo) se guarda tal cual, recortado,
+        /// como hace DigLab; vacío cuenta como «libre».
+        /// </summary>
+        private static string Estado(string estado)
         {
-            switch (estado)
-            {
-                case EstadoDelEquipo.En_uso:
-                    return "en_uso";
-                case EstadoDelEquipo.Emergencia:
-                    return "emergencia";
-                case EstadoDelEquipo.Sin_kiosco:
-                    return "sin_kiosco";
-                case EstadoDelEquipo.Escritorio:
-                    return "escritorio";
-                case EstadoDelEquipo.Apagando:
-                    return "apagando";
-                case EstadoDelEquipo.Reiniciando:
-                    return "reiniciando";
-                case EstadoDelEquipo.Suspendido:
-                    return "suspendido";
-                default:
-                    return "libre";
-            }
+            string limpio = (estado ?? "").Trim().ToLowerInvariant();
+            return limpio.Length == 0 ? "libre" : Recortar(limpio, LargoEstado);
+        }
+
+        private static string Recortar(string texto, int largo)
+        {
+            texto = (texto ?? "").Trim();
+            return texto.Length > largo ? texto.Substring(0, largo) : texto;
         }
     }
 }

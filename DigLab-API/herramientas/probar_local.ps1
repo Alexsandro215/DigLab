@@ -80,6 +80,9 @@ function Salud {
 }
 
 $proceso = $null
+# 0.2.2: una clave de los equipos solo para esta prueba (Swagger › Authorize › X-DigLab-Clave).
+$claveDePrueba = 'clave-de-prueba-local-' + [Guid]::NewGuid().ToString('N')
+$env:DIGLAB_API_CLAVE_EQUIPOS = $claveDePrueba
 try {
     if ($Local) {
         & (Join-Path $PSScriptRoot 'base_local.ps1')
@@ -133,6 +136,7 @@ try {
     Write-Host "   Swagger:  $base/swagger/"
     Write-Host "   Salud:    $base/v1/salud"
     Write-Host "   Contrato: $base/contrato"
+    Write-Host "   Clave de los equipos de esta prueba (en Swagger, Authorize): $claveDePrueba"
     Write-Host '   Para detenerla: cierra esta ventana.' -ForegroundColor DarkGray
     Write-Host ''
     if (-not $SinNavegador) { Start-Process "$base/swagger/" }
@@ -142,4 +146,5 @@ finally {
     if ($proceso -and -not $proceso.HasExited) { Stop-Process -Id $proceso.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item Env:DIGLAB_API_BD_CONTRASENA -ErrorAction SilentlyContinue
     Remove-Item Env:DIGLAB_API_BD_CADENA -ErrorAction SilentlyContinue
+    Remove-Item Env:DIGLAB_API_CLAVE_EQUIPOS -ErrorAction SilentlyContinue
 }

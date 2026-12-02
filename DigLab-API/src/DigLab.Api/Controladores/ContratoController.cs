@@ -11,6 +11,7 @@ namespace DigLab.Api.Controladores
     /// GET contrato: el openapi.yaml con el que se compilo esta version (va dentro de la DLL). Lo lee la
     /// pagina de Swagger (swagger\index.html). No es parte del contrato: es el contrato.
     /// </summary>
+    [Infraestructura.SinClaveDeEquipos]
     public class ContratoController : ApiController
     {
         [HttpGet]

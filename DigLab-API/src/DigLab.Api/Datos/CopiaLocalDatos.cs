@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using DigLab.Api.Contrato;
 using DigLab.Api.Infraestructura;
 using MySql.Data.MySqlClient;
@@ -63,9 +64,14 @@ namespace DigLab.Api.Datos
                 // registros_bitacoras.equipos_sin_internet existe desde db/10.
                 copia.ConAvisosDeRed = true;
                 copia.Equipos = Equipos(conexion, idLaboratorio);
-                copia.Clases = Clases(conexion);
                 copia.Franjas = Franjas(conexion, idLaboratorio);
                 copia.Excepciones = Excepciones(conexion, idLaboratorio);
+                // 0.2.2 (auditoría): solo las clases que se dan aquí, las de sus franjas y sus sesiones
+                // extra, no las de toda la escuela con sus códigos. Una extra nueva cambia las
+                // excepciones, y con ellas la firma: el equipo vuelve a pedir la copia y le llega su clase.
+                HashSet<int> deAqui = new HashSet<int>(copia.Franjas.Select(f => f.ClaseId)
+                    .Concat(copia.Excepciones.Where(e => e.ClaseId.HasValue).Select(e => e.ClaseId.Value)));
+                copia.Clases = Clases(conexion).Where(c => deAqui.Contains(c.Id)).ToList();
                 copia.Estudiantes = Estudiantes(conexion, idLaboratorio);
             }
 
@@ -115,7 +121,10 @@ namespace DigLab.Api.Datos
             return NombresDeEquipos.Limpiar(leidos);
         }
 
-        /// <summary>Todas las clases activas de docentes activos (las sesiones extra pueden ser de cualquiera).</summary>
+        /// <summary>
+        /// Todas las clases activas de docentes activos (las sesiones extra pueden ser de cualquiera).
+        /// Armar se queda solo con las de este laboratorio (0.2.2).
+        /// </summary>
         private static List<ClaseDeLaCopia> Clases(MySqlConnection conexion)
         {
             List<ClaseDeLaCopia> clases = new List<ClaseDeLaCopia>();
