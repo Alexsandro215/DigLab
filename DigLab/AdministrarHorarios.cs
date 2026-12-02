@@ -3201,6 +3201,12 @@ namespace DigLab
                     cruces = plan.SelectMany(p => datos.CrucesEnOtrosLaboratorios(laboratorio.Id, p.Fecha, p.Rango.Inicio, p.Rango.Fin, claseId)
                         .Select(c => NombreDia(p.Rango.Dia) + " " + p.Fecha.ToString("dd/MM") + ", en " + c)).Distinct().ToList();
                 }
+                catch (InvalidOperationException ajeno) when (EstiloHorarios.EsAvisoDeDigLab(ajeno))
+                {
+                    // Opcion A (1.4.3): lo de un laboratorio de otro grupo no se cancela desde aqui.
+                    MessageBox.Show(this, ajeno.Message, "Es de otro grupo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 catch (Exception ex)
                 {
                     Log.Error("AdministrarHorarios.HacerCambioDeUnDia (otros laboratorios)", ex);
@@ -3493,6 +3499,12 @@ namespace DigLab
             {
                 aqui = datos.OcupadoEseDia(laboratorio.Id, destino, nuevo.Inicio, nuevo.Fin, franja.Id);
                 otros = datos.CrucesEnOtrosLaboratorios(laboratorio.Id, destino, nuevo.Inicio, nuevo.Fin, franja.ClaseId);
+            }
+            catch (InvalidOperationException ajeno) when (EstiloHorarios.EsAvisoDeDigLab(ajeno))
+            {
+                // Opcion A (1.4.3): lo de un laboratorio de otro grupo no se cancela desde aqui.
+                MessageBox.Show(this, ajeno.Message, "Es de otro grupo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
             catch (Exception ex)
             {
@@ -9380,6 +9392,12 @@ namespace DigLab
                 {
                     enOtros = datos.CrucesEnOtrosLaboratorios(laboratorio.Id, fecha, inicio, fin, clase.Id);
                 }
+                catch (InvalidOperationException ajeno) when (EstiloHorarios.EsAvisoDeDigLab(ajeno))
+                {
+                    // Opcion A (1.4.3): lo de un laboratorio de otro grupo no se cancela desde aqui.
+                    MessageBox.Show(ajeno.Message, "Es de otro grupo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 catch (Exception otro)
                 {
                     Log.Error("DialogoExtra.Guardar (otros laboratorios)", otro);
@@ -9389,7 +9407,25 @@ namespace DigLab
                 bool aqui = TextosDelHorario.EsDelMismoLaboratorio(ex.Message);
                 if (aqui || enOtros.Count > 0)
                 {
-                    QuitarLaOtraYPonerEsta(aqui ? ex.Message : null, enOtros, clase, inicio, fin);
+                    // AplicarExcepcion le quita lo que se cruza a TODO lo de este laboratorio a esa
+                    // hora, aunque el choque que se dijo sea el de otro (ValidarExtraEn solo dice
+                    // el primero): se pregunta por todo lo de aqui, no solo por ese.
+                    string cruceAqui = aqui ? ex.Message : null;
+                    try
+                    {
+                        List<string> ocupado = datos.OcupadoEseDia(laboratorio.Id, fecha, inicio, fin, 0);
+                        if (ocupado.Count > 0)
+                        {
+                            cruceAqui = "En este laboratorio, ese día a esa hora, hay: " + string.Join("; ", ocupado) + ".";
+                        }
+                    }
+                    catch (Exception leer)
+                    {
+                        AvisoDeFalloAdmin.Mostrar(EstiloHorarios.Dueno(this), "DialogoExtra.Guardar (este laboratorio)", leer, "No se pudo revisar ese horario", Text);
+                        return;
+                    }
+
+                    QuitarLaOtraYPonerEsta(cruceAqui, enOtros, clase, inicio, fin);
                     return;
                 }
 

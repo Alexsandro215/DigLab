@@ -3192,6 +3192,14 @@ namespace DigLab.conexion
                         + "Elige otras horas.");
                 }
 
+                // Lo de otro laboratorio, solo si la sesion puede tocarlo (opcion A, 1.4.3): un
+                // administrador de grupo no cancela clases de los laboratorios de otro grupo.
+                TramoDeClase ajena = franjas.Concat(extras).FirstOrDefault(t => t.LaboratorioId != idLaboratorio && !PuedeTocarLaboratorio(t.LaboratorioId));
+                if (ajena != null)
+                {
+                    throw new InvalidOperationException(AvisoDeLaboratorioAjeno(conexion, transaccion, ajena.LaboratorioId, ajena.Laboratorio, ajena.Describir()));
+                }
+
                 // Historial (db/21): un renglon por clase tocada; lo que le queda a una
                 // recortada va en el suyo (los restos no tienen renglon propio). Cada una,
                 // en su laboratorio (con cancelarEnOtros, puede ser otro).
@@ -3332,6 +3340,8 @@ namespace DigLab.conexion
                     throw new InvalidOperationException("Esa clase ya no está en este laboratorio (quizá se cambió mientras tanto). Actualiza Horarios y vuelve a intentarlo.");
                 }
 
+                ComprobarOrigenDeMovida(conexion, transaccion, idFranja, origen, fechaOrigen, fechaDestino, inicio);
+
                 ClaseInfo clase = LeerClaseEn(conexion, transaccion, origen.ClaseId);
                 string vigencia = clase == null ? "Esa clase ya no existe." : ProblemaDeVigencia(clase, fechaDestino);
                 if (vigencia != null)
@@ -3422,6 +3432,56 @@ namespace DigLab.conexion
             return ocupado;
         }
 
+        /// <summary>
+        /// Antes de mover una clase solo un dia (MoverUnDia), el dia de origen (revision del
+        /// 2026-12-01): que esa fecha de verdad se de (su dia de la semana, clase activa y dentro
+        /// de su vigencia, como CancelarFranja); si no, no hay sesion que mover y se cancelaria una
+        /// que no existe. Y si esa sesion ya tiene bitacoras o asistencias dadas, solo se puede
+        /// alargar o acortar el mismo dia desde la misma hora (lo que pidio el 1.4.3: que quien ya
+        /// registro no salga a la hora de antes); moverla a otro dia u otra hora dejaria esos
+        /// registros en una sesion cancelada. InvalidOperationException si no se puede.
+        /// </summary>
+        private static void ComprobarOrigenDeMovida(MySqlConnection conexion, MySqlTransaction transaccion, int idFranja, TramoDeClase origen,
+            DateTime fechaOrigen, DateTime fechaDestino, TimeSpan inicio)
+        {
+            bool conVigencia = Esquema.VigenciaDeFranjas(conexion, transaccion);
+            using (MySqlCommand comando = new MySqlCommand(@"
+                SELECT COUNT(*) FROM horarios h
+                INNER JOIN clases c ON c.idclases = h.clases_idclases
+                WHERE h.idhorarios = @Id AND h.dia_semana = WEEKDAY(@Fecha) + 1
+                  AND " + VigenciaFranjas.SeDa(conVigencia, "@Fecha"), conexion, transaccion))
+            {
+                comando.Parameters.AddWithValue("@Id", idFranja);
+                comando.Parameters.AddWithValue("@Fecha", fechaOrigen.Date);
+                if (Convert.ToInt32(comando.ExecuteScalar()) == 0)
+                {
+                    throw new InvalidOperationException(origen.Describir() + " no se da el " + fechaOrigen.ToString("dd/MM/yyyy")
+                        + " (es otro día de la semana, o está fuera de su vigencia o desactivada): no hay nada que mover.");
+                }
+            }
+
+            bool soloAlargaOAcorta = fechaDestino.Date == fechaOrigen.Date && inicio == origen.Inicio;
+            if (soloAlargaOAcorta)
+            {
+                return;
+            }
+
+            bool conDadas = Esquema.AsistenciaDada(conexion, transaccion);
+            using (MySqlCommand comando = new MySqlCommand(@"
+                SELECT COUNT(*) FROM codigos_accesos ca
+                WHERE ca.horarios_idhorarios = @Id AND ca.fecha = @Fecha AND " + ConRegistros(conDadas, "ca"), conexion, transaccion))
+            {
+                comando.Parameters.AddWithValue("@Id", idFranja);
+                comando.Parameters.AddWithValue("@Fecha", fechaOrigen.Date);
+                if (Convert.ToInt32(comando.ExecuteScalar()) > 0)
+                {
+                    throw new InvalidOperationException("La clase del " + fechaOrigen.ToString("dd/MM/yyyy") + " (" + origen.Describir()
+                        + ") ya tiene bitácoras o asistencias: si se moviera, quedarían en una sesión cancelada. Ese día solo se puede alargar o acortar "
+                        + "(jalando ▼). Para darla también en otro horario, pon una sesión extra.");
+                }
+            }
+        }
+
         /// <summary>La franja como tramo de clase (con si ya esta cancelada esa fecha, en Marca), si es de ese laboratorio; si no, null.</summary>
         private static TramoDeClase TramoDeFranja(MySqlConnection conexion, MySqlTransaction transaccion, int idFranja, int idLaboratorio, DateTime fecha)
         {
@@ -3503,11 +3563,50 @@ namespace DigLab.conexion
         }
 
         /// <summary>
+        /// Si la sesion puede cancelar o recortar lo que hay en ese laboratorio al cambiar el
+        /// horario de otro (1.4.3; el usuario eligio la opcion A el 2026-12-01): la cuenta master,
+        /// en cualquiera (tambien estando dentro de un grupo); un administrador de grupo, solo en
+        /// los laboratorios de su grupo. Antes del 1.4.3 eso no pasaba: el choque no dejaba guardar.
+        /// </summary>
+        private static bool PuedeTocarLaboratorio(int idLaboratorio)
+        {
+            return AlcanceDeSesion.CuentaMaster || AlcanceDeSesion.Ve(idLaboratorio);
+        }
+
+        /// <summary>
+        /// El aviso de cuando lo que se cruza esta en un laboratorio que la sesion no puede tocar
+        /// (PuedeTocarLaboratorio): "A esa hora hay Redes - 5A (Ana Ruiz, 08:00-10:00) en CISCO,
+        /// del grupo «Edificio B». Desde aqui no se puede cancelar: ...".
+        /// </summary>
+        private static string AvisoDeLaboratorioAjeno(MySqlConnection conexion, MySqlTransaction transaccion, int idLaboratorio, string laboratorio, string queHay)
+        {
+            string grupo = null;
+            if (Esquema.Grupos(conexion, transaccion))
+            {
+                using (MySqlCommand comando = new MySqlCommand(@"
+                    SELECT g.nombre FROM laboratorios_grupo lg
+                    INNER JOIN grupos_laboratorios g ON g.idgrupos_laboratorios = lg.grupos_idgrupos
+                    WHERE lg.laboratorios_idlaboratorios = @Lab
+                    LIMIT 1", conexion, transaccion))
+                {
+                    comando.Parameters.AddWithValue("@Lab", idLaboratorio);
+                    object valor = comando.ExecuteScalar();
+                    grupo = valor == null || valor == DBNull.Value ? null : Convert.ToString(valor, CultureInfo.InvariantCulture).Trim();
+                }
+            }
+
+            return "A esa hora hay " + queHay + " en " + laboratorio
+                + (string.IsNullOrEmpty(grupo) ? ", que no es de tu grupo" : ", del grupo «" + grupo + "»")
+                + ". Desde aquí no se puede cancelar: pídeselo a su administrador o a la administración general.";
+        }
+
+        /// <summary>
         /// Lo que una sesion extra de esa clase cancelaria ese dia en OTROS laboratorios
         /// (AplicarExcepcion con cancelarEnOtros), para avisarlo antes: franjas que se dan ese
         /// dia y no estan canceladas, y sesiones extra, de la misma clase, persona docente o
         /// grupo, que se cruzan con esas horas. "CISCO: AB12c Redes - 5A (Ana Ruiz, 08:00-10:00)".
-        /// Vacia si nada.
+        /// Vacia si nada. InvalidOperationException (AvisoDeLaboratorioAjeno) si alguno es de un
+        /// laboratorio que la sesion no puede tocar (opcion A: de otro grupo).
         /// </summary>
         public List<string> CrucesEnOtrosLaboratorios(int idLaboratorio, DateTime fecha, TimeSpan inicio, TimeSpan fin, int idClase)
         {
@@ -3524,7 +3623,8 @@ namespace DigLab.conexion
                 const string Otros = "(c.idclases = @ClaseQueEntra OR c.usuarios_idusuarios = @ProfesorQueEntra OR c.grupos_idgrupos = @GrupoQueEntra)";
                 using (MySqlCommand comando = new MySqlCommand(@"
                     SELECT l.nombre_laboratorio AS laboratorio, c.codigo, m.nombre_materia, g.nombre_grupo,
-                           CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor, h.hora_inicio AS inicio, h.hora_fin AS fin, 0 AS extra
+                           CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor, h.hora_inicio AS inicio, h.hora_fin AS fin, 0 AS extra,
+                           h.laboratorios_idlaboratorios AS lab_id
                     FROM horarios h
                     INNER JOIN clases c       ON c.idclases = h.clases_idclases
                     INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
@@ -3538,7 +3638,8 @@ namespace DigLab.conexion
                                        WHERE y.tipo = 'cancelada' AND y.horarios_idhorarios = h.idhorarios AND y.fecha = @Fecha)
                     UNION ALL
                     SELECT l.nombre_laboratorio, c.codigo, m.nombre_materia, g.nombre_grupo,
-                           CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno), x.hora_inicio, x.hora_fin, 1
+                           CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno), x.hora_inicio, x.hora_fin, 1,
+                           x.laboratorios_idlaboratorios
                     FROM horario_excepciones x
                     INNER JOIN clases c       ON c.idclases = x.clases_idclases
                     INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
@@ -3550,14 +3651,32 @@ namespace DigLab.conexion
                     ORDER BY laboratorio, inicio", conexion))
                 {
                     AgregarParametrosTramo(comando, idLaboratorio, fecha, inicio, fin, clase);
+                    int ajenoId = 0;
+                    string ajenoLaboratorio = null, ajenoQue = null;
                     using (MySqlDataReader reader = comando.ExecuteReader())
                     {
                         while (reader.Read())
                         {
-                            cruces.Add(Texto(reader, "laboratorio") + ": " + (Convert.ToInt32(reader["extra"]) == 1 ? "sesión extra de " : "")
+                            string que = (Convert.ToInt32(reader["extra"]) == 1 ? "sesión extra de " : "")
                                 + Texto(reader, "codigo") + " " + Texto(reader, "nombre_materia") + " - " + Texto(reader, "nombre_grupo")
-                                + " (" + Texto(reader, "profesor").Trim() + ", " + Hora(reader.GetTimeSpan("inicio")) + "-" + Hora(reader.GetTimeSpan("fin")) + ")");
+                                + " (" + Texto(reader, "profesor").Trim() + ", " + Hora(reader.GetTimeSpan("inicio")) + "-" + Hora(reader.GetTimeSpan("fin")) + ")";
+                            int suLaboratorio = Convert.ToInt32(reader["lab_id"], CultureInfo.InvariantCulture);
+                            if (ajenoQue == null && !PuedeTocarLaboratorio(suLaboratorio))
+                            {
+                                ajenoId = suLaboratorio;
+                                ajenoLaboratorio = Texto(reader, "laboratorio");
+                                ajenoQue = que;
+                            }
+
+                            cruces.Add(Texto(reader, "laboratorio") + ": " + que);
                         }
+                    }
+
+                    // Opcion A (1.4.3): lo de un laboratorio de otro grupo no se cancela; se dice antes
+                    // de pedir confirmacion (AplicarExcepcion lo vuelve a revisar al guardar).
+                    if (ajenoQue != null)
+                    {
+                        throw new InvalidOperationException(AvisoDeLaboratorioAjeno(conexion, null, ajenoId, ajenoLaboratorio, ajenoQue));
                     }
                 }
             }

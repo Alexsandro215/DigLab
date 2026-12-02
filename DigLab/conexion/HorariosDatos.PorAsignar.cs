@@ -686,6 +686,16 @@ namespace DigLab.conexion
         private static string ProblemaAlRecortar(MySqlConnection conexion, MySqlTransaction transaccion, List<FranjaReemplazada> quitadas, VentanaDeReemplazo v,
             int idLaboratorio, TimeSpan inicio, TimeSpan fin)
         {
+            // Lo de otro laboratorio, solo si la sesion puede tocarlo (opcion A, 1.4.3): un
+            // administrador de grupo no quita clases de los laboratorios de otro grupo.
+            FranjaReemplazada ajena = quitadas.FirstOrDefault(q => q.OtroLaboratorio && !PuedeTocarLaboratorio(q.LaboratorioId));
+            if (ajena != null)
+            {
+                return AvisoDeLaboratorioAjeno(conexion, transaccion, ajena.LaboratorioId, ajena.Laboratorio,
+                    ajena.Materia + " - " + ajena.Grupo + " (" + ajena.Profesor + ", " + HorariosDatos.NombresDia[ajena.DiaSemana].ToLowerInvariant() + " "
+                    + Hora(ajena.Inicio) + "-" + Hora(ajena.Fin) + ")");
+            }
+
             foreach (FranjaReemplazada q in quitadas)
             {
                 FranjaGuardada franja = LeerFranjaGuardada(conexion, transaccion, q.FranjaId);
@@ -870,6 +880,9 @@ namespace DigLab.conexion
                     }
                 }
 
+                // Tambien con la misma clase (MismaClase): las horas que se le quitan alla quedan
+                // por asignar y, si la clase las gana aqui, Asignar las baja enseguida; si no las
+                // gana (solo cambio de lugar con otra duracion), de verdad le faltan. No quitarlo.
                 InsertarPendiente(conexion, transaccion, q.ClaseId, q.Minutos, q.LaboratorioId, q.DiaSemana, q.QuitaInicio, q.QuitaFin, v.Corte,
                     MotivoDesplazada, quien, TextoDeClase(q.Materia, q.Grupo, q.Profesor), "las desplazó " + quienEntra);
             }
