@@ -39,7 +39,14 @@ namespace DigLab.Api.Controladores
                 throw;
             }
 
-            EquiposDatos.Guardar(nombre, body, situacion.Laboratorio.Id);
+            int? yaCumplida = EquiposDatos.Guardar(nombre, body, situacion.Laboratorio.Id);
+            if (yaCumplida.HasValue)
+            {
+                // 0.2.3: sin la orden que ya cumplió ni las de antes (con Deep Freeze el equipo lo olvida
+                // al reiniciarse). Lo del laboratorio ya está en la caché: no vuelve a la base.
+                situacion = SituacionDatos.ParaElEquipo(body.Laboratorio, body.SegundosEncendido, yaCumplida);
+            }
+
             return Task.FromResult(situacion);
         }
 

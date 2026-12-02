@@ -197,12 +197,21 @@ namespace DigLab.conexion
                     long encendido = (long)(GetTickCount64() / 1000UL);
                     const string DeEsteLaboratorio = "(o.laboratorios_idlaboratorios IS NULL OR o.laboratorios_idlaboratorios = "
                         + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))";
+                    // Ni la que ya cumplio ni las de antes (revision del 2026-12-01): la marca del
+                    // registro (OrdenCumplida) la borra Deep Freeze al reiniciar, y si el equipo vio la
+                    // orden en sus primeros ~30 s, tras reiniciarse la ventana de arriba todavia la
+                    // alcanzaba y se reiniciaba otra vez. Lo que cumplio queda en equipos_estado (db/30),
+                    // que Deep Freeze no toca: lo anota el vigilante con --cumplida antes de reiniciar.
+                    // Los ids crecen con el tiempo: una orden nueva de la administracion siempre pasa.
+                    string noCumplida = conEstado
+                        ? " AND o.idordenes_equipos > COALESCE((SELECT e.orden_cumplida FROM equipos_estado e WHERE e.nombre_windows = @Nombre), 0)"
+                        : "";
                     StringBuilder lineas = new StringBuilder();
                     bool apagar = false;
                     bool reiniciar = false;
                     using (MySqlCommand comando = new MySqlCommand(
                         "SELECT (SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Apagar AND o.caduca_en > NOW() "
-                        + "AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND AND " + DeEsteLaboratorio + "), "
+                        + "AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND AND " + DeEsteLaboratorio + noCumplida + "), "
                         + "(SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Actualizar AND o.caduca_en > NOW() AND " + DeEsteLaboratorio + "), "
                         + (conKiosco
                             ? "(SELECT k.sin_kiosco FROM laboratorios_kiosco k WHERE k.laboratorios_idlaboratorios = "
@@ -213,9 +222,9 @@ namespace DigLab.conexion
                               + "(SELECT l.idlaboratorios FROM laboratorios l WHERE l.nombre_laboratorio = @Laboratorio LIMIT 1))"
                             : "NULL") + ", "
                         + "(SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Reiniciar AND o.caduca_en > NOW() "
-                        + "AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND AND " + DeEsteLaboratorio + "), "
+                        + "AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND AND " + DeEsteLaboratorio + noCumplida + "), "
                         + "(SELECT MAX(o.idordenes_equipos) FROM ordenes_equipos o WHERE o.tipo = @Suspender AND o.caduca_en > NOW() "
-                        + "AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND AND " + DeEsteLaboratorio + ")",
+                        + "AND o.creada_en >= NOW() - INTERVAL @Encendido SECOND AND " + DeEsteLaboratorio + noCumplida + ")",
                         conexion))
                     {
                         comando.Parameters.AddWithValue("@Apagar", OrdenApagar);
@@ -224,6 +233,9 @@ namespace DigLab.conexion
                         comando.Parameters.AddWithValue("@Actualizar", ActualizacionesDatos.OrdenActualizar);
                         comando.Parameters.AddWithValue("@Encendido", encendido + 60);
                         comando.Parameters.AddWithValue("@Laboratorio", LaboratorioEquipo.NombreConfigurado ?? "");
+                        // Como lo guarda EquiposDatos.Reportar (64 letras como mucho).
+                        string nombreWindows = Environment.MachineName ?? "";
+                        comando.Parameters.AddWithValue("@Nombre", nombreWindows.Length > 64 ? nombreWindows.Substring(0, 64) : nombreWindows);
                         using (MySqlDataReader lector = comando.ExecuteReader())
                         {
                             if (lector.Read())

@@ -45,7 +45,8 @@ namespace DigLab.Api.Datos
         /// como DigLab con un laboratorio que no encuentra). Los textos que solo informan se recortan a
         /// lo que cabe en equipos_estado, como en DigLab (0.2.2: antes se rechazaba el latido).
         /// </summary>
-        public static void Guardar(string nombre, ReporteDelEquipo reporte, int? idLaboratorio)
+        /// <returns>La última orden que cumplió el equipo, ya guardada (0.2.3: para no mandársela otra vez).</returns>
+        public static int? Guardar(string nombre, ReporteDelEquipo reporte, int? idLaboratorio)
         {
             using (MySqlConnection conexion = BaseDeDatos.Abrir())
             {
@@ -64,7 +65,8 @@ namespace DigLab.Api.Datos
                         orden_cumplida = IFNULL(VALUES(orden_cumplida), orden_cumplida),
                         orden_cumplida_en = IFNULL(VALUES(orden_cumplida_en), orden_cumplida_en),
                         encendido_desde = VALUES(encendido_desde),
-                        visto_en = VALUES(visto_en)", conexion))
+                        visto_en = VALUES(visto_en);
+                    SELECT orden_cumplida FROM equipos_estado WHERE nombre_windows = @Nombre", conexion))
                 {
                     comando.Parameters.AddWithValue("@Nombre", nombre.Trim());
                     comando.Parameters.AddWithValue("@Lab", idLaboratorio.HasValue ? (object)idLaboratorio.Value : DBNull.Value);
@@ -75,7 +77,8 @@ namespace DigLab.Api.Datos
                     comando.Parameters.AddWithValue("@Actualizacion", string.IsNullOrWhiteSpace(reporte.Actualizacion) ? (object)DBNull.Value : Recortar(reporte.Actualizacion, LargoActualizacion));
                     comando.Parameters.AddWithValue("@Orden", reporte.OrdenCumplida.HasValue ? (object)reporte.OrdenCumplida.Value : DBNull.Value);
                     comando.Parameters.AddWithValue("@Encendido", Math.Min(MaximoSegundosEncendido, Math.Max(0, reporte.SegundosEncendido)));
-                    comando.ExecuteNonQuery();
+                    object cumplida = comando.ExecuteScalar();
+                    return cumplida == null || cumplida == DBNull.Value ? (int?)null : Convert.ToInt32(cumplida, System.Globalization.CultureInfo.InvariantCulture);
                 }
             }
         }

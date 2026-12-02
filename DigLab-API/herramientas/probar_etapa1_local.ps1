@@ -256,13 +256,23 @@ FROM usuarios u, grupos_laboratorios g WHERE u.numero_identificador = '20230002'
     Comprobar 'cambió su ETag: el kiosco lo nota' ($k.ETag -and $k.ETag -ne $etiquetaAntes)
     Sql "UPDATE ordenes_equipos SET caduca_en = NOW() - INTERVAL 1 SECOND WHERE idordenes_equipos = $apagar;" | Out-Null
     EsperarCache
-    $o = (Latido 'PRUEBA-01' 'Laboratorio de Computo 1' 'reiniciando' 7200 @{ ordenCumplida = [int]$reiniciar }).Json.ordenes
+    $o = (Latido 'PRUEBA-01' 'Laboratorio de Computo 1' 'libre' 7200).Json.ordenes
     Comprobar 'vencida la de apagar: ahora sí la de reiniciar (y la de suspender, todavía no)' ($null -eq $o.apagar -and "$($o.reiniciar)" -eq $reiniciar -and $null -eq $o.suspender) ($o | ConvertTo-Json -Compress)
+    $o = (Latido 'PRUEBA-01' 'Laboratorio de Computo 1' 'reiniciando' 7200 @{ ordenCumplida = [int]$reiniciar }).Json.ordenes
+    Comprobar 'al decir que la cumplió, ya no se la vuelve a mandar (0.2.3)' ($null -eq $o.reiniciar) ($o | ConvertTo-Json -Compress)
     $f = Fila "SELECT estado, orden_cumplida, TIMESTAMPDIFF(SECOND, orden_cumplida_en, NOW()) FROM equipos_estado WHERE nombre_windows = 'PRUEBA-01'"
     Comprobar 'ordenCumplida queda guardada (reiniciando, la orden, ahora)' ($f[0] -eq 'reiniciando' -and $f[1] -eq $reiniciar -and [int]$f[2] -le 5) ($f -join ' | ')
     Latido 'PRUEBA-01' 'Laboratorio de Computo 1' 'libre' 30 | Out-Null
     $f = Fila "SELECT orden_cumplida FROM equipos_estado WHERE nombre_windows = 'PRUEBA-01'"
     Comprobar 'un latido sin ordenCumplida no la borra' ($f[0] -eq $reiniciar)
+    # 0.2.3: el reinicio doble. Con Deep Freeze el equipo olvida al reiniciarse que ya la cumplió; si la
+    # orden cae todavía en su ventana («después de encenderse», con 60 s de margen), antes se reiniciaba
+    # otra vez. Ahora lo decide lo guardado en equipos_estado: a él no le sale, a otro equipo sí.
+    Sql "UPDATE ordenes_equipos SET creada_en = NOW() - INTERVAL 20 SECOND WHERE idordenes_equipos = $reiniciar;" | Out-Null
+    EsperarCache
+    $o = (Latido 'PRUEBA-01' 'Laboratorio de Computo 1' 'libre' 30).Json.ordenes
+    $o2 = (Latido 'PRUEBA-05' 'Laboratorio de Computo 1' 'libre' 30).Json.ordenes
+    Comprobar 'reinicio doble: recién encendido tras cumplirla, no le vuelve a salir; a otro equipo sí (0.2.3)' ($null -eq $o.reiniciar -and "$($o2.reiniciar)" -eq $reiniciar) "$($o | ConvertTo-Json -Compress) / $($o2 | ConvertTo-Json -Compress)"
     Sql "UPDATE ordenes_equipos SET caduca_en = NOW() - INTERVAL 1 SECOND WHERE idordenes_equipos = $reiniciar;" | Out-Null
     EsperarCache
     $o = (Latido 'PRUEBA-01' 'Laboratorio de Computo 1' 'libre' 7200).Json.ordenes
@@ -295,7 +305,14 @@ FROM usuarios u, grupos_laboratorios g WHERE u.numero_identificador = '20230002'
 
     # ---------------------------------------------------------------------------------
     Paso 'Acceso de emergencia'
-    $e = Pedir GET '/v1/equipos/PRUEBA-01/emergencia'
+    # La API guarda las huellas 1 minuto, y en las órdenes la versión estuvo retirada (sin quién la
+    # publicó): se espera a que se vuelvan a leer con la versión vigente.
+    for ($i = 0; $i -lt 15; $i++) {
+        $e = Pedir GET '/v1/equipos/PRUEBA-01/emergencia'
+        if ($e.Json.administrador) { break }
+        if ($i -eq 0) { Write-Host '   (esperando a que la API vuelva a leer las huellas, hasta 75 s...)' -ForegroundColor DarkGray }
+        Start-Sleep -Seconds 5
+    }
     Comprobar 'huellas: la memoria y el administrador que publicó la versión' (@($e.Json.memorias).Count -eq 1 -and $e.Json.administrador.numero -eq 'ADMINPRUEBA' -and $e.Json.administrador.huella -like 'pbkdf2-sha256$*')
     Comprobar 'su ETag es el de la situación, y con él: 304' ($e.ETag -eq $s1.Json.firmas.emergencia -and (Pedir GET '/v1/equipos/PRUEBA-01/emergencia' $null @{ 'If-None-Match' = $e.ETag }).Estado -eq 304)
     $a = Pedir POST '/v1/equipos/PRUEBA-01/accesos-emergencia' @{ numero = 'ADMINPRUEBA'; contrasena = 'prueba-local' }

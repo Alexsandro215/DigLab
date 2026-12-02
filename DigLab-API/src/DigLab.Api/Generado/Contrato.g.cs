@@ -62,6 +62,8 @@ namespace DigLab.Api.Contrato
         /// <br/>- Cuando cumple una orden, lo dice en `ordenCumplida` (con estado `apagando`, `reiniciando`
         /// <br/>  o `suspendido`). La de suspender la cumple una vez: al despertar, el equipo no la vuelve
         /// <br/>  a cumplir (lo recuerda él, porque su tiempo encendido sigue contando).
+        /// <br/>- La última orden que el equipo dijo que cumplió, y las de antes, ya no se le mandan (0.2.3):
+        /// <br/>  lo recuerda el servidor, porque Deep Freeze se lo borra al equipo al reiniciarse.
         /// <br/>- Si el laboratorio ya no existe (se renombró o se borró), guarda el estado del equipo sin
         /// <br/>  laboratorio, para que Mantenimiento lo vea, y responde 404 (0.2.2).
         /// <br/>- Si falla algo que no son las órdenes ni el laboratorio (la copia local, las huellas, los

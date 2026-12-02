@@ -60,13 +60,21 @@ namespace DigLab.Api.Datos
         /// La situación del equipo. Con segundosEncendido (el latido del vigilante) trae también las
         /// órdenes de apagar y reiniciar mandadas después de encenderse; sin él (el kiosco), no.
         /// </summary>
-        public static SituacionDelEquipo ParaElEquipo(string laboratorio, long? segundosEncendido)
+        /// <param name="yaCumplida">
+        /// La última orden que cumplió el equipo (equipos_estado.orden_cumplida): ni esa ni las de
+        /// antes salen otra vez (0.2.3). Con Deep Freeze el equipo olvida al reiniciarse que ya la
+        /// cumplió, y si la vio en sus primeros ~30 s la ventana de «después de encenderse» todavía
+        /// la alcanzaba: se reiniciaba dos veces. Los ids crecen con el tiempo.
+        /// </param>
+        public static SituacionDelEquipo ParaElEquipo(string laboratorio, long? segundosEncendido, int? yaCumplida = null)
         {
             LaboratoriosDatos.ValidarNombre(laboratorio);
             string clave = "situacion|" + laboratorio.Trim().ToUpperInvariant();
             DelLaboratorio delLab = CacheCorta.Obtener(clave, Vida, () => Armar(laboratorio));
             DateTime ahora = delLab.Ahora;
             List<Orden> vigentes = delLab.Ordenes.Where(o => o.CaducaEn > ahora).ToList();
+            // Apagar, reiniciar y suspender: ni la que ya cumplió ni las de antes (actualizar no lleva orden cumplida).
+            List<Orden> pendientes = yaCumplida.HasValue ? vigentes.Where(o => o.Id > yaCumplida.Value).ToList() : vigentes;
 
             OrdenesParaElEquipo ordenes = new OrdenesParaElEquipo
             {
@@ -79,10 +87,10 @@ namespace DigLab.Api.Datos
                 // un valor absurdo hacía fallar AddSeconds con un 500.
                 long segundos = Math.Min(EquiposDatos.MaximoSegundosEncendido, Math.Max(0, segundosEncendido.Value));
                 DateTime encendidoDesde = ahora.AddSeconds(-(segundos + MargenEncendidoSegundos));
-                ordenes.Apagar = MasReciente(vigentes, "apagar", encendidoDesde);
-                ordenes.Reiniciar = ordenes.Apagar.HasValue ? null : MasReciente(vigentes, "reiniciar", encendidoDesde);
+                ordenes.Apagar = MasReciente(pendientes, "apagar", encendidoDesde);
+                ordenes.Reiniciar = ordenes.Apagar.HasValue ? null : MasReciente(pendientes, "reiniciar", encendidoDesde);
                 // 0.2.1 (DigLab 1.4.3): suspender, solo si no hay de apagar ni de reiniciar.
-                ordenes.Suspender = ordenes.Apagar.HasValue || ordenes.Reiniciar.HasValue ? null : MasReciente(vigentes, "suspender", encendidoDesde);
+                ordenes.Suspender = ordenes.Apagar.HasValue || ordenes.Reiniciar.HasValue ? null : MasReciente(pendientes, "suspender", encendidoDesde);
             }
 
             LaboratorioLeido lab = delLab.Laboratorio;

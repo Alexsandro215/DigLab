@@ -2,12 +2,13 @@
 
 DigLab API es la API de DigLab. Con el tiempo, las computadoras de la escuela hablarán con ella en lugar de conectarse directo a la base de datos. Se instala en el **mismo servidor que el SIIA**: IIS con ASP.NET 4, como una aplicación más.
 
-La versión 0.2.2 trae:
+La versión 0.2.3 trae:
 
 - `/v1/salud`, para confirmar que la aplicación corre y llega a la base `sql.teschi.edu.mx`.
 - La página de Swagger con el contrato.
 - La **etapa 1**: lo que hacen los equipos del laboratorio sin sesión (situación, latido, copia sin conexión, acceso de emergencia y descarga del instalador). Los equipos todavía no la usan: DigLab la usará desde su versión 1.5.
 - **La clave de los equipos** (nueva en la 0.2.2): sin ella, nadie en la red puede hacerse pasar por un equipo ni pedir los datos que usan los equipos. Ver el paso 2b.
+- **Sin reinicios dobles** (0.2.3): a un equipo que ya cumplió una orden de reiniciar no se le vuelve a mandar después de reiniciarse.
 
 ## Requisitos
 
@@ -105,6 +106,6 @@ Cada versión nueva llega como otro .zip. Para instalarla:
 
 1. Reemplaza `bin\`, `swagger\`, `Global.asax` y `Web.config`.
 2. **No borres `connections.config`, `claves.config` ni `App_Data`.**
-3. **De la 0.2.1 a la 0.2.2:** crea `claves.config` (paso 2b). Sin ella, lo de los equipos responde 503.
+3. **De la 0.2.1 a la 0.2.2 o posterior:** crea `claves.config` (paso 2b). Sin ella, lo de los equipos responde 503. De la 0.2.2 a la 0.2.3 no hay nada nuevo que configurar.
 
 IIS reinicia la aplicación solo al detectar el cambio.

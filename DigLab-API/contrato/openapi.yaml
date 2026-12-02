@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: DigLab API
-  version: 0.2.2
+  version: 0.2.3
   description: |
     La API de DigLab: lo que hoy cada computadora hace directo contra la base de datos de la escuela,
     hecho en el servidor. Este archivo es el contrato: primero se escribe y se revisa aquí, y de él
@@ -36,6 +36,10 @@ info:
       - con un laboratorio que ya no existe, el latido guarda el estado del equipo sin
         laboratorio (para que Mantenimiento lo vea) y responde 404;
       - la copia local solo trae las clases que se dan en ese laboratorio.
+    - 0.2.3 (01/12/2026): el reinicio doble. El latido no vuelve a mandar la última orden que el
+      equipo dijo que cumplió (`ordenCumplida`, guardada en el servidor) ni las de antes: con Deep
+      Freeze el equipo olvida al reiniciarse que ya la cumplió, y si la orden caía todavía en su
+      ventana se reiniciaba otra vez (pasaba igual en DigLab 1.4.2, con la base directa).
 
     Inventario de todo lo que falta: `docs/inventario-endpoints.md`.
 
@@ -102,6 +106,8 @@ paths:
         - Cuando cumple una orden, lo dice en `ordenCumplida` (con estado `apagando`, `reiniciando`
           o `suspendido`). La de suspender la cumple una vez: al despertar, el equipo no la vuelve
           a cumplir (lo recuerda él, porque su tiempo encendido sigue contando).
+        - La última orden que el equipo dijo que cumplió, y las de antes, ya no se le mandan (0.2.3):
+          lo recuerda el servidor, porque Deep Freeze se lo borra al equipo al reiniciarse.
         - Si el laboratorio ya no existe (se renombró o se borró), guarda el estado del equipo sin
           laboratorio, para que Mantenimiento lo vea, y responde 404 (0.2.2).
         - Si falla algo que no son las órdenes ni el laboratorio (la copia local, las huellas, los
