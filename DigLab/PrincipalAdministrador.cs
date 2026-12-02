@@ -744,7 +744,8 @@ namespace DigLab
             }
 
             CerrarSecciones();
-            AlcanceDeSesion.EntrarAlGrupo(grupo.Id, grupo.Nombre, grupo.Laboratorios.Select(l => l.Id));
+            // Todos, tambien los deshabilitados (que el panel no ensena): en Laboratorios se pueden volver a habilitar.
+            AlcanceDeSesion.EntrarAlGrupo(grupo.Id, grupo.Nombre, grupo.Todos.Select(l => l.Id));
             grupoAbierto = grupo;
             // Se desliza desde la derecha, ya en el color del grupo: que se note que se entro.
             ConTransicion(true, () =>

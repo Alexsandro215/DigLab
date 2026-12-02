@@ -65,5 +65,14 @@ using System.Runtime.InteropServices;
 // 1.4.1: sin correo en ninguna parte (no hay sistema de correo: RecuperacionContrasena.HaySistemaDeCorreo), los
 // administradores con un usuario libre y "Editar..." en Grupos (con la contrasena del master y su renglon en el
 // historial), Grupos con lineas que separan cada cuadro y pregunta antes de quitar un laboratorio. Sin migracion.
-[assembly: AssemblyVersion("1.4.1.0")]
-[assembly: AssemblyFileVersion("1.4.1.0")]
+// 1.4.2: el master es una lista (Grupos > "Masters...", configuracion.cuentas_master) y no cualquier administrador sin
+// grupo: uno sin grupo que no es master no entra; "Reiniciar el equipo" en el inicio de sesion del kiosco, y reiniciar los
+// equipos desde Mantenimiento ("Reiniciar sus equipos...", "Reiniciar todos...") y Equipos y versiones (orden "reiniciar"), y los
+// laboratorios deshabilitados ya no salen en el panel del master (siguen en Grupos y, al entrar al grupo, en Laboratorios). Sin migracion.
+// 1.4.3: suspender los equipos desde Mantenimiento ("Suspender sus equipos...", "Suspender todos...") y Equipos y versiones
+// (orden "suspender": los libres ya, los que estan en uso al terminar su clase); al poner o cambiar una clase, lo de la
+// misma clase, persona docente o grupo en otro laboratorio se quita con aviso en lugar de no dejar (todas las semanas: queda
+// en "Falta asignar"; un dia: se cancela ese dia); y en Horarios y Proximo ciclo, jalar la flecha de abajo de una clase la
+// alarga o acorta, y arrastrarla desde su nombre la mueve (solo ese dia o todas las semanas). Sin migracion.
+[assembly: AssemblyVersion("1.4.3.0")]
+[assembly: AssemblyFileVersion("1.4.3.0")]

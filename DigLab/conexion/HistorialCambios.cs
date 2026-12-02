@@ -131,12 +131,17 @@ namespace DigLab.conexion
         public const string Resolver = "resolver";
         /// <summary>Se deshace "resuelta": vuelve a estar pendiente (TipoDeCambio.Bitacora, db/26).</summary>
         public const string Reabrir = "reabrir";
-        /// <summary>Se le suspende el acceso a un estudiante por unos dias (TipoDeCambio.Cuenta, db/27).</summary>
+        /// <summary>
+        /// Se le suspende el acceso a un estudiante por unos dias (TipoDeCambio.Cuenta, db/27); con
+        /// TipoDeCambio.Laboratorio, se mandaron suspender los equipos (ordenes_equipos, DigLab 1.4.3).
+        /// </summary>
         public const string Suspender = "suspender";
         /// <summary>Se le quita la suspension antes de tiempo (TipoDeCambio.Cuenta, db/27).</summary>
         public const string QuitarSuspension = "quitar_suspension";
         /// <summary>Se mandaron apagar los equipos de un laboratorio o de todos (TipoDeCambio.Laboratorio, ordenes_equipos).</summary>
         public const string Apagar = "apagar";
+        /// <summary>Se mandaron reiniciar los equipos de un laboratorio o de todos (TipoDeCambio.Laboratorio, ordenes_equipos; DigLab 1.4.2).</summary>
+        public const string Reiniciar = "reiniciar";
         /// <summary>Los kioscos de un laboratorio abren el escritorio sin bitacora (TipoDeCambio.Laboratorio, db/30).</summary>
         public const string QuitarKiosco = "quitar_kiosco";
         /// <summary>Se vuelve a poner el kiosco en un laboratorio (TipoDeCambio.Laboratorio, db/30).</summary>
@@ -476,6 +481,10 @@ namespace DigLab.conexion
                             return "Laboratorio deshabilitado";
                         case AccionDeCambio.Apagar:
                             return "Se mandó apagar los equipos";
+                        case AccionDeCambio.Reiniciar:
+                            return "Se mandó reiniciar los equipos";
+                        case AccionDeCambio.Suspender:
+                            return "Se mandó suspender los equipos";
                         case AccionDeCambio.QuitarKiosco:
                             return "Se quitó el kiosco";
                         case AccionDeCambio.PonerKiosco:

@@ -1034,20 +1034,27 @@ namespace DigLab
                 SinCodigos = !Permisos.VeCodigosDeProfesor,
                 HorasSegunClases = true,
                 // Lo que choca, en rojo con su motivo (como en la preparacion de Proximo ciclo).
-                AspectoDeFranja = AspectoDeChoque
+                AspectoDeFranja = AspectoDeChoque,
+                // 1.4.3: ▼ alarga o acorta una clase; arrastrarla desde su nombre la mueve.
+                PermiteArrastrar = !soloConsulta
             };
             lienzo.FranjaClic += lienzo_FranjaClic;
+            // 1.4.3: las opciones, con el clic derecho (el izquierdo elige y arrastra).
+            lienzo.FranjaMenu += lienzo_FranjaMenu;
             if (!soloConsulta)
             {
                 // Los dobles clics abren los dialogos de cambiar horas y de poner una clase.
                 lienzo.FranjaDobleClic += (f) => EditarFranja();
                 lienzo.HuecoDobleClic += lienzo_HuecoDobleClic;
+                lienzo.FranjaArrastrada += lienzo_FranjaArrastrada;
                 // Los botones se encienden con lo que se va eligiendo (arrastre, Ctrl+clic, flechas).
                 lienzo.SelectionChanged += (s, e) => ActualizarBotonesFranjas();
             }
 
-            lienzo.HuecosSeleccionados += lienzo_HuecosSeleccionados;
-            lienzo.ExcepcionClic += lienzo_ExcepcionClic;
+            // Al soltar los cuadros, solo los botones; su menu y el de una sesion extra, con el clic derecho (1.4.3).
+            lienzo.HuecosSeleccionados += rangos => ActualizarBotonesFranjas();
+            lienzo.HuecosMenu += lienzo_HuecosSeleccionados;
+            lienzo.ExcepcionMenu += lienzo_ExcepcionClic;
             contenedorSemana.Controls.Add(lienzo);
 
             // Menus de opciones de la cuadricula: los mismos textos que la preparacion
@@ -2122,7 +2129,7 @@ namespace DigLab
         // entero a 1366 (unos 672 de los 694 px que le dejan los botones; medido el
         // 2026-11-03, la de antes pedia 766 y se cortaba). Lo demas (Ctrl+clic, el
         // marco naranja, lo rojo que choca) lo dice la ayuda, y cada clase su "Choca: ...".
-        private const string LeyendaHorario = "Arrastra en los cuadros para poner una clase; clic en una clase: sus opciones. "
+        private const string LeyendaHorario = "Arrastra en los cuadros para poner una clase; clic derecho: opciones. "
             + "Naranja: extra; rayado: cancelada.";
 
         // Solo consulta: no se eligen cuadros ni hay opciones que escriban.
@@ -2149,7 +2156,8 @@ namespace DigLab
                 : "Un cuadro por hora. Arrastra o usa Ctrl+clic para elegir cuadros (libres u ocupados, en uno o varios días)\n"
                   + "y pon en ellos una clase (" + (cambiosConFecha ? "cada semana, desde una fecha" : "todas las semanas")
                   + ") o haz un cambio de un día (solo ese día de la semana que ves).\n"
-                  + "Clic en una clase: sus opciones. Cada docente tiene su color, el mismo en todo DigLab. Haz clic en su\n"
+                  + "Clic derecho en una clase o en los cuadros elegidos: sus opciones. Arrastra una clase desde su nombre para moverla,\n"
+                  + "o jala ▼ (abajo) para alargarla o acortarla. Cada docente tiene su color, el mismo en todo DigLab. Haz clic en su\n"
                   + "nombre, debajo, para ver solo sus clases (otro clic, todas). Marco naranja: sesión extra (rayada si choca\n"
                   + "con una clase); rayado gris: clase cancelada ese día. En rojo: lo que choca.\n"
                   + "Con el teclado, en la cuadrícula: las flechas mueven el cuadro y Mayús+flechas eligen varios; Ctrl+← →, la semana.";
@@ -2851,7 +2859,14 @@ namespace DigLab
             btnImprimir.Enabled = hayLaboratorio;
         }
 
+        /// <summary>Clic (izquierdo) en una clase: solo se elige (1.4.3: sus opciones, con el clic derecho).</summary>
         private void lienzo_FranjaClic(FranjaInfo franja)
+        {
+            ActualizarBotonesFranjas();
+        }
+
+        /// <summary>Clic derecho en una clase (1.4.3): sus opciones.</summary>
+        private void lienzo_FranjaMenu(FranjaInfo franja)
         {
             ActualizarBotonesFranjas();
             // En solo consulta el menu solo lleva "Ver esta clase en Clases" y "Ver
@@ -2867,7 +2882,10 @@ namespace DigLab
             NuevaFranja(dia, hora);
         }
 
-        /// <summary>Se soltaron uno o varios cuadros: menu para poner una clase o hacer un cambio de un dia.</summary>
+        /// <summary>
+        /// Clic derecho en los cuadros elegidos (1.4.3; antes salia al soltarlos): menu para poner
+        /// una clase o hacer un cambio de un dia. Al soltarlos solo se encienden los botones.
+        /// </summary>
         private void lienzo_HuecosSeleccionados(List<RangoHueco> rangos)
         {
             ActualizarBotonesFranjas();
@@ -3171,6 +3189,35 @@ namespace DigLab
                 lunes = dialogo.Lunes;
             }
 
+            // Pedido del 2026-12-01 (1.4.3): si la clase que entra (la misma, su persona docente o
+            // su grupo) tiene clase a esa hora en otro laboratorio, se avisa y se cancela alla ese
+            // dia, en lugar de no dejar ponerla y tener que ir a cancelarla a mano.
+            bool cancelarEnOtros = false;
+            if (esExtra)
+            {
+                List<string> cruces;
+                try
+                {
+                    cruces = plan.SelectMany(p => datos.CrucesEnOtrosLaboratorios(laboratorio.Id, p.Fecha, p.Rango.Inicio, p.Rango.Fin, claseId)
+                        .Select(c => NombreDia(p.Rango.Dia) + " " + p.Fecha.ToString("dd/MM") + ", en " + c)).Distinct().ToList();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("AdministrarHorarios.HacerCambioDeUnDia (otros laboratorios)", ex);
+                    cruces = new List<string>();
+                }
+
+                if (cruces.Count > 0)
+                {
+                    if (!ConfirmarCancelarEnOtros.Preguntar(this, cruces))
+                    {
+                        return;
+                    }
+
+                    cancelarEnOtros = true;
+                }
+            }
+
             List<string> hecho = new List<string>();
             List<string> problemas = new List<string>();
             // Como en Poner clase: que hacer si alguno fallo por la red o la base, una vez al final.
@@ -3183,7 +3230,7 @@ namespace DigLab
                 try
                 {
                     ResultadoExcepcion resultado = datos.AplicarExcepcion(laboratorio.Id, p.Fecha, p.Rango.Inicio, p.Rango.Fin,
-                        esExtra ? claseId : (int?)null, motivo, administrador);
+                        esExtra ? claseId : (int?)null, motivo, administrador, cancelarEnOtros);
                     hecho.Add(bloque + ":" + Environment.NewLine + (resultado.Lineas.Count == 0
                         ? "   • No había clases en esas horas: nada que quitar."
                         : string.Join(Environment.NewLine, resultado.Lineas.Select(l => "   • " + l))));
@@ -3262,7 +3309,7 @@ namespace DigLab
         }
 
         /// <summary>
-        /// Clic en una clase de la cuadricula: se elige y sale el menu de opciones,
+        /// Clic derecho en una clase de la cuadricula (1.4.3; antes el izquierdo): se elige y sale el menu de opciones,
         /// que la nombra por su materia y su grupo (el codigo es el mismo en todas
         /// las clases de su docente). En solo consulta, solo los saltos.
         /// </summary>
@@ -3396,6 +3443,120 @@ namespace DigLab
             {
                 // Con db/25, encima de otra clase de este laboratorio la reemplaza (antes pregunta).
                 dialogo.Reemplazar = conPorAsignar;
+                if (dialogo.ShowDialog(this) == DialogResult.OK)
+                {
+                    CargarFranjas();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Se solto una clase arrastrada en la cuadricula (pedido del 2026-12-01, 1.4.3: jalar ▼
+        /// para alargarla o acortarla, o arrastrarla desde su nombre para moverla): solo ese dia
+        /// (un cambio de un dia) o todas las semanas («Cambiar horas», ya con las horas nuevas).
+        /// </summary>
+        private void lienzo_FranjaArrastrada(FranjaInfo franja, RangoHueco nuevo, bool soloFin)
+        {
+            OpcionCombo laboratorio = LaboratorioHorario();
+            if (laboratorio == null || franja == null || nuevo == null)
+            {
+                return;
+            }
+
+            DateTime fecha = lienzo.FechaDeColumna(nuevo.Dia);
+            string horas = TextosDelHorario.Horas(nuevo.Inicio, nuevo.Fin);
+            string que = soloFin ? (nuevo.Fin > franja.Fin ? "Alargarla" : "Acortarla") : "Moverla";
+            ContextMenuStrip menu = new ContextMenuStrip { Font = new DrawingFont("Century Gothic", 9.5F) };
+            menu.Items.Add(que + " solo el " + TextosDelHorario.Dia(nuevo.Dia) + " " + fecha.ToString("dd/MM") + ", " + horas + "...", null,
+                (s, e) => BeginInvoke(new Action(() => MoverSoloEseDia(laboratorio, franja, nuevo))));
+            menu.Items.Add(que + " todas las semanas: el " + TextosDelHorario.Dia(nuevo.Dia) + " " + horas + "...", null,
+                (s, e) => BeginInvoke(new Action(() => CambiarHorasArrastradas(laboratorio, franja, nuevo))));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Dejarla como estaba", null, (s, e) => { });
+            menu.Closed += (s, e) => BeginInvoke(new Action(menu.Dispose));
+            menu.Show(Cursor.Position);
+        }
+
+        /// <summary>
+        /// Arrastrada, solo ese dia: se cancela en su hora y entra como sesion extra en las horas
+        /// nuevas (HorariosDatos.MoverUnDia), avisando antes lo que se le quita a lo que haya ahi y,
+        /// en otros laboratorios, a la misma clase, persona docente o grupo.
+        /// </summary>
+        private void MoverSoloEseDia(OpcionCombo laboratorio, FranjaInfo franja, RangoHueco nuevo)
+        {
+            if (Permisos.Bloquear(this, "Mover una clase solo un dia")) return;
+            DateTime origen = lienzo.FechaDeColumna(franja.DiaSemana);
+            DateTime destino = lienzo.FechaDeColumna(nuevo.Dia);
+            List<string> aqui;
+            List<string> otros;
+            try
+            {
+                aqui = datos.OcupadoEseDia(laboratorio.Id, destino, nuevo.Inicio, nuevo.Fin, franja.Id);
+                otros = datos.CrucesEnOtrosLaboratorios(laboratorio.Id, destino, nuevo.Inicio, nuevo.Fin, franja.ClaseId);
+            }
+            catch (Exception ex)
+            {
+                AvisoDeFalloAdmin.Mostrar(this, "Leer lo que hay a esa hora para mover una clase", ex, "No se pudo revisar ese horario", "Mover solo ese día");
+                return;
+            }
+
+            string texto = franja.Materia + " - " + franja.Grupo + " (" + franja.Profesor + "): solo el " + TextosDelHorario.Dia(nuevo.Dia) + " "
+                + destino.ToString("dd/MM") + " se da " + TextosDelHorario.Horas(nuevo.Inicio, nuevo.Fin) + ", en lugar del "
+                + TextosDelHorario.Dia(franja.DiaSemana) + " " + origen.ToString("dd/MM") + " " + TextosDelHorario.Horas(franja.Inicio, franja.Fin)
+                + ". Ese día se cancela en su hora y entra como sesión extra; las demás semanas no cambian."
+                + (aqui.Count == 0 ? "" : Environment.NewLine + Environment.NewLine + "A esa hora, ese día, a esto se le quita lo que se cruza:"
+                    + Environment.NewLine + string.Join(Environment.NewLine, aqui.Select(a => "   • " + a)))
+                + (otros.Count == 0 ? "" : Environment.NewLine + Environment.NewLine + "Y ese día se cancela en otro laboratorio (la misma clase, persona docente o grupo):"
+                    + Environment.NewLine + string.Join(Environment.NewLine, otros.Select(o => "   • " + o)));
+            using (DialogoTextoYBotones dialogo = new DialogoTextoYBotones("Mover solo ese día", texto, "Mover", false))
+            {
+                if (dialogo.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+            }
+
+            ResultadoExcepcion resultado;
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                resultado = datos.MoverUnDia(laboratorio.Id, franja.Id, origen, destino, nuevo.Inicio, nuevo.Fin, IdAdministrador(), otros.Count > 0);
+            }
+            catch (InvalidOperationException ex) when (EstiloHorarios.EsAvisoDeDigLab(ex))
+            {
+                Cursor = Cursors.Default;
+                MessageBox.Show(this, ex.Message, "No se movió", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            catch (Exception ex)
+            {
+                Cursor = Cursors.Default;
+                AvisoDeFalloAdmin.Mostrar(this, "AdministrarHorarios.MoverSoloEseDia", ex, "No se pudo mover la clase", "Mover solo ese día");
+                return;
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+
+            // A la semana donde se movio: ahi se ve.
+            lienzo.LimpiarSeleccion();
+            semanaElegida = true;
+            selectorSemana.Lunes = CuadriculaSemanal.LunesDe(destino);
+            CargarFranjas();
+            MessageBox.Show(this, string.Join(Environment.NewLine, resultado.Lineas.Select(l => "• " + l)), "Movida solo ese día",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        /// <summary>Arrastrada, todas las semanas: «Cambiar horas» con el dia y las horas nuevos, que se guardan como siempre.</summary>
+        private void CambiarHorasArrastradas(OpcionCombo laboratorio, FranjaInfo franja, RangoHueco nuevo)
+        {
+            if (Permisos.Bloquear(this, "Editar una franja")) return;
+            lienzo.Seleccionada = franja;
+            using (DialogoFranja dialogo = new DialogoFranja(datos, ClasesActivas(), laboratorio, franja, null, null, null, null))
+            {
+                dialogo.Reemplazar = conPorAsignar;
+                dialogo.ProponerHoras(nuevo.Dia, nuevo.Inicio, nuevo.Fin);
                 if (dialogo.ShowDialog(this) == DialogResult.OK)
                 {
                     CargarFranjas();
@@ -5554,6 +5715,17 @@ namespace DigLab
         /// <summary>Clic sobre una sesion extra dibujada en la cuadricula.</summary>
         public event Action<ExcepcionInfo> ExcepcionClic;
 
+        // Pedido del 2026-12-01 (1.4.3): en Horarios y Proximo ciclo las opciones salen con el
+        // clic DERECHO; el izquierdo solo elige (y arrastra). Las pantallas que no los usan
+        // (Faltas, Mi horario...) siguen igual: el clic derecho no hace nada en ellas.
+
+        /// <summary>Clic derecho en una clase (ya elegida): sus opciones.</summary>
+        public event Action<FranjaInfo> FranjaMenu;
+        /// <summary>Clic derecho en los cuadros elegidos, o en uno libre (que se elige): sus opciones, con sus rangos.</summary>
+        public event Action<List<RangoHueco>> HuecosMenu;
+        /// <summary>Clic derecho en una sesion extra dibujada en la cuadricula: sus opciones.</summary>
+        public event Action<ExcepcionInfo> ExcepcionMenu;
+
         // Excepciones de la semana que se ve (Semana) o, sin semana, de hoy a 6
         // dias vista: se dibujan encima del horario en la columna de su fecha (la
         // del encabezado), tambien las de hoy que ya pasaron.
@@ -6250,9 +6422,35 @@ namespace DigLab
         }
 
         // Mi horario (PersonalDe): el anillo del circulo de una clase con el raton encima.
+        // Con PermiteArrastrar (1.4.3): arrastrando, a donde iria; si no, el cursor de ▼ y del nombre.
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (arrastre != null)
+            {
+                SeguirArrastre(e.Location);
+                Cursor = arrastre.SoloFin ? Cursors.SizeNS : Cursors.SizeAll;
+                return;
+            }
+
             base.OnMouseMove(e);
+            if (PermiteArrastrar && !SoloLectura && e.Button == MouseButtons.None)
+            {
+                FranjaInfo zona;
+                bool soloFin;
+                int fila;
+                if (ZonaDeArrastre(e.Location, out zona, out soloFin, out fila))
+                {
+                    Cursor = soloFin ? Cursors.SizeNS : Cursors.SizeAll;
+                }
+                else if (Cursor == Cursors.SizeNS || Cursor == Cursors.SizeAll)
+                {
+                    HitTestInfo bajo = HitTest(e.X, e.Y);
+                    bool algo = bajo.Type == DataGridViewHitTestType.Cell && bajo.ColumnIndex >= 1 && bajo.RowIndex >= 0
+                        && (FranjaVisible(bajo.RowIndex, bajo.ColumnIndex) != null || ExtraEn(bajo.RowIndex, bajo.ColumnIndex) != null);
+                    Cursor = algo ? Cursors.Hand : Cursors.Default;
+                }
+            }
+
             if (PersonalDe == null && circuloBajoRaton.IsEmpty)
             {
                 return;
@@ -6327,7 +6525,20 @@ namespace DigLab
         // asignarles una clase.
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            // Se arrastraba una clase (1.4.3): se suelta ahi, o fue un clic en su nombre.
+            if (arrastre != null && e.Button == MouseButtons.Left)
+            {
+                TerminarArrastre(e);
+                return;
+            }
+
             base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                ClicDerecho(e);
+                return;
+            }
+
             if (e.Button != MouseButtons.Left)
             {
                 return;
@@ -6401,6 +6612,97 @@ namespace DigLab
             if (rangos.Count > 0 && HuecosSeleccionados != null)
             {
                 HuecosSeleccionados(rangos);
+            }
+        }
+
+        /// <summary>
+        /// Clic derecho (1.4.3), solo si la pantalla escucha FranjaMenu, HuecosMenu o
+        /// ExcepcionMenu: sobre varios cuadros elegidos, sus opciones; sobre una sesion extra,
+        /// las suyas; sobre una clase, se elige y salen las suyas; sobre un cuadro libre, se elige
+        /// ese y salen las de los cuadros.
+        /// </summary>
+        private void ClicDerecho(MouseEventArgs e)
+        {
+            if (FranjaMenu == null && HuecosMenu == null && ExcepcionMenu == null)
+            {
+                return;
+            }
+
+            HitTestInfo golpe = HitTest(e.X, e.Y);
+            if (golpe.Type != DataGridViewHitTestType.Cell || golpe.ColumnIndex < 1 || golpe.RowIndex < 0)
+            {
+                return;
+            }
+
+            DataGridViewCell celda = Rows[golpe.RowIndex].Cells[golpe.ColumnIndex];
+            if (!SoloLectura && celda.Selected && SelectedCells.Count > 1)
+            {
+                List<RangoHueco> elegidos = ObtenerRangosSeleccionados(false);
+                if (elegidos.Count > 0 && HuecosMenu != null)
+                {
+                    HuecosMenu(elegidos);
+                }
+
+                return;
+            }
+
+            // Como el clic izquierdo de antes: una sesion extra dibujada encima va primero.
+            ExcepcionInfo extra = ExtraEn(golpe.RowIndex, golpe.ColumnIndex);
+            if (extra != null)
+            {
+                if (ExcepcionMenu != null)
+                {
+                    ClearSelection();
+                    ExcepcionMenu(extra);
+                }
+
+                return;
+            }
+
+            FranjaInfo franja = celda.Tag as FranjaInfo;
+            if (franja != null)
+            {
+                if (FranjaMenu != null)
+                {
+                    ClearSelection();
+                    Seleccionada = franja;
+                    if (FranjaClic != null)
+                    {
+                        FranjaClic(franja);
+                    }
+
+                    FranjaMenu(franja);
+                }
+
+                return;
+            }
+
+            // Un cuadro libre (el domingo no: ahi no se pone nada nuevo): se elige ese y sus opciones.
+            if (SoloLectura || HuecosMenu == null || golpe.ColumnIndex == Domingo)
+            {
+                return;
+            }
+
+            if (!celda.Selected)
+            {
+                ClearSelection();
+                if (seleccionada != null)
+                {
+                    Seleccionada = null;
+                    if (FranjaClic != null)
+                    {
+                        FranjaClic(null);
+                    }
+                }
+
+                CurrentCell = celda;
+                celda.Selected = true;
+            }
+
+            List<RangoHueco> rangos = ObtenerRangosSeleccionados(false);
+            if (rangos.Count > 0)
+            {
+                HuecosMenu(rangos);
             }
         }
 
@@ -6489,6 +6791,11 @@ namespace DigLab
                 if (PersonalDeClase(franja.ClaseId) != null)
                 {
                     descripcion += Environment.NewLine + AyudaDelCirculo;
+                }
+
+                if (PuedeArrastrar(franja))
+                {
+                    descripcion += Environment.NewLine + AyudaDeArrastre;
                 }
 
                 // El valor no se pinta, pero lo copian Ctrl+C y lo leen los lectores
@@ -6902,7 +7209,333 @@ namespace DigLab
                 }
             }
 
+            // La flecha ▼ para alargarla o acortarla (1.4.3), en la division de abajo de su
+            // ultimo cuadro, con el raton encima o elegida.
+            if (ultima && (bajoRaton || esSeleccionada) && PuedeArrastrar(franja))
+            {
+                DibujarFlecha(e.Graphics, FlechaDe(BloqueDe(franja, e.RowIndex, e.ColumnIndex, e.CellBounds)), ControlPaint.Dark(fondo, 0.35f));
+            }
+
             e.Handled = true;
+        }
+
+        // ---------------------------------------------------------------------
+        // Arrastrar una clase (pedido del 2026-12-01, DigLab 1.4.3: "un icono de
+        // flecha en la division de donde termina la clase"): jalar ▼ alarga o
+        // acorta la clase; arrastrarla desde su nombre la mueve entera, tambien a
+        // otro dia. Va de hora en hora (un cuadro), conservando los minutos. Al
+        // soltar avisa (FranjaArrastrada) y quien la usa decide como se guarda.
+        // ---------------------------------------------------------------------
+
+        private const string AyudaDeArrastre = "Arrástrala desde su nombre para moverla; jala ▼ (abajo) para alargarla o acortarla.";
+
+        /// <summary>
+        /// Se puede jalar ▼ para alargar o acortar una clase, y arrastrarla desde su nombre para
+        /// moverla (de lunes a sabado). Lo ponen Horario semanal y Proximo ciclo; sin ella (y en
+        /// SoloLectura), como siempre. Ponerlo antes que Franjas (la ayuda de cada cuadro lo dice).
+        /// </summary>
+        public bool PermiteArrastrar { get; set; }
+
+        /// <summary>
+        /// Se solto una clase arrastrada en otro sitio: la franja, el dia y las horas nuevos, y si
+        /// solo se jalo ▼ (true: mismo dia y misma hora de inicio).
+        /// </summary>
+        public event Action<FranjaInfo, RangoHueco, bool> FranjaArrastrada;
+
+        private sealed class ArrastreDeFranja
+        {
+            public FranjaInfo Franja;
+            /// <summary>Se jalo ▼: solo cambia la hora de fin.</summary>
+            public bool SoloFin;
+            public int FilaOrigen;
+            public Point Desde;
+            public bool Movido;
+            public RangoHueco Destino;
+        }
+
+        private ArrastreDeFranja arrastre;
+
+        private bool PuedeArrastrar(FranjaInfo franja)
+        {
+            return PermiteArrastrar && !SoloLectura && franja != null && franja.DiaSemana >= 1 && franja.DiaSemana <= Dias;
+        }
+
+        /// <summary>Donde va ▼: centrada en la division de abajo del bloque, dentro de el.</summary>
+        private Rectangle FlechaDe(Rectangle bloque)
+        {
+            int ancho = Escalado(28);
+            int alto = Escalado(12);
+            return new Rectangle(bloque.X + (bloque.Width - ancho) / 2, bloque.Bottom - alto - 2, ancho, alto);
+        }
+
+        /// <summary>Donde se agarra para moverla: el renglon de su nombre, arriba del bloque.</summary>
+        private Rectangle NombreDe(Rectangle bloque)
+        {
+            return new Rectangle(bloque.X, bloque.Y, bloque.Width, Math.Min(Escalado(24), Math.Max(Escalado(12), bloque.Height / 2)));
+        }
+
+        private static void DibujarFlecha(Graphics g, Rectangle zona, Color color)
+        {
+            System.Drawing.Drawing2D.SmoothingMode antes = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (SolidBrush fondo = new SolidBrush(Color.FromArgb(235, Color.White)))
+            using (Pen borde = new Pen(color))
+            {
+                g.FillRectangle(fondo, zona);
+                g.DrawRectangle(borde, zona.X, zona.Y, zona.Width - 1, zona.Height - 1);
+            }
+
+            float cx = zona.X + zona.Width / 2f;
+            float alto = zona.Height * 0.45f;
+            float ancho = alto * 1.6f;
+            float arriba = zona.Y + (zona.Height - alto) / 2f;
+            using (SolidBrush pincel = new SolidBrush(color))
+            {
+                g.FillPolygon(pincel, new[] { new PointF(cx - ancho / 2, arriba), new PointF(cx + ancho / 2, arriba), new PointF(cx, arriba + alto) });
+            }
+
+            g.SmoothingMode = antes;
+        }
+
+        /// <summary>
+        /// Que hay bajo ese punto para arrastrar: la franja (o null) y si es su ▼ (soloFin) o su
+        /// nombre. False si no es ninguna de las dos zonas.
+        /// </summary>
+        private bool ZonaDeArrastre(Point punto, out FranjaInfo franja, out bool soloFin, out int fila)
+        {
+            franja = null;
+            soloFin = false;
+            fila = -1;
+            HitTestInfo golpe = HitTest(punto.X, punto.Y);
+            if (golpe.Type != DataGridViewHitTestType.Cell || golpe.ColumnIndex < 1 || golpe.RowIndex < 0)
+            {
+                return false;
+            }
+
+            FranjaInfo bajo = FranjaVisible(golpe.RowIndex, golpe.ColumnIndex);
+            if (!PuedeArrastrar(bajo))
+            {
+                return false;
+            }
+
+            Rectangle celda = GetCellDisplayRectangle(golpe.ColumnIndex, golpe.RowIndex, false);
+            Rectangle bloque = BloqueDe(bajo, golpe.RowIndex, golpe.ColumnIndex, celda);
+            Rectangle flecha = FlechaDe(bloque);
+            flecha.Inflate(Escalado(4), Escalado(3));
+            if (flecha.Contains(punto))
+            {
+                franja = bajo;
+                soloFin = true;
+                fila = golpe.RowIndex;
+                return true;
+            }
+
+            if (NombreDe(bloque).Contains(punto))
+            {
+                franja = bajo;
+                fila = golpe.RowIndex;
+                return true;
+            }
+
+            return false;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            FranjaInfo franja;
+            bool soloFin;
+            int fila;
+            // Un clic (no el segundo de un doble clic) sin teclas, en ▼ o en el nombre: empieza a
+            // arrastrar, sin elegir cuadros. Si no se mueve, al soltar es el clic de siempre.
+            if (e.Button == MouseButtons.Left && e.Clicks == 1 && ModifierKeys == Keys.None
+                && ZonaDeArrastre(e.Location, out franja, out soloFin, out fila))
+            {
+                arrastre = new ArrastreDeFranja { Franja = franja, SoloFin = soloFin, FilaOrigen = fila, Desde = e.Location };
+                Capture = true;
+                return;
+            }
+
+            base.OnMouseDown(e);
+        }
+
+        /// <summary>Mientras se arrastra: a que dia y horas iria, de cuadro en cuadro.</summary>
+        private void SeguirArrastre(Point punto)
+        {
+            if (!arrastre.Movido)
+            {
+                Size minimo = SystemInformation.DragSize;
+                if (Math.Abs(punto.X - arrastre.Desde.X) < minimo.Width && Math.Abs(punto.Y - arrastre.Desde.Y) < minimo.Height)
+                {
+                    return;
+                }
+
+                arrastre.Movido = true;
+            }
+
+            int altoFila = Rows.Count == 0 ? 1 : Math.Max(1, Rows[0].Height);
+            int primeraVisible = Math.Max(0, FirstDisplayedScrollingRowIndex);
+            int fila = primeraVisible + (int)Math.Floor((punto.Y - ColumnHeadersHeight) / (double)altoFila);
+            fila = Math.Max(0, Math.Min(Rows.Count - 1, fila));
+            TimeSpan paso = TimeSpan.FromHours(fila - arrastre.FilaOrigen);
+            TimeSpan apertura = TimeSpan.FromHours(horaDesde);
+            TimeSpan cierre = TimeSpan.FromHours(horaHasta);
+            FranjaInfo f = arrastre.Franja;
+            RangoHueco destino;
+            if (arrastre.SoloFin)
+            {
+                TimeSpan fin = f.Fin + paso;
+                while (fin <= f.Inicio)
+                {
+                    fin += TimeSpan.FromHours(1);
+                }
+
+                while (fin > cierre && fin - TimeSpan.FromHours(1) > f.Inicio)
+                {
+                    fin -= TimeSpan.FromHours(1);
+                }
+
+                destino = new RangoHueco { Dia = f.DiaSemana, Inicio = f.Inicio, Fin = fin };
+            }
+            else
+            {
+                // El dia: la columna bajo el raton (de lunes a sabado); fuera de ellas, la mas cercana.
+                int dia = f.DiaSemana;
+                int mejor = int.MaxValue;
+                for (int c = 1; c <= Dias && c < Columns.Count; c++)
+                {
+                    if (!Columns[c].Visible)
+                    {
+                        continue;
+                    }
+
+                    Rectangle columna = GetColumnDisplayRectangle(c, false);
+                    int distancia = punto.X < columna.Left ? columna.Left - punto.X : punto.X >= columna.Right ? punto.X - columna.Right + 1 : 0;
+                    if (distancia < mejor)
+                    {
+                        mejor = distancia;
+                        dia = c;
+                    }
+                }
+
+                TimeSpan inicio = f.Inicio + paso;
+                TimeSpan fin = f.Fin + paso;
+                if (inicio < apertura)
+                {
+                    fin += apertura - inicio;
+                    inicio = apertura;
+                }
+
+                if (fin > cierre && inicio - (fin - cierre) >= apertura)
+                {
+                    inicio -= fin - cierre;
+                    fin = cierre;
+                }
+
+                destino = new RangoHueco { Dia = dia, Inicio = inicio, Fin = fin };
+            }
+
+            if (arrastre.Destino == null || arrastre.Destino.Dia != destino.Dia || arrastre.Destino.Inicio != destino.Inicio || arrastre.Destino.Fin != destino.Fin)
+            {
+                arrastre.Destino = destino;
+                Invalidate();
+            }
+        }
+
+        private void TerminarArrastre(MouseEventArgs e)
+        {
+            ArrastreDeFranja hecho = arrastre;
+            arrastre = null;
+            Capture = false;
+            Invalidate();
+            FranjaInfo f = hecho.Franja;
+            if (!hecho.Movido)
+            {
+                // Clic en su nombre sin moverla: como un clic en la clase (se elige).
+                ClearSelection();
+                Seleccionada = f;
+                if (FranjaClic != null)
+                {
+                    FranjaClic(f);
+                }
+
+                return;
+            }
+
+            RangoHueco d = hecho.Destino;
+            if (d == null || (d.Dia == f.DiaSemana && d.Inicio == f.Inicio && d.Fin == f.Fin))
+            {
+                return;
+            }
+
+            if (FranjaArrastrada != null)
+            {
+                FranjaArrastrada(f, d, hecho.SoloFin);
+            }
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            // Se perdio el raton (otra ventana, Alt+Tab): no se suelta en ningun sitio.
+            if (arrastre != null && !Capture)
+            {
+                arrastre = null;
+                Invalidate();
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape && arrastre != null)
+            {
+                arrastre = null;
+                Capture = false;
+                Invalidate();
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        /// <summary>Encima de todo: donde quedaria la clase que se arrastra, con sus horas.</summary>
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (arrastre == null || !arrastre.Movido || arrastre.Destino == null || Rows.Count == 0
+                || arrastre.Destino.Dia < 1 || arrastre.Destino.Dia >= Columns.Count)
+            {
+                return;
+            }
+
+            RangoHueco d = arrastre.Destino;
+            Rectangle columna = GetColumnDisplayRectangle(d.Dia, false);
+            if (columna.IsEmpty)
+            {
+                return;
+            }
+
+            int altoFila = Math.Max(1, Rows[0].Height);
+            int primeraVisible = Math.Max(0, FirstDisplayedScrollingRowIndex);
+            int arriba = ColumnHeadersHeight + (FilaDeHora(d.Inicio) - primeraVisible) * altoFila;
+            int abajo = ColumnHeadersHeight + (UltimaFilaHasta(d.Fin) + 1 - primeraVisible) * altoFila;
+            Rectangle fantasma = new Rectangle(columna.X + 2, arriba + 1, columna.Width - 5, Math.Max(altoFila, abajo - arriba) - 3);
+            using (SolidBrush relleno = new SolidBrush(Color.FromArgb(70, 0, 128, 0)))
+            using (Pen borde = new Pen(Color.DarkGreen, 2) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash })
+            {
+                e.Graphics.FillRectangle(relleno, fantasma);
+                e.Graphics.DrawRectangle(borde, fantasma);
+            }
+
+            string texto = (d.Dia != arrastre.Franja.DiaSemana ? TextosDelHorario.Dia(d.Dia) + " " : "") + HorariosDatos.Hora(d.Inicio) + "–" + HorariosDatos.Hora(d.Fin);
+            Size medida = TextRenderer.MeasureText(texto, fuenteCodigo);
+            Rectangle etiqueta = new Rectangle(fantasma.X + 4, fantasma.Y + 4, Math.Min(fantasma.Width - 8, medida.Width + 8), medida.Height + 4);
+            using (SolidBrush fondo = new SolidBrush(Color.White))
+            {
+                e.Graphics.FillRectangle(fondo, etiqueta);
+            }
+
+            TextRenderer.DrawText(e.Graphics, texto, fuenteCodigo, etiqueta, Color.DarkGreen,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
 
         /// <summary>
@@ -8164,9 +8797,10 @@ namespace DigLab
             set
             {
                 reemplazar = value;
+                // 1.4.3: tambien lo de la misma persona docente o el mismo grupo en otro laboratorio.
                 lblNotaCruces.Text = value
-                    ? "Si se cruza con otra clase de este laboratorio, te pregunta si la reemplaza: lo que se le quite queda en «Falta asignar». "
-                      + "No se guarda si se cruza con la misma persona docente o el mismo grupo en otro laboratorio."
+                    ? "Si se cruza con otra clase de este laboratorio, o con la misma persona docente o el mismo grupo en otro, te pregunta "
+                      + "si la reemplaza: lo que se le quite queda en «Falta asignar»."
                     : NotaCruces;
             }
         }
@@ -8183,6 +8817,17 @@ namespace DigLab
             {
                 selector.Seleccionar(clase);
             }
+        }
+
+        /// <summary>
+        /// Arrastrada en la cuadricula (1.4.3): el dia y las horas nuevos ya puestos. Se guardan con
+        /// «Guardar», como siempre (con su fecha, sus avisos y lo que reemplace).
+        /// </summary>
+        public void ProponerHoras(int dia, TimeSpan inicio, TimeSpan fin)
+        {
+            EstiloHorarios.Rellenar(cboDia, TextosDelHorario.DiasParaElegir(existente != null ? existente.DiaSemana : dia), dia);
+            cboInicio.Text = HorariosDatos.Hora(inicio);
+            cboFin.Text = HorariosDatos.Hora(fin);
         }
 
         /// <param name="hoyConFecha">Solo para una nueva: hoy segun el servidor si los cambios de horario aplican desde una fecha; si no, null.</param>
@@ -8728,9 +9373,23 @@ namespace DigLab
             }
             catch (InvalidOperationException ex) when (EstiloHorarios.EsAvisoDeDigLab(ex))
             {
-                if (TextosDelHorario.EsDelMismoLaboratorio(ex.Message))
+                // 1.4.3: lo de la misma clase, persona docente o grupo en otro laboratorio
+                // tambien se puede cancelar ese dia (con aviso), en lugar de solo decirlo.
+                List<string> enOtros;
+                try
                 {
-                    QuitarLaOtraYPonerEsta(ex.Message, clase, inicio, fin);
+                    enOtros = datos.CrucesEnOtrosLaboratorios(laboratorio.Id, fecha, inicio, fin, clase.Id);
+                }
+                catch (Exception otro)
+                {
+                    Log.Error("DialogoExtra.Guardar (otros laboratorios)", otro);
+                    enOtros = new List<string>();
+                }
+
+                bool aqui = TextosDelHorario.EsDelMismoLaboratorio(ex.Message);
+                if (aqui || enOtros.Count > 0)
+                {
+                    QuitarLaOtraYPonerEsta(aqui ? ex.Message : null, enOtros, clase, inicio, fin);
                     return;
                 }
 
@@ -8743,21 +9402,27 @@ namespace DigLab
         }
 
         /// <summary>
-        /// A esa hora el laboratorio ya tiene otra clase: si se quiere, se le quita
-        /// solo lo que se cruza, solo ese dia, y entra esta (HorariosDatos.AplicarExcepcion,
-        /// todo o nada: si la clase elegida choca en otro laboratorio, no cambia nada).
+        /// A esa hora el laboratorio ya tiene otra clase (cruceAqui), o la clase elegida, su
+        /// persona docente o su grupo la tiene en otro laboratorio (enOtros, 1.4.3): si se
+        /// quiere, se le quita solo lo que se cruza, solo ese dia, y entra esta
+        /// (HorariosDatos.AplicarExcepcion, todo o nada).
         /// </summary>
-        private void QuitarLaOtraYPonerEsta(string cruce, ClaseInfo clase, TimeSpan inicio, TimeSpan fin)
+        private void QuitarLaOtraYPonerEsta(string cruceAqui, List<string> enOtros, ClaseInfo clase, TimeSpan inicio, TimeSpan fin)
         {
-            if (!DialogoConfirmacion.Preguntar(this, "Poner otra clase solo ese día", "¿Quitar lo que hay a esa hora, solo ese día, y poner esta clase?",
-                cruce + " A lo que se cruza se le quita solo lo que se cruza; las demás semanas no cambian.", "Poner esta clase", false))
+            if (cruceAqui != null && !DialogoConfirmacion.Preguntar(this, "Poner otra clase solo ese día", "¿Quitar lo que hay a esa hora, solo ese día, y poner esta clase?",
+                cruceAqui + " A lo que se cruza se le quita solo lo que se cruza; las demás semanas no cambian.", "Poner esta clase", false))
+            {
+                return;
+            }
+
+            if (enOtros.Count > 0 && !ConfirmarCancelarEnOtros.Preguntar(this, enOtros))
             {
                 return;
             }
 
             try
             {
-                datos.AplicarExcepcion(laboratorio.Id, fecha, inicio, fin, clase.Id, txtMotivo.Text.Trim(), creadaPor);
+                datos.AplicarExcepcion(laboratorio.Id, fecha, inicio, fin, clase.Id, txtMotivo.Text.Trim(), creadaPor, enOtros.Count > 0);
                 DialogResult = DialogResult.OK;
                 Close();
             }

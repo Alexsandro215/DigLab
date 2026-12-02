@@ -65,7 +65,16 @@ namespace DigLab
     {
         public int? Id;
         public string Nombre;
+        /// <summary>
+        /// Los que se ven en el panel: solo los habilitados (pedido del 2026-11-30, DigLab 1.4.2: que los
+        /// deshabilitados no aparezcan). Las cifras y la lista salen de aqui.
+        /// </summary>
         public List<LaboratorioDeGrupo> Laboratorios = new List<LaboratorioDeGrupo>();
+        /// <summary>
+        /// Todos los del grupo, tambien los deshabilitados: los que maneja el master al «Entrar al grupo»
+        /// (en Laboratorios los puede volver a habilitar).
+        /// </summary>
+        public List<LaboratorioDeGrupo> Todos = new List<LaboratorioDeGrupo>();
         public List<string> Administradores = new List<string>();
         public List<string> Responsables = new List<string>();
         /// <summary>Clases que se estan dando ahora en sus laboratorios.</summary>
@@ -409,8 +418,10 @@ namespace DigLab
                     claseDeAhora, siguiente, alertasPorLaboratorio, equipos, indicadores));
             }
 
+            // La columna «Sin grupo» solo si alguno de esos esta habilitado: los deshabilitados no se
+            // ven en el panel (1.4.2). Siguen en Grupos, donde se pueden pasar a un grupo.
             List<LaboratorioDeGrupo> sueltos = mapa.Laboratorios.Where(l => !l.Grupo.HasValue).ToList();
-            if (sueltos.Count > 0)
+            if (sueltos.Any(l => l.Activo))
             {
                 resumenes.Add(Resumen(null, "Sin grupo", sueltos, mapa, claseDeAhora, siguiente, alertasPorLaboratorio, equipos, indicadores));
             }
@@ -423,7 +434,7 @@ namespace DigLab
             Dictionary<int, ResumenDeEquipos> equipos,
             Dictionary<int, IndicadoresDeLaboratorio> indicadores)
         {
-            ResumenDeGrupo resumen = new ResumenDeGrupo { Id = id, Nombre = nombre, Laboratorios = laboratorios };
+            ResumenDeGrupo resumen = new ResumenDeGrupo { Id = id, Nombre = nombre, Todos = laboratorios, Laboratorios = laboratorios.Where(l => l.Activo).ToList() };
             if (id.HasValue)
             {
                 List<CuentaDeGrupo> suyas = mapa.Cuentas.Where(c => c.Activo && c.Grupo == id.Value).ToList();
@@ -439,7 +450,7 @@ namespace DigLab
                 resumen.Bitacoras = 0;
             }
 
-            foreach (LaboratorioDeGrupo laboratorio in laboratorios)
+            foreach (LaboratorioDeGrupo laboratorio in resumen.Laboratorios)
             {
                 SesionAgenda clase;
                 if (claseDeAhora.TryGetValue(laboratorio.Id, out clase))

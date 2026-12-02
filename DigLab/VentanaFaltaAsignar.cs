@@ -214,16 +214,28 @@ namespace DigLab
         /// <summary>El texto de la confirmacion (tambien lo usan las pruebas de pantalla).</summary>
         public static string Texto(IList<FranjaReemplazada> quitadas, DateTime? desdeConFecha)
         {
+            // La misma clase que se pasa de laboratorio no queda en "Falta asignar": se da aqui.
+            int porAsignar = quitadas.Count(q => !q.MismaClase);
             string texto;
             if (quitadas.Count == 1)
             {
-                texto = "Esto quita a " + quitadas[0].Describir() + ". Quedará en «Falta asignar» para ponerla en otro horario.";
+                texto = "Esto quita a " + quitadas[0].Describir() + "."
+                    + (porAsignar == 1 ? " Quedará en «Falta asignar» para ponerla en otro horario." : "");
             }
             else
             {
                 texto = "Esto quita a:" + Environment.NewLine
-                    + string.Join(Environment.NewLine, quitadas.Select(q => "   • " + q.Describir())) + Environment.NewLine
-                    + "Quedarán en «Falta asignar» para ponerlas en otro horario.";
+                    + string.Join(Environment.NewLine, quitadas.Select(q => "   • " + q.Describir()))
+                    + (porAsignar == 0 ? ""
+                        : Environment.NewLine + (porAsignar == quitadas.Count ? "Quedarán" : "Las de otras clases quedarán")
+                          + " en «Falta asignar» para ponerlas en otro horario.");
+            }
+
+            // Pedido del 2026-12-01 (1.4.3): antes, lo de otro laboratorio no dejaba ponerla.
+            if (quitadas.Any(q => q.OtroLaboratorio && !q.MismaClase))
+            {
+                texto += Environment.NewLine + Environment.NewLine + "Lo de otro laboratorio se quita porque una persona docente o un grupo "
+                    + "no puede estar en dos laboratorios a la vez.";
             }
 
             if (desdeConFecha.HasValue)
@@ -246,6 +258,29 @@ namespace DigLab
         {
             using (DialogoTextoYBotones dialogo = new DialogoTextoYBotones("Reemplazar una clase", Texto(quitadas, desdeConFecha), "Reemplazar",
                 quitadas.Any(q => q.CambiaElPasado)))
+            {
+                return dialogo.ShowDialog(dueno) == DialogResult.OK;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Antes de un cambio de un dia (1.4.3): lo que se cancela ese dia en otros laboratorios
+    /// porque la clase que entra, su persona docente o su grupo, tiene clase alla a esa hora.
+    /// Con «Cancelar» no se hace nada.
+    /// </summary>
+    internal static class ConfirmarCancelarEnOtros
+    {
+        public static string Texto(IList<string> cruces)
+        {
+            return "La misma clase, su persona docente o su grupo tienen clase a esa hora en otro laboratorio. "
+                + "Para ponerla aquí, se cancela allá ese día (solo lo que se cruza; lo demás se queda como sesión extra):"
+                + Environment.NewLine + string.Join(Environment.NewLine, cruces.Select(c => "   • " + c));
+        }
+
+        public static bool Preguntar(IWin32Window dueno, IList<string> cruces)
+        {
+            using (DialogoTextoYBotones dialogo = new DialogoTextoYBotones("Cancelar en otro laboratorio", Texto(cruces), "Cancelar allá y poner aquí", false))
             {
                 return dialogo.ShowDialog(dueno) == DialogResult.OK;
             }

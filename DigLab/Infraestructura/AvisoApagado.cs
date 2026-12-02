@@ -17,9 +17,10 @@ namespace DigLab.Infraestructura
     {
         private static readonly TimeSpan TiempoParaEnviar = TimeSpan.FromSeconds(10);
 
-        /// <summary>True si se puede seguir apagando.</summary>
-        public static bool PuedeApagar(IWin32Window dueno)
+        /// <summary>True si se puede seguir apagando (o reiniciando: "Reiniciar el equipo", 1.4.2).</summary>
+        public static bool PuedeApagar(IWin32Window dueno, bool reiniciar = false)
         {
+            string titulo = reiniciar ? "Reiniciar el equipo" : "Apagar el equipo";
             int pendientes = ColaBitacoras.Pendientes();
             if (pendientes > 0)
             {
@@ -33,7 +34,7 @@ namespace DigLab.Infraestructura
             int apartadas = ColaBitacoras.Rechazadas();
             if (pendientes > 0)
             {
-                Log.Info("Antes de apagar habia " + pendientes + " bitacoras por enviar; quedan " + quedan + (apartadas > 0 ? " y hay " + apartadas + " apartadas" : "") + ".");
+                Log.Info("Antes de " + (reiniciar ? "reiniciar" : "apagar") + " habia " + pendientes + " bitacoras por enviar; quedan " + quedan + (apartadas > 0 ? " y hay " + apartadas + " apartadas" : "") + ".");
             }
 
             // Lo apartado (el servidor lo rechazo) solo importa si se va a perder.
@@ -44,11 +45,11 @@ namespace DigLab.Infraestructura
 
             if (CarpetaDatos.Persistente)
             {
-                Log.Aviso("Se apaga con " + quedan + " bitacoras sin enviar; estan en la carpeta de datos y se enviaran al volver a encender.");
+                Log.Aviso("Se " + (reiniciar ? "reinicia" : "apaga") + " con " + quedan + " bitacoras sin enviar; estan en la carpeta de datos y se enviaran al volver a encender.");
                 MessageBox.Show(dueno,
                     "No hay conexión con el servidor: " + Quedan(quedan) + " por enviar." + Environment.NewLine + Environment.NewLine
-                    + "Están a salvo en este equipo y se enviarán solas al volver a encenderlo.",
-                    "Apagar el equipo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    + "Están a salvo en este equipo y se enviarán solas " + (reiniciar ? "cuando vuelva a arrancar." : "al volver a encenderlo."),
+                    titulo, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return true;
             }
 
@@ -61,11 +62,11 @@ namespace DigLab.Infraestructura
                 : "Lo seguro es dejarlo encendido y avisar a la persona responsable del laboratorio.";
             bool apagar = MessageBox.Show(dueno,
                 problema + Environment.NewLine + Environment.NewLine
-                + "Si este equipo tiene Deep Freeze, al apagarlo se perderán. " + remedio + Environment.NewLine + Environment.NewLine
-                + "¿Apagar de todos modos?",
-                "Apagar el equipo", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-            Log.Aviso("Apagar con " + quedan + " bitacoras sin enviar y " + apartadas + " apartadas, sin carpeta de datos persistente: "
-                + (apagar ? "se apaga igual." : "no se apaga."));
+                + "Si este equipo tiene Deep Freeze, al " + (reiniciar ? "reiniciarlo" : "apagarlo") + " se perderán. " + remedio + Environment.NewLine + Environment.NewLine
+                + (reiniciar ? "¿Reiniciar de todos modos?" : "¿Apagar de todos modos?"),
+                titulo, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            Log.Aviso((reiniciar ? "Reiniciar" : "Apagar") + " con " + quedan + " bitacoras sin enviar y " + apartadas + " apartadas, sin carpeta de datos persistente: "
+                + (apagar ? "se hace igual." : "no se hace."));
             return apagar;
         }
 

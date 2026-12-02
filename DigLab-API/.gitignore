@@ -1,0 +1,12 @@
+# DigLab API (proyecto aparte: este archivo viaja con la carpeta)
+bin/
+obj/
+.vs/
+*.user
+paquetes/
+
+# La cadena de la base con su contraseña: solo vive en el servidor.
+connections.config
+
+# Lo que la API escribe al correr: el registro y los instaladores armados.
+App_Data/

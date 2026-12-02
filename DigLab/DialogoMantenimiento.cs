@@ -27,7 +27,8 @@ namespace DigLab
     /// </summary>
     internal sealed class DialogoMantenimiento : Form
     {
-        private const int Ancho = 1100;
+        // 1160 (antes 1100): caben "Suspender sus equipos..." y "Suspender todos..." (1.4.3).
+        private const int Ancho = 1160;
         private const int AnchoRotulo = 190;
         private static readonly Color Gris = Color.FromArgb(90, 90, 90);
         private static readonly Color Verde = Color.FromArgb(0, 110, 60);
@@ -49,6 +50,8 @@ namespace DigLab
         private readonly Label lblError;
         private readonly Button btnActualizarYa;
         private readonly Button btnApagar;
+        private readonly Button btnReiniciar;
+        private readonly Button btnSuspender;
         private readonly Timer releer;
         // El latido del punto de las conectadas: unas 20 veces por segundo, solo esa columna.
         private readonly Timer latido;
@@ -82,7 +85,7 @@ namespace DigLab
         private DialogoMantenimiento(List<LaboratorioInfo> laboratorios, int idElegido)
         {
             this.laboratorios = laboratorios;
-            EstiloHorarios.PrepararDialogo(this, "Mantenimiento", new Size(Ancho, 652));
+            EstiloHorarios.PrepararDialogo(this, "Mantenimiento", new Size(Ancho, 708));
             Controls.Add(EstiloAdmin.TituloDialogo("Mantenimiento", 300));
 
             // El laboratorio, entre flechas, como en Horarios: ◀ el anterior, ▶ el siguiente,
@@ -202,15 +205,17 @@ namespace DigLab
             lblError = EstiloAdmin.LineaError(new Point(24, 496), Ancho - 48, 36);
             Controls.Add(lblError);
 
-            // Abajo, en dos renglones: lo de este laboratorio y lo de todos.
+            // Abajo, en dos renglones: lo de este laboratorio y lo de todos; y, en el ultimo,
+            // "Actualizar lista" y "Cerrar" (1.4.3: para que quepan los de suspender).
             int yEste = 540;
             int yTodos = 596;
-            Button btnLeer = EstiloHorarios.CrearBoton("Actualizar lista", new Point(Ancho - 24 - 160, yEste), new Size(160, 40));
-            btnLeer.Click += (s, e) => Leer();
-            ayuda.SetToolTip(btnLeer, "Volver a leer ahora lo que dejaron las computadoras (F5).");
-            Button btnCerrar = EstiloHorarios.CrearBoton("Cerrar", new Point(Ancho - 24 - 120, yTodos), new Size(120, 40));
+            int yBotones = 652;
+            Button btnCerrar = EstiloHorarios.CrearBoton("Cerrar", new Point(Ancho - 24 - 100, yBotones), new Size(100, 40));
             btnCerrar.DialogResult = DialogResult.Cancel;
             CancelButton = btnCerrar;
+            Button btnLeer = EstiloHorarios.CrearBoton("Actualizar lista", new Point(btnCerrar.Left - 10 - 160, yBotones), new Size(160, 40));
+            btnLeer.Click += (s, e) => Leer();
+            ayuda.SetToolTip(btnLeer, "Volver a leer ahora lo que dejaron las computadoras (F5).");
             Controls.AddRange(new Control[] { btnLeer, btnCerrar });
             if (!soloConsulta)
             {
@@ -219,9 +224,17 @@ namespace DigLab
                 btnActualizarYa.Click += (s, e) => ActualizarYa();
                 ayuda.SetToolTip(btnActualizarYa, "Que las computadoras libres de este laboratorio instalen ya la versión publicada, sin esperar sus 10 minutos.");
                 btnApagar = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Apagar sus equipos...", new Point(btnActualizarYa.Right + 10, yEste), new Size(210, 40)));
-                btnApagar.Click += (s, e) => Apagar();
+                btnApagar.Click += (s, e) => MandarOrden(OrdenDeEquipos.Apagar);
                 ayuda.SetToolTip(btnApagar, "Apagar las computadoras encendidas de este laboratorio; a quien esté usando una, Windows le avisa 2 minutos antes.");
-                Controls.AddRange(new Control[] { btnActualizarYa, btnApagar });
+                // Pedido del 2026-11-30 (DigLab 1.4.2): reiniciar, como apagar.
+                btnReiniciar = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Reiniciar sus equipos...", new Point(btnApagar.Right + 10, yEste), new Size(220, 40)));
+                btnReiniciar.Click += (s, e) => MandarOrden(OrdenDeEquipos.Reiniciar);
+                ayuda.SetToolTip(btnReiniciar, "Reiniciar las computadoras encendidas de este laboratorio; a quien esté usando una, Windows le avisa 2 minutos antes.");
+                // Pedido del 2026-12-01 (DigLab 1.4.3): suspender; a quien la usa no se le corta.
+                btnSuspender = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Suspender sus equipos...", new Point(btnReiniciar.Right + 10, yEste), new Size(230, 40)));
+                btnSuspender.Click += (s, e) => MandarOrden(OrdenDeEquipos.Suspender);
+                ayuda.SetToolTip(btnSuspender, "Suspender las computadoras de este laboratorio: las libres en el próximo minuto, las que estén en uso al terminar su clase.");
+                Controls.AddRange(new Control[] { btnActualizarYa, btnApagar, btnReiniciar, btnSuspender });
             }
 
             // Lo de toda la escuela, solo para la administracion general (db/31): un
@@ -229,16 +242,22 @@ namespace DigLab
             if (!soloConsulta && AlcanceDeSesion.EsMaster)
             {
                 Controls.Add(Rotulo("Todos los laboratorios", yTodos));
-                Button btnVersion = EstiloHorarios.CrearBoton("Versión de DigLab...", new Point(24 + AnchoRotulo, yTodos), new Size(200, 40));
+                Button btnVersion = EstiloHorarios.CrearBoton("Versión de DigLab...", new Point(24 + AnchoRotulo, yTodos), new Size(180, 40));
                 btnVersion.Click += (s, e) => { DialogoVersionesDigLab.Mostrar(this); Leer(); };
                 ayuda.SetToolTip(btnVersion, "Publicar una versión nueva para que todas las computadoras se actualicen solas.");
-                Button btnMemorias = EstiloHorarios.CrearBoton("Memorias de emergencia...", new Point(btnVersion.Right + 10, yTodos), new Size(240, 40));
+                Button btnMemorias = EstiloHorarios.CrearBoton("Memorias de emergencia...", new Point(btnVersion.Right + 10, yTodos), new Size(220, 40));
                 btnMemorias.Click += (s, e) => DialogoMemoriasEmergencia.Mostrar(this);
                 ayuda.SetToolTip(btnMemorias, "Las memorias USB que abren cualquier computadora sin bitácora, con «Acceso de emergencia».");
-                Button btnApagarTodos = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Apagar todos...", new Point(btnMemorias.Right + 10, yTodos), new Size(160, 40)));
+                Button btnApagarTodos = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Apagar todos...", new Point(btnMemorias.Right + 10, yTodos), new Size(150, 40)));
                 btnApagarTodos.Click += (s, e) => { DialogoApagarEquipos.Mostrar(this, 0); Leer(); };
                 ayuda.SetToolTip(btnApagarTodos, "Apagar las computadoras encendidas de todos los laboratorios (o de uno que elijas).");
-                Controls.AddRange(new Control[] { btnVersion, btnMemorias, btnApagarTodos });
+                Button btnReiniciarTodos = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Reiniciar todos...", new Point(btnApagarTodos.Right + 10, yTodos), new Size(160, 40)));
+                btnReiniciarTodos.Click += (s, e) => { DialogoApagarEquipos.Mostrar(this, 0, OrdenDeEquipos.Reiniciar); Leer(); };
+                ayuda.SetToolTip(btnReiniciarTodos, "Reiniciar las computadoras encendidas de todos los laboratorios (o de uno que elijas).");
+                Button btnSuspenderTodos = EstiloAdmin.Peligroso(EstiloHorarios.CrearBoton("Suspender todos...", new Point(btnReiniciarTodos.Right + 10, yTodos), new Size(170, 40)));
+                btnSuspenderTodos.Click += (s, e) => { DialogoApagarEquipos.Mostrar(this, 0, OrdenDeEquipos.Suspender); Leer(); };
+                ayuda.SetToolTip(btnSuspenderTodos, "Suspender las computadoras de todos los laboratorios (o de uno que elijas): las libres ya, las que estén en uso al terminar su clase.");
+                Controls.AddRange(new Control[] { btnVersion, btnMemorias, btnApagarTodos, btnReiniciarTodos, btnSuspenderTodos });
             }
 
             ClientSize = new Size(Ancho, ClientSize.Height + EstiloAdmin.AireBajoBotones);
@@ -424,10 +443,11 @@ namespace DigLab
                 int fila = grid.Rows.Add(equipo.Nombre, Visto(equipo),
                     ActualizacionesDatos.Mostrar(equipo.Numero), equipo.Encendido ? EquiposDatos.TextoEstado(equipo) : "—",
                     string.IsNullOrWhiteSpace(equipo.Actualizacion) ? "—" : equipo.Actualizacion, Orden(equipo),
-                    equipo.Encendido ? "Encendido" : "Apagado");
+                    TextoEncendido(equipo));
                 grid.Rows[fila].Tag = equipo;
                 grid.Rows[fila].Cells["estado"].ToolTipText = equipo.Encendido
                     ? "Conectada: dejó su estado " + Visto(equipo) + "."
+                    : equipo.Estado == EquiposDatos.Suspendido ? "Suspendida (se despierta con el botón de encendido): se suspendió " + Visto(equipo) + "."
                     : "Apagada o sin red: su último estado fue " + Visto(equipo) + ".";
                 grid.Rows[fila].Cells["equipo"].ToolTipText = "Nombre de Windows: " + equipo.NombreWindows
                     + (equipo.EncendidoDesde.HasValue ? Environment.NewLine + "Encendido desde el " + equipo.EncendidoDesde.Value.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture) : "");
@@ -472,6 +492,12 @@ namespace DigLab
                 : equipo.VistoEn.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);
         }
 
+        /// <summary>La columna Estado: "Encendido", o sin noticias suyas, "Suspendido" (lo ultimo que dijo, 1.4.3) o "Apagado".</summary>
+        private static string TextoEncendido(EquipoEstado equipo)
+        {
+            return equipo.Encendido ? "Encendido" : equipo.Estado == EquiposDatos.Suspendido ? "Suspendido" : "Apagado";
+        }
+
         private static string Orden(EquipoEstado equipo)
         {
             if (!equipo.OrdenCumplida.HasValue)
@@ -480,6 +506,8 @@ namespace DigLab
             }
 
             string que = equipo.OrdenTipo == OrdenesEquiposDatos.OrdenApagar ? "Apagar"
+                : equipo.OrdenTipo == OrdenesEquiposDatos.OrdenReiniciar ? "Reiniciar"
+                : equipo.OrdenTipo == OrdenesEquiposDatos.OrdenSuspender ? "Suspender"
                 : equipo.OrdenTipo == ActualizacionesDatos.OrdenActualizar ? "Actualizar ya" : "Orden " + equipo.OrdenCumplida.Value;
             return que + (equipo.OrdenCumplidaEn.HasValue ? ", a las " + equipo.OrdenCumplidaEn.Value.ToString("HH:mm", CultureInfo.InvariantCulture)
                 + (equipo.OrdenCumplidaEn.Value.Date != DateTime.Today ? " del " + equipo.OrdenCumplidaEn.Value.ToString("dd/MM", CultureInfo.InvariantCulture) : "") : "");
@@ -568,7 +596,7 @@ namespace DigLab
 
             int x = (int)(cx + Radio + 10);
             Rectangle texto = new Rectangle(x, e.CellBounds.Top, Math.Max(0, e.CellBounds.Right - x - 4), e.CellBounds.Height);
-            TextRenderer.DrawText(g, equipo.Encendido ? "Encendido" : "Apagado", equipo.Encendido ? negrita : grid.Font, texto,
+            TextRenderer.DrawText(g, TextoEncendido(equipo), equipo.Encendido ? negrita : grid.Font, texto,
                 equipo.Encendido ? Verde : Color.FromArgb(140, 140, 140),
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             e.Handled = true;
@@ -688,12 +716,13 @@ namespace DigLab
             Leer();
         }
 
-        private void Apagar()
+        /// <summary>"Apagar/Reiniciar/Suspender sus equipos...": la orden para este laboratorio, con la contrasena.</summary>
+        private void MandarOrden(OrdenDeEquipos orden)
         {
-            const string Accion = "Mandar apagar los equipos de un laboratorio";
-            if (Permisos.Bloquear(this, Accion)) return;
-            if (!DialogoContrasenaAdmin.Confirmar(this, "¿Apagar las computadoras de «" + nombreLaboratorio + "»?",
-                "Se apagan las que estén encendidas; a quien esté usando una, Windows le avisa 2 minutos antes.", "Apagar", Accion))
+            string accion = DialogoApagarEquipos.Accion(orden);
+            if (Permisos.Bloquear(this, accion)) return;
+            if (!DialogoContrasenaAdmin.Confirmar(this, "¿" + DialogoApagarEquipos.Boton(orden) + " las computadoras de «" + nombreLaboratorio + "»?",
+                DialogoApagarEquipos.QueHace(orden), DialogoApagarEquipos.Boton(orden), accion))
             {
                 return;
             }
@@ -701,11 +730,11 @@ namespace DigLab
             Cursor = Cursors.WaitCursor;
             try
             {
-                OrdenesEquiposDatos.MandarApagar(idLaboratorio, nombreLaboratorio);
+                OrdenesEquiposDatos.Mandar(orden, idLaboratorio, nombreLaboratorio);
             }
             catch (Exception ex)
             {
-                Fallo(Accion, ex);
+                Fallo(accion, ex);
                 return;
             }
             finally

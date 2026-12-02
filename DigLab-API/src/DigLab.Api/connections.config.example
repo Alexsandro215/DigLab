@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copia este archivo como connections.config (junto a Web.config).
+  - En el servidor: escribe la contraseña real en lugar de ESCRIBE_AQUI_LA_CONTRASENA. Ese archivo solo
+    vive en el servidor: no lo subas a ningún repositorio ni lo mandes por correo.
+  - En una computadora de desarrollo: déjalo tal cual. herramientas\probar_local.ps1 pide la contraseña
+    en la ventana y se la pasa a la API en la variable DIGLAB_API_BD_CONTRASENA, sin escribirla.
+  <clear /> evita heredar las cadenas de la aplicación de arriba (el SIIA).
+-->
+<connectionStrings>
+  <clear />
+  <add name="DigLab"
+       connectionString="server=sql.teschi.edu.mx;port=3306;database=teschi_otru;user id=teschi_otru;password=ESCRIBE_AQUI_LA_CONTRASENA"
+       providerName="MySql.Data.MySqlClient" />
+</connectionStrings>

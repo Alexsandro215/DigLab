@@ -3078,8 +3078,15 @@ namespace DigLab.conexion
         /// InvalidOperationException si la extra choca con algo, si sus horas ya
         /// pasaron o si hay que tocar algo con bitacoras. Cancelar sin extra si se
         /// puede hacia atras: es como se justifica una clase que no se dio.
+        ///
+        /// Con cancelarEnOtros y una sesion extra (pedido del 2026-12-01, 1.4.3: "que lo
+        /// haga directo, advirtiendo que se cancelara"), lo de la misma clase, la misma
+        /// persona docente o el mismo grupo que se cruza ese dia en OTROS laboratorios
+        /// recibe el mismo trato en el suyo (se cancela ese dia, y lo que sobra queda como
+        /// extra) en lugar de no dejar ponerla. Lo avisa antes CrucesEnOtrosLaboratorios.
         /// </summary>
-        public ResultadoExcepcion AplicarExcepcion(int idLaboratorio, DateTime fecha, TimeSpan inicio, TimeSpan fin, int? idClaseExtra, string motivo, int creadaPor)
+        public ResultadoExcepcion AplicarExcepcion(int idLaboratorio, DateTime fecha, TimeSpan inicio, TimeSpan fin, int? idClaseExtra, string motivo, int creadaPor,
+            bool cancelarEnOtros = false)
         {
             Permisos.Exigir("Aplicar una excepcion al horario");
             if (fin <= inicio)
@@ -3103,9 +3110,24 @@ namespace DigLab.conexion
                 }
             }
 
-            ResultadoExcepcion resultado = new ResultadoExcepcion();
             using (MySqlConnection conexion = mconexion.GetConexion())
             using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            {
+                ResultadoExcepcion resultado = AplicarExcepcionEn(conexion, transaccion, idLaboratorio, fecha, inicio, fin, claseExtra, motivo, creadaPor, cancelarEnOtros);
+                transaccion.Commit();
+                return resultado;
+            }
+        }
+
+        /// <summary>
+        /// AplicarExcepcion en una transaccion ya abierta, sin confirmarla (tambien MoverUnDia,
+        /// 1.4.3). sinFranja: una franja que no se toca ni se menciona (la que se mueve, que
+        /// MoverUnDia ya cancelo ese dia).
+        /// </summary>
+        private ResultadoExcepcion AplicarExcepcionEn(MySqlConnection conexion, MySqlTransaction transaccion, int idLaboratorio, DateTime fecha,
+            TimeSpan inicio, TimeSpan fin, ClaseInfo claseExtra, string motivo, int creadaPor, bool cancelarEnOtros, int sinFranja = 0)
+        {
+            ResultadoExcepcion resultado = new ResultadoExcepcion();
             {
                 if (claseExtra != null)
                 {
@@ -3113,25 +3135,29 @@ namespace DigLab.conexion
                 }
 
                 // Lo que se cruza: franjas que se dan ese dia (VigenciaFranjas.SeDa)...
+                // En este laboratorio, todas; con cancelarEnOtros, tambien las de la misma
+                // clase, persona docente o grupo de la extra en otros laboratorios (1.4.3).
                 bool conVigencia = Esquema.VigenciaDeFranjas(conexion, transaccion);
+                bool enOtros = cancelarEnOtros && claseExtra != null;
                 List<TramoDeClase> franjas;
                 using (MySqlCommand comando = new MySqlCommand(@"
                     SELECT h.idhorarios AS id, h.clases_idclases AS clase_id, h.hora_inicio AS inicio, h.hora_fin AS fin, NULL AS motivo, NULL AS creada_en,
                            c.codigo, m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor,
                            (SELECT COUNT(*) FROM horario_excepciones y
                              WHERE y.tipo = 'cancelada' AND y.horarios_idhorarios = h.idhorarios AND y.fecha = @Fecha) AS marca,
-                           0 AS dadas
+                           0 AS dadas, h.laboratorios_idlaboratorios AS lab_id, l.nombre_laboratorio AS laboratorio
                     FROM horarios h
-                    INNER JOIN clases c   ON c.idclases = h.clases_idclases
-                    INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
-                    INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
-                    INNER JOIN materias m ON m.id_materia = c.materias_id_materia
-                    WHERE h.laboratorios_idlaboratorios = @Lab AND h.dia_semana = WEEKDAY(@Fecha) + 1
+                    INNER JOIN clases c       ON c.idclases = h.clases_idclases
+                    INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
+                    INNER JOIN grupos g       ON g.idgrupos = c.grupos_idgrupos
+                    INNER JOIN materias m     ON m.id_materia = c.materias_id_materia
+                    INNER JOIN laboratorios l ON l.idlaboratorios = h.laboratorios_idlaboratorios
+                    WHERE " + DondeCruza("h", enOtros) + @" AND h.dia_semana = WEEKDAY(@Fecha) + 1
                       AND " + VigenciaFranjas.SeDa(conVigencia, "@Fecha") + @"
                       AND h.hora_inicio < @Fin AND h.hora_fin > @Inicio
-                    ORDER BY h.hora_inicio", conexion, transaccion))
+                    ORDER BY (h.laboratorios_idlaboratorios = @Lab) DESC, h.hora_inicio", conexion, transaccion))
                 {
-                    AgregarParametrosTramo(comando, idLaboratorio, fecha, inicio, fin);
+                    AgregarParametrosTramo(comando, idLaboratorio, fecha, inicio, fin, enOtros ? claseExtra : null);
                     franjas = LeerTramosDeClase(comando);
                 }
 
@@ -3144,17 +3170,18 @@ namespace DigLab.conexion
                            c.codigo, m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor,
                            (SELECT COUNT(*) FROM codigos_accesos ca INNER JOIN registros_bitacoras rb ON rb.fk_codigo_accesos = ca.idcodigos_accesos
                              WHERE ca.horario_excepciones_id = x.idhorario_excepciones) AS marca,
-                           " + DadasDeLaExtra(conDadas, "x") + @"
+                           " + DadasDeLaExtra(conDadas, "x") + @", x.laboratorios_idlaboratorios AS lab_id, l.nombre_laboratorio AS laboratorio
                     FROM horario_excepciones x
-                    INNER JOIN clases c   ON c.idclases = x.clases_idclases
-                    INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
-                    INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
-                    INNER JOIN materias m ON m.id_materia = c.materias_id_materia
-                    WHERE x.tipo = 'extra' AND x.laboratorios_idlaboratorios = @Lab AND x.fecha = @Fecha
+                    INNER JOIN clases c       ON c.idclases = x.clases_idclases
+                    INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
+                    INNER JOIN grupos g       ON g.idgrupos = c.grupos_idgrupos
+                    INNER JOIN materias m     ON m.id_materia = c.materias_id_materia
+                    INNER JOIN laboratorios l ON l.idlaboratorios = x.laboratorios_idlaboratorios
+                    WHERE x.tipo = 'extra' AND " + DondeCruza("x", enOtros) + @" AND x.fecha = @Fecha
                       AND x.hora_inicio < @Fin AND x.hora_fin > @Inicio
-                    ORDER BY x.hora_inicio", conexion, transaccion))
+                    ORDER BY (x.laboratorios_idlaboratorios = @Lab) DESC, x.hora_inicio", conexion, transaccion))
                 {
-                    AgregarParametrosTramo(comando, idLaboratorio, fecha, inicio, fin);
+                    AgregarParametrosTramo(comando, idLaboratorio, fecha, inicio, fin, enOtros ? claseExtra : null);
                     extras = LeerTramosDeClase(comando);
                 }
 
@@ -3166,13 +3193,20 @@ namespace DigLab.conexion
                 }
 
                 // Historial (db/21): un renglon por clase tocada; lo que le queda a una
-                // recortada va en el suyo (los restos no tienen renglon propio).
-                string laboratorio = HistorialCambios.Activo(conexion, transaccion) ? NombreDeLaboratorio(conexion, transaccion, idLaboratorio) : null;
+                // recortada va en el suyo (los restos no tienen renglon propio). Cada una,
+                // en su laboratorio (con cancelarEnOtros, puede ser otro).
+                bool conHistorial = HistorialCambios.Activo(conexion, transaccion);
                 foreach (TramoDeClase franja in franjas)
                 {
+                    if (franja.Id == sinFranja)
+                    {
+                        continue;
+                    }
+
+                    string donde = franja.LaboratorioId == idLaboratorio ? "" : "En " + franja.Laboratorio + ", ";
                     if (franja.Marca > 0)
                     {
-                        resultado.Lineas.Add(franja.Describir() + ": ya estaba cancelada ese día; se deja así.");
+                        resultado.Lineas.Add(donde + franja.Describir() + ": ya estaba cancelada ese día; se deja así.");
                         continue;
                     }
 
@@ -3180,35 +3214,36 @@ namespace DigLab.conexion
                     List<TramoHorario> restos = Restos(franja.Inicio, franja.Fin, inicio, fin);
                     foreach (TramoHorario resto in restos)
                     {
-                        InsertarExtra(conexion, transaccion, franja.ClaseId, idLaboratorio, fecha, resto.Inicio, resto.Fin, MotivoDeResto(motivo), creadaPor);
+                        InsertarExtra(conexion, transaccion, franja.ClaseId, franja.LaboratorioId, fecha, resto.Inicio, resto.Fin, MotivoDeResto(motivo), creadaPor);
                     }
 
-                    if (laboratorio != null)
+                    if (conHistorial)
                     {
                         AnotarTramo(conexion, transaccion, TipoDeCambio.Cancelacion, restos.Count == 0 ? AccionDeCambio.Alta : AccionDeCambio.Recorte,
-                            idCancelada, idLaboratorio, laboratorio, fecha, franja, inicio, fin, restos, motivo);
+                            idCancelada, franja.LaboratorioId, franja.Laboratorio, fecha, franja, inicio, fin, restos, motivo);
                     }
 
                     if (restos.Count == 0)
                     {
                         resultado.Canceladas++;
-                        resultado.Lineas.Add(franja.Describir() + ": se cancela ese día.");
+                        resultado.Lineas.Add(donde + franja.Describir() + ": se cancela ese día.");
                     }
                     else
                     {
                         resultado.Recortadas++;
-                        resultado.Lineas.Add(franja.Describir() + ": se le quita " + Cruce(franja.Inicio, franja.Fin, inicio, fin)
+                        resultado.Lineas.Add(donde + franja.Describir() + ": se le quita " + Cruce(franja.Inicio, franja.Fin, inicio, fin)
                             + "; ese día da " + string.Join(" y ", restos) + ".");
                     }
                 }
 
                 foreach (TramoDeClase extra in extras)
                 {
+                    string laSesion = extra.LaboratorioId == idLaboratorio ? "Sesión extra de " : "En " + extra.Laboratorio + ", sesión extra de ";
                     List<TramoHorario> restos = Restos(extra.Inicio, extra.Fin, inicio, fin);
-                    if (laboratorio != null)
+                    if (conHistorial)
                     {
                         AnotarTramo(conexion, transaccion, TipoDeCambio.Extra, restos.Count == 0 ? AccionDeCambio.Quitar : AccionDeCambio.Cambio,
-                            extra.Id, idLaboratorio, laboratorio, fecha, extra, inicio, fin, restos, motivo);
+                            extra.Id, extra.LaboratorioId, extra.Laboratorio, fecha, extra, inicio, fin, restos, motivo);
                     }
 
                     if (restos.Count == 0)
@@ -3221,7 +3256,7 @@ namespace DigLab.conexion
                         }
 
                         resultado.Canceladas++;
-                        resultado.Lineas.Add("Sesión extra de " + extra.Describir() + ": se quita.");
+                        resultado.Lineas.Add(laSesion + extra.Describir() + ": se quita.");
                         continue;
                     }
 
@@ -3243,11 +3278,11 @@ namespace DigLab.conexion
                     // El segundo trozo, con la hora en que se puso el original (el Calendario la mira).
                     for (int i = 1; i < restos.Count; i++)
                     {
-                        InsertarExtra(conexion, transaccion, extra.ClaseId, idLaboratorio, fecha, restos[i].Inicio, restos[i].Fin, extra.Motivo, creadaPor, extra.CreadaEn);
+                        InsertarExtra(conexion, transaccion, extra.ClaseId, extra.LaboratorioId, fecha, restos[i].Inicio, restos[i].Fin, extra.Motivo, creadaPor, extra.CreadaEn);
                     }
 
                     resultado.Recortadas++;
-                    resultado.Lineas.Add("Sesión extra de " + extra.Describir() + ": se le quita " + Cruce(extra.Inicio, extra.Fin, inicio, fin)
+                    resultado.Lineas.Add(laSesion + extra.Describir() + ": se le quita " + Cruce(extra.Inicio, extra.Fin, inicio, fin)
                         + "; queda " + string.Join(" y ", restos) + ".");
                 }
 
@@ -3265,11 +3300,150 @@ namespace DigLab.conexion
                     resultado.Lineas.Insert(0, "Entra la sesión extra de " + claseExtra.Codigo + " " + claseExtra.Materia + " - " + claseExtra.Grupo
                         + " (" + claseExtra.Profesor + "), de " + Hora(inicio) + " a " + Hora(fin) + ".");
                 }
-
-                transaccion.Commit();
             }
 
             return resultado;
+        }
+
+        /// <summary>
+        /// Mover (o alargar, o acortar) una clase SOLO un dia, arrastrandola en la cuadricula
+        /// (pedido del 2026-12-01, 1.4.3: "aplazar una hora"), todo o nada: esa franja se cancela
+        /// el dia de origen y la misma clase entra como sesion extra el dia y las horas nuevos,
+        /// como un cambio de un dia (AplicarExcepcion): a lo que haya ahi en este laboratorio se
+        /// le quita lo que se cruza y, con cancelarEnOtros, tambien a la misma clase, persona
+        /// docente o grupo en otros. Una sola sesion con las horas nuevas: al alargarla, quien
+        /// registro su bitacora no sale a la hora de antes. InvalidOperationException si no se puede.
+        /// </summary>
+        public ResultadoExcepcion MoverUnDia(int idLaboratorio, int idFranja, DateTime fechaOrigen, DateTime fechaDestino, TimeSpan inicio, TimeSpan fin,
+            int creadaPor, bool cancelarEnOtros)
+        {
+            Permisos.Exigir("Mover una clase solo un dia");
+            if (fin <= inicio)
+            {
+                throw new InvalidOperationException("La hora de fin tiene que ser posterior a la de inicio.");
+            }
+
+            using (MySqlConnection conexion = mconexion.GetConexion())
+            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            {
+                TramoDeClase origen = TramoDeFranja(conexion, transaccion, idFranja, idLaboratorio, fechaOrigen);
+                if (origen == null)
+                {
+                    throw new InvalidOperationException("Esa clase ya no está en este laboratorio (quizá se cambió mientras tanto). Actualiza Horarios y vuelve a intentarlo.");
+                }
+
+                ClaseInfo clase = LeerClaseEn(conexion, transaccion, origen.ClaseId);
+                string vigencia = clase == null ? "Esa clase ya no existe." : ProblemaDeVigencia(clase, fechaDestino);
+                if (vigencia != null)
+                {
+                    throw new InvalidOperationException(vigencia);
+                }
+
+                // "Se movió a las 10:00-12:00" o "Se movió al jueves 03/12, 10:00-12:00": lo que dice su cancelacion (el kiosco la ensena).
+                string adonde = (fechaDestino.Date != fechaOrigen.Date
+                    ? "al " + NombreDia(((int)fechaDestino.DayOfWeek + 6) % 7 + 1).ToLowerInvariant() + " " + fechaDestino.ToString("dd/MM") + ", "
+                    : "a las ") + Hora(inicio) + "-" + Hora(fin);
+                List<string> lineas = new List<string>();
+                // Ese dia no se da en su hora: se cancela (si no lo estaba ya), con su renglon en el historial.
+                if (origen.Marca == 0)
+                {
+                    int idCancelada = InsertarCancelada(conexion, transaccion, idFranja, fechaOrigen, "Se movió " + adonde, creadaPor);
+                    if (HistorialCambios.Activo(conexion, transaccion))
+                    {
+                        AnotarTramo(conexion, transaccion, TipoDeCambio.Cancelacion, AccionDeCambio.Alta, idCancelada, idLaboratorio, origen.Laboratorio, fechaOrigen,
+                            origen, origen.Inicio, origen.Fin, new List<TramoHorario>(), "Se movió " + adonde);
+                    }
+
+                    lineas.Add(origen.Describir() + ": ese día no se da en su hora.");
+                }
+
+                // El motivo de la extra y de lo que se le quite a otras: que clase entra y de donde viene.
+                string motivo = clase.Materia + " (se movió de las " + Hora(origen.Inicio) + "-" + Hora(origen.Fin)
+                    + (fechaDestino.Date != fechaOrigen.Date ? " del " + fechaOrigen.ToString("dd/MM") : "") + ")";
+                ResultadoExcepcion resultado = AplicarExcepcionEn(conexion, transaccion, idLaboratorio, fechaDestino, inicio, fin, clase,
+                    motivo, creadaPor, cancelarEnOtros, idFranja);
+                resultado.Lineas.InsertRange(0, lineas);
+                transaccion.Commit();
+                Log.Info("Franja " + idFranja + " movida solo el " + fechaOrigen.ToString("yyyy-MM-dd") + ": " + adonde + ".");
+                return resultado;
+            }
+        }
+
+        /// <summary>
+        /// Lo que hay a esas horas ese dia en este laboratorio (franjas que se dan y no estan
+        /// canceladas, y sesiones extra), sin esa franja: lo que un cambio de un dia le quitaria.
+        /// "AB12c Redes - 5A (Ana Ruiz, 08:00-10:00)". Vacia si nada.
+        /// </summary>
+        public List<string> OcupadoEseDia(int idLaboratorio, DateTime fecha, TimeSpan inicio, TimeSpan fin, int sinFranja)
+        {
+            List<string> ocupado = new List<string>();
+            using (MySqlConnection conexion = mconexion.GetConexion())
+            {
+                bool conVigencia = Esquema.VigenciaDeFranjas(conexion);
+                using (MySqlCommand comando = new MySqlCommand(@"
+                    SELECT c.codigo, m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor,
+                           h.hora_inicio AS inicio, h.hora_fin AS fin, 0 AS extra
+                    FROM horarios h
+                    INNER JOIN clases c   ON c.idclases = h.clases_idclases
+                    INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
+                    INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
+                    INNER JOIN materias m ON m.id_materia = c.materias_id_materia
+                    WHERE h.laboratorios_idlaboratorios = @Lab AND h.idhorarios <> @Sin
+                      AND h.dia_semana = WEEKDAY(@Fecha) + 1 AND " + VigenciaFranjas.SeDa(conVigencia, "@Fecha") + @"
+                      AND h.hora_inicio < @Fin AND h.hora_fin > @Inicio
+                      AND NOT EXISTS (SELECT 1 FROM horario_excepciones y
+                                       WHERE y.tipo = 'cancelada' AND y.horarios_idhorarios = h.idhorarios AND y.fecha = @Fecha)
+                    UNION ALL
+                    SELECT c.codigo, m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno),
+                           x.hora_inicio, x.hora_fin, 1
+                    FROM horario_excepciones x
+                    INNER JOIN clases c   ON c.idclases = x.clases_idclases
+                    INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
+                    INNER JOIN grupos g   ON g.idgrupos = c.grupos_idgrupos
+                    INNER JOIN materias m ON m.id_materia = c.materias_id_materia
+                    WHERE x.tipo = 'extra' AND x.laboratorios_idlaboratorios = @Lab AND x.fecha = @Fecha
+                      AND x.hora_inicio < @Fin AND x.hora_fin > @Inicio
+                    ORDER BY inicio", conexion))
+                {
+                    AgregarParametrosTramo(comando, idLaboratorio, fecha, inicio, fin);
+                    comando.Parameters.AddWithValue("@Sin", sinFranja);
+                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            ocupado.Add((Convert.ToInt32(reader["extra"]) == 1 ? "sesión extra de " : "") + Texto(reader, "codigo") + " " + Texto(reader, "nombre_materia")
+                                + " - " + Texto(reader, "nombre_grupo") + " (" + Texto(reader, "profesor").Trim() + ", "
+                                + Hora(reader.GetTimeSpan("inicio")) + "-" + Hora(reader.GetTimeSpan("fin")) + ")");
+                        }
+                    }
+                }
+            }
+
+            return ocupado;
+        }
+
+        /// <summary>La franja como tramo de clase (con si ya esta cancelada esa fecha, en Marca), si es de ese laboratorio; si no, null.</summary>
+        private static TramoDeClase TramoDeFranja(MySqlConnection conexion, MySqlTransaction transaccion, int idFranja, int idLaboratorio, DateTime fecha)
+        {
+            using (MySqlCommand comando = new MySqlCommand(@"
+                SELECT h.idhorarios AS id, h.clases_idclases AS clase_id, h.hora_inicio AS inicio, h.hora_fin AS fin, NULL AS motivo, NULL AS creada_en,
+                       c.codigo, m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor,
+                       (SELECT COUNT(*) FROM horario_excepciones y
+                         WHERE y.tipo = 'cancelada' AND y.horarios_idhorarios = h.idhorarios AND y.fecha = @Fecha) AS marca,
+                       0 AS dadas, h.laboratorios_idlaboratorios AS lab_id, l.nombre_laboratorio AS laboratorio
+                FROM horarios h
+                INNER JOIN clases c       ON c.idclases = h.clases_idclases
+                INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
+                INNER JOIN grupos g       ON g.idgrupos = c.grupos_idgrupos
+                INNER JOIN materias m     ON m.id_materia = c.materias_id_materia
+                INNER JOIN laboratorios l ON l.idlaboratorios = h.laboratorios_idlaboratorios
+                WHERE h.idhorarios = @Id AND h.laboratorios_idlaboratorios = @Lab", conexion, transaccion))
+            {
+                comando.Parameters.AddWithValue("@Id", idFranja);
+                comando.Parameters.AddWithValue("@Lab", idLaboratorio);
+                comando.Parameters.AddWithValue("@Fecha", fecha.Date);
+                return LeerTramosDeClase(comando).FirstOrDefault();
+            }
         }
 
         /// <summary>Una franja o una extra que se cruza con el tramo de AplicarExcepcion.</summary>
@@ -3290,6 +3464,9 @@ namespace DigLab.conexion
             public int Marca;
             /// <summary>En una extra, las asistencias que dio su profesor en su sesion (db/22, tambien anuladas); en una franja, 0.</summary>
             public int Dadas;
+            /// <summary>Su laboratorio: el del cambio, u otro con cancelarEnOtros (1.4.3).</summary>
+            public int LaboratorioId;
+            public string Laboratorio;
 
             public string Describir()
             {
@@ -3297,12 +3474,95 @@ namespace DigLab.conexion
             }
         }
 
-        private static void AgregarParametrosTramo(MySqlCommand comando, int idLaboratorio, DateTime fecha, TimeSpan inicio, TimeSpan fin)
+        /// <param name="enOtros">La clase que entra, para buscar tambien en otros laboratorios (DondeCruza); null, solo en este.</param>
+        private static void AgregarParametrosTramo(MySqlCommand comando, int idLaboratorio, DateTime fecha, TimeSpan inicio, TimeSpan fin, ClaseInfo enOtros = null)
         {
             comando.Parameters.AddWithValue("@Lab", idLaboratorio);
             comando.Parameters.AddWithValue("@Fecha", fecha.Date);
             comando.Parameters.AddWithValue("@Inicio", inicio);
             comando.Parameters.AddWithValue("@Fin", fin);
+            if (enOtros != null)
+            {
+                comando.Parameters.AddWithValue("@ClaseQueEntra", enOtros.Id);
+                comando.Parameters.AddWithValue("@ProfesorQueEntra", enOtros.ProfesorId);
+                comando.Parameters.AddWithValue("@GrupoQueEntra", enOtros.GrupoId);
+            }
+        }
+
+        /// <summary>
+        /// Donde se busca lo que se cruza (alias.laboratorios_idlaboratorios): en este laboratorio
+        /// y, con enOtros, lo de la misma clase, persona docente o grupo de la que entra en los
+        /// demas (con @ClaseQueEntra, @ProfesorQueEntra y @GrupoQueEntra; c es su clase).
+        /// </summary>
+        private static string DondeCruza(string alias, bool enOtros)
+        {
+            string aqui = alias + ".laboratorios_idlaboratorios = @Lab";
+            return !enOtros ? aqui
+                : "(" + aqui + " OR (" + alias + ".laboratorios_idlaboratorios <> @Lab AND (c.idclases = @ClaseQueEntra "
+                  + "OR c.usuarios_idusuarios = @ProfesorQueEntra OR c.grupos_idgrupos = @GrupoQueEntra)))";
+        }
+
+        /// <summary>
+        /// Lo que una sesion extra de esa clase cancelaria ese dia en OTROS laboratorios
+        /// (AplicarExcepcion con cancelarEnOtros), para avisarlo antes: franjas que se dan ese
+        /// dia y no estan canceladas, y sesiones extra, de la misma clase, persona docente o
+        /// grupo, que se cruzan con esas horas. "CISCO: AB12c Redes - 5A (Ana Ruiz, 08:00-10:00)".
+        /// Vacia si nada.
+        /// </summary>
+        public List<string> CrucesEnOtrosLaboratorios(int idLaboratorio, DateTime fecha, TimeSpan inicio, TimeSpan fin, int idClase)
+        {
+            List<string> cruces = new List<string>();
+            ClaseInfo clase = ObtenerClase(idClase);
+            if (clase == null || fin <= inicio)
+            {
+                return cruces;
+            }
+
+            using (MySqlConnection conexion = mconexion.GetConexion())
+            {
+                bool conVigencia = Esquema.VigenciaDeFranjas(conexion);
+                const string Otros = "(c.idclases = @ClaseQueEntra OR c.usuarios_idusuarios = @ProfesorQueEntra OR c.grupos_idgrupos = @GrupoQueEntra)";
+                using (MySqlCommand comando = new MySqlCommand(@"
+                    SELECT l.nombre_laboratorio AS laboratorio, c.codigo, m.nombre_materia, g.nombre_grupo,
+                           CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor, h.hora_inicio AS inicio, h.hora_fin AS fin, 0 AS extra
+                    FROM horarios h
+                    INNER JOIN clases c       ON c.idclases = h.clases_idclases
+                    INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
+                    INNER JOIN grupos g       ON g.idgrupos = c.grupos_idgrupos
+                    INNER JOIN materias m     ON m.id_materia = c.materias_id_materia
+                    INNER JOIN laboratorios l ON l.idlaboratorios = h.laboratorios_idlaboratorios
+                    WHERE h.laboratorios_idlaboratorios <> @Lab AND " + Otros + @"
+                      AND h.dia_semana = WEEKDAY(@Fecha) + 1 AND " + VigenciaFranjas.SeDa(conVigencia, "@Fecha") + @"
+                      AND h.hora_inicio < @Fin AND h.hora_fin > @Inicio
+                      AND NOT EXISTS (SELECT 1 FROM horario_excepciones y
+                                       WHERE y.tipo = 'cancelada' AND y.horarios_idhorarios = h.idhorarios AND y.fecha = @Fecha)
+                    UNION ALL
+                    SELECT l.nombre_laboratorio, c.codigo, m.nombre_materia, g.nombre_grupo,
+                           CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno), x.hora_inicio, x.hora_fin, 1
+                    FROM horario_excepciones x
+                    INNER JOIN clases c       ON c.idclases = x.clases_idclases
+                    INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
+                    INNER JOIN grupos g       ON g.idgrupos = c.grupos_idgrupos
+                    INNER JOIN materias m     ON m.id_materia = c.materias_id_materia
+                    INNER JOIN laboratorios l ON l.idlaboratorios = x.laboratorios_idlaboratorios
+                    WHERE x.tipo = 'extra' AND x.laboratorios_idlaboratorios <> @Lab AND " + Otros + @"
+                      AND x.fecha = @Fecha AND x.hora_inicio < @Fin AND x.hora_fin > @Inicio
+                    ORDER BY laboratorio, inicio", conexion))
+                {
+                    AgregarParametrosTramo(comando, idLaboratorio, fecha, inicio, fin, clase);
+                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            cruces.Add(Texto(reader, "laboratorio") + ": " + (Convert.ToInt32(reader["extra"]) == 1 ? "sesión extra de " : "")
+                                + Texto(reader, "codigo") + " " + Texto(reader, "nombre_materia") + " - " + Texto(reader, "nombre_grupo")
+                                + " (" + Texto(reader, "profesor").Trim() + ", " + Hora(reader.GetTimeSpan("inicio")) + "-" + Hora(reader.GetTimeSpan("fin")) + ")");
+                        }
+                    }
+                }
+            }
+
+            return cruces;
         }
 
         private static List<TramoDeClase> LeerTramosDeClase(MySqlCommand comando)
@@ -3325,7 +3585,9 @@ namespace DigLab.conexion
                         Profesor = Texto(reader, "profesor"),
                         CreadaEn = reader.IsDBNull(reader.GetOrdinal("creada_en")) ? (DateTime?)null : Convert.ToDateTime(reader["creada_en"]),
                         Marca = Convert.ToInt32(reader["marca"]),
-                        Dadas = Convert.ToInt32(reader["dadas"])
+                        Dadas = Convert.ToInt32(reader["dadas"]),
+                        LaboratorioId = Convert.ToInt32(reader["lab_id"]),
+                        Laboratorio = Texto(reader, "laboratorio")
                     });
                 }
             }

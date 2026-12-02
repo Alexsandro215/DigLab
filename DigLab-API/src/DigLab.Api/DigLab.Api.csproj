@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    DigLab.Api: ASP.NET Web API sobre .NET Framework 4.8 (como el SIIA: IIS 8 + ASP.NET 4).
+    El contrato manda: ..\..\contrato\openapi.yaml. De el, NSwag genera Generado\Contrato.g.cs
+    (los controladores base y los modelos) antes de compilar, cada vez que cambia el contrato.
+    Es una biblioteca: IIS (o IIS Express) sirve esta carpeta: bin\, Global.asax, Web.config, swagger\.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <RootNamespace>DigLab.Api</RootNamespace>
+    <AssemblyName>DigLab.Api</AssemblyName>
+    <Version>0.2.1</Version>
+    <Product>DigLab</Product>
+    <Description>API de DigLab</Description>
+    <LangVersion>latest</LangVersion>
+    <OutputPath>bin\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <Contrato>$(MSBuildThisFileDirectory)..\..\contrato\openapi.yaml</Contrato>
+    <ConfiguracionNSwag>$(MSBuildThisFileDirectory)..\..\contrato\nswag.json</ConfiguracionNSwag>
+    <CodigoGenerado>$(MSBuildThisFileDirectory)Generado\Contrato.g.cs</CodigoGenerado>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.ComponentModel.DataAnnotations" />
+    <Reference Include="System.Configuration" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Runtime.Caching" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Web" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Para compilar para .NET Framework 4.8 sin instalar su paquete de destino en las Build Tools. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.AspNet.WebApi.WebHost" Version="5.3.0" />
+    <!-- La misma version que DigLab. -->
+    <PackageReference Include="MySql.Data" Version="8.2.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="NSwag.MSBuild" Version="14.8.0" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- El contrato va dentro de la DLL: GET /contrato lo sirve a Swagger, sin copiarlo a otro lado. -->
+    <EmbeddedResource Include="$(Contrato)" LogicalName="DigLab.Api.openapi.yaml" Link="Contrato\openapi.yaml" />
+    <None Remove="bin\**;obj\**" />
+  </ItemGroup>
+
+  <!-- Del contrato al codigo: solo si cambio openapi.yaml o nswag.json desde la ultima vez. -->
+  <Target Name="GenerarDesdeElContrato" BeforeTargets="BeforeBuild" Inputs="$(Contrato);$(ConfiguracionNSwag)" Outputs="$(CodigoGenerado)">
+    <Exec Command="$(NSwagExe_Net80) run &quot;$(ConfiguracionNSwag)&quot; /variables:Configuration=$(Configuration)" />
+  </Target>
+
+</Project>

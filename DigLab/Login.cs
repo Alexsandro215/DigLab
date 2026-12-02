@@ -127,6 +127,7 @@ namespace DigLab
         private Label lblSinConexion;
         private Timer temporizadorAviso;
         private Button btnApagar;
+        private Button btnReiniciar;
 
         /// <summary>
         /// En el kiosco no hay menu Inicio ni barra de tareas, asi que sin esto
@@ -161,6 +162,24 @@ namespace DigLab
             btnApagar.Click += (s, e) => ConfirmarApagado();
             Controls.Add(btnApagar);
             btnApagar.BringToFront();
+
+            // Pedido del 2026-11-30 (DigLab 1.4.2): reiniciar, junto a apagar y con el mismo cuidado.
+            btnReiniciar = new Button
+            {
+                Text = "Reiniciar el equipo",
+                Size = new Size(200, 46),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Century Gothic", 10F, FontStyle.Bold),
+                BackColor = Color.FromArgb(0, 52, 30),
+                ForeColor = Color.White,
+                Cursor = Cursors.Hand,
+                TabStop = false
+            };
+            btnReiniciar.FlatAppearance.BorderSize = 0;
+            btnReiniciar.FlatAppearance.MouseOverBackColor = Color.FromArgb(0, 40, 22);
+            btnReiniciar.Click += (s, e) => ConfirmarReinicio();
+            Controls.Add(btnReiniciar);
+            btnReiniciar.BringToFront();
 
             ColocarBotonApagar();
             PrepararBotonEmergencia();
@@ -520,6 +539,11 @@ namespace DigLab
             btnApagar.Location = new Point(
                 ClientSize.Width - btnApagar.Width - margen,
                 ClientSize.Height - btnApagar.Height - margen - franja);
+            // "Reiniciar el equipo" a su izquierda, en el mismo renglon (1.4.2).
+            if (btnReiniciar != null)
+            {
+                btnReiniciar.Location = new Point(btnApagar.Left - 10 - btnReiniciar.Width, btnApagar.Top);
+            }
         }
 
         /// <summary>
@@ -561,6 +585,38 @@ namespace DigLab
                     "No se pudo apagar el equipo: Windows no aceptó la orden de apagado." + Environment.NewLine + Environment.NewLine +
                     "Avisa a la persona responsable del laboratorio.",
                     "Apagar el equipo",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void ConfirmarReinicio()
+        {
+            DialogResult respuesta = MessageBox.Show(
+                "¿Seguro que quieres reiniciar el equipo?" + Environment.NewLine + Environment.NewLine +
+                "Guarda antes tu trabajo.",
+                "Reiniciar el equipo",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2);
+
+            if (respuesta != DialogResult.Yes)
+            {
+                return;
+            }
+
+            // Con bitacoras sin enviar, primero se intenta enviarlas (con Deep Freeze, reiniciar las perderia igual que apagar).
+            if (!AvisoApagado.PuedeApagar(this, true))
+            {
+                return;
+            }
+
+            if (!SesionEquipo.ReiniciarEquipoAPeticion())
+            {
+                MessageBox.Show(
+                    "No se pudo reiniciar el equipo: Windows no aceptó la orden de reinicio." + Environment.NewLine + Environment.NewLine +
+                    "Avisa a la persona responsable del laboratorio.",
+                    "Reiniciar el equipo",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }

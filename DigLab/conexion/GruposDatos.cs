@@ -31,17 +31,18 @@ namespace DigLab.conexion
         public string Nombre;
         public int Tipo;
         public bool Activo;
-        /// <summary>Null: un administrador sin grupo es master; una responsable sin grupo ve todo.</summary>
+        /// <summary>Null: una responsable sin grupo ve todo; un administrador sin grupo es master solo si esta en la lista (EsMaster).</summary>
         public int? Grupo;
+
+        /// <summary>
+        /// Administracion general: un administrador activo sin grupo que esta en la lista de masters
+        /// (GruposDatos.Masters; sin lista, cualquier administrador activo sin grupo, como hasta la 1.4.1).
+        /// </summary>
+        public bool EsMaster;
 
         public bool EsAdministrador
         {
             get { return Tipo == TiposUsuario.Administrador; }
-        }
-
-        public bool EsMaster
-        {
-            get { return EsAdministrador && !Grupo.HasValue; }
         }
     }
 
@@ -65,17 +66,254 @@ namespace DigLab.conexion
         public List<GrupoInfo> Grupos = new List<GrupoInfo>();
         public List<LaboratorioDeGrupo> Laboratorios = new List<LaboratorioDeGrupo>();
         public List<CuentaDeGrupo> Cuentas = new List<CuentaDeGrupo>();
+        /// <summary>
+        /// True si manda la lista de masters (configuracion.cuentas_master, DigLab 1.4.2): un
+        /// administrador sin grupo que no esta en ella no puede entrar. False sin lista.
+        /// </summary>
+        public bool ConListaDeMasters;
     }
 
     /// <summary>
     /// Los grupos de laboratorios con sus administradores y personas responsables (db/31,
     /// pedido del 2026-11-23). Solo los cambia el master (AlcanceDeSesion.EsMaster), siempre
-    /// con su renglon del historial. Nunca se queda la escuela sin master: el ultimo
-    /// administrador activo sin grupo no se puede meter en un grupo.
+    /// con su renglon del historial. Nunca se queda la escuela sin master: el ultimo master
+    /// no se puede meter en un grupo ni quitar de la lista.
+    ///
+    /// Quien es master (pedido del 2026-11-30, DigLab 1.4.2: "es un master, no un admin"): las
+    /// cuentas de la lista configuracion.cuentas_master (ids separados por comas, sin
+    /// migracion: la tabla es de db/13), que el master cambia en Grupos › «Masters...». Un
+    /// administrador sin grupo que no esta en la lista no puede entrar hasta que lo metan en un
+    /// grupo. Sin lista (o si ninguna de sus cuentas sirve: dada de baja, borrada o metida en un
+    /// grupo), como hasta la 1.4.1: cualquier administrador activo sin grupo es master. La lista
+    /// se fija sola, con los masters de ese momento, la primera vez que un master abre Grupos.
     /// </summary>
     internal static class GruposDatos
     {
         private const int ErrorClaveDuplicada = 1062;
+
+        /// <summary>La clave de la lista de masters en configuracion (db/13).</summary>
+        public const string ClaveMasters = "cuentas_master";
+
+        /// <summary>
+        /// Los ids de los masters de hoy: los administradores activos sin grupo que estan en la
+        /// lista o, sin lista (o si ninguno de la lista sirve), todos los administradores activos
+        /// sin grupo. porLista dice cual de las dos manda. Necesita db/31.
+        /// </summary>
+        internal static HashSet<int> Masters(MySqlConnection conexion, MySqlTransaction transaccion, out bool porLista)
+        {
+            bool conBajas = Esquema.TieneBajas(conexion, transaccion);
+            HashSet<int> sinGrupo = new HashSet<int>();
+            using (MySqlCommand comando = new MySqlCommand(@"
+                SELECT u.idusuarios FROM usuarios u
+                LEFT JOIN usuarios_grupo ug ON ug.usuarios_idusuarios = u.idusuarios
+                WHERE u.fk_tipo_usuario = @Admin AND ug.usuarios_idusuarios IS NULL" + (conBajas ? " AND u.activo = 1" : ""), conexion, transaccion))
+            {
+                comando.Parameters.AddWithValue("@Admin", TiposUsuario.Administrador);
+                using (MySqlDataReader lector = comando.ExecuteReader())
+                {
+                    while (lector.Read())
+                    {
+                        sinGrupo.Add(Convert.ToInt32(lector.GetValue(0), CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+
+            HashSet<int> lista = ListaDeMasters(conexion, transaccion);
+            if (lista != null)
+            {
+                HashSet<int> deLaLista = new HashSet<int>(sinGrupo.Where(lista.Contains));
+                if (deLaLista.Count > 0)
+                {
+                    porLista = true;
+                    return deLaLista;
+                }
+
+                Log.Aviso("Ninguna cuenta de la lista de masters es un administrador activo sin grupo: vale cualquier administrador sin grupo, como antes de la 1.4.2.");
+            }
+
+            porLista = false;
+            return sinGrupo;
+        }
+
+        /// <summary>La lista guardada, o null si no hay (o la base no tiene configuracion, db/13).</summary>
+        private static HashSet<int> ListaDeMasters(MySqlConnection conexion, MySqlTransaction transaccion)
+        {
+            Dictionary<string, string> valores = AjustesDatos.Leer(conexion, transaccion, ClaveMasters);
+            string texto;
+            if (valores == null || !valores.TryGetValue(ClaveMasters, out texto))
+            {
+                return null;
+            }
+
+            HashSet<int> ids = new HashSet<int>();
+            foreach (string parte in (texto ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int id;
+                if (int.TryParse(parte.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out id))
+                {
+                    ids.Add(id);
+                }
+            }
+
+            return ids.Count == 0 ? null : ids;
+        }
+
+        private static void GuardarLista(MySqlConnection conexion, MySqlTransaction transaccion, IEnumerable<int> ids)
+        {
+            AjustesDatos.GuardarEn(conexion, transaccion, ClaveMasters,
+                string.Join(",", ids.Distinct().OrderBy(i => i).Select(i => i.ToString(CultureInfo.InvariantCulture))));
+        }
+
+        /// <summary>
+        /// La primera vez que un master abre Grupos con la 1.4.2, la lista se fija con los masters de
+        /// ese momento: desde ahi, quitar a un administrador de su grupo ya no lo hace master. No hace
+        /// nada si ya hay lista, si la base no tiene db/13 o db/31, o si quien entra no es master.
+        /// </summary>
+        public static void FijarListaDeMasters()
+        {
+            if (!AlcanceDeSesion.EsMaster || Permisos.SoloConsulta)
+            {
+                return;
+            }
+
+            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            {
+                if (!Esquema.Grupos(conexion, transaccion) || !Esquema.Ajustes(conexion, transaccion)
+                    || ListaDeMasters(conexion, transaccion) != null)
+                {
+                    return;
+                }
+
+                bool porLista;
+                HashSet<int> masters = Masters(conexion, transaccion, out porLista);
+                if (masters.Count == 0)
+                {
+                    return;
+                }
+
+                GuardarLista(conexion, transaccion, masters);
+                string nombres = NombresDe(conexion, transaccion, masters);
+                Anotar(conexion, transaccion, AccionDeCambio.Alta, "configuracion", null, null,
+                    "La administración general (master) queda fija en estas cuentas: " + nombres
+                    + ". Un administrador sin grupo que no es master ya no puede entrar.",
+                    null, HistorialCambios.Datos("Master", nombres));
+                transaccion.Commit();
+                Log.Info("Lista de masters fijada: " + string.Join(",", masters) + ".");
+            }
+        }
+
+        /// <summary>
+        /// Grupos › «Masters...»: quienes son la administracion general. Una cuenta que estaba en un
+        /// grupo sale de el; una que deja de ser master se queda sin grupo y no puede entrar hasta que
+        /// la metan en uno. Siempre queda al menos uno, y quien lo hace no se puede quitar a si mismo.
+        /// </summary>
+        public static void GuardarMasters(ICollection<int> elegidos)
+        {
+            ExigirMaster("Elegir quién es la administración general (master)");
+            HashSet<int> pedidos = new HashSet<int>(elegidos ?? new int[0]);
+            if (pedidos.Count == 0)
+            {
+                throw new ErrorDeDatos("Tiene que quedar al menos una cuenta master.");
+            }
+
+            using (MySqlConnection conexion = new Conexion().GetConexion())
+            using (MySqlTransaction transaccion = conexion.BeginTransaction())
+            {
+                ExigirTablas(conexion, transaccion);
+                if (!Esquema.Ajustes(conexion, transaccion))
+                {
+                    throw new ErrorDeDatos("La base no tiene dónde guardar la lista de masters: falta aplicar db/13_recuperacion_contrasena.sql.");
+                }
+
+                object yo = IdDeLaSesion(conexion, transaccion);
+                if (yo is int && !pedidos.Contains((int)yo))
+                {
+                    throw new ErrorDeDatos("No puedes quitarte a ti mismo de la administración general: pídeselo a otro master.");
+                }
+
+                // Cada elegido: administrador activo, y en que grupo esta (para sacarlo de el).
+                bool conBajas = Esquema.TieneBajas(conexion, transaccion);
+                Dictionary<int, string> grupoDe = new Dictionary<int, string>();
+                HashSet<int> validos = new HashSet<int>();
+                using (MySqlCommand comando = new MySqlCommand(@"
+                    SELECT u.idusuarios, IFNULL(g.nombre, '')
+                    FROM usuarios u
+                    LEFT JOIN usuarios_grupo ug ON ug.usuarios_idusuarios = u.idusuarios
+                    LEFT JOIN grupos_laboratorios g ON g.idgrupos_laboratorios = ug.grupos_idgrupos
+                    WHERE u.fk_tipo_usuario = @Admin" + (conBajas ? " AND u.activo = 1" : "") + @"
+                      AND u.idusuarios IN (" + string.Join(",", pedidos.Select(i => i.ToString(CultureInfo.InvariantCulture))) + ")", conexion, transaccion))
+                {
+                    comando.Parameters.AddWithValue("@Admin", TiposUsuario.Administrador);
+                    using (MySqlDataReader lector = comando.ExecuteReader())
+                    {
+                        while (lector.Read())
+                        {
+                            int id = Convert.ToInt32(lector.GetValue(0), CultureInfo.InvariantCulture);
+                            validos.Add(id);
+                            if (!lector.IsDBNull(1) && lector.GetString(1).Length > 0)
+                            {
+                                grupoDe[id] = lector.GetString(1);
+                            }
+                        }
+                    }
+                }
+
+                if (validos.Count != pedidos.Count)
+                {
+                    throw new ErrorDeDatos("Alguna de las cuentas elegidas ya no es un administrador activo. Cierra «Masters...» y vuelve a abrirlo.");
+                }
+
+                bool porLista;
+                HashSet<int> antes = Masters(conexion, transaccion, out porLista);
+                foreach (KeyValuePair<int, string> conGrupo in grupoDe)
+                {
+                    using (MySqlCommand comando = new MySqlCommand("DELETE FROM usuarios_grupo WHERE usuarios_idusuarios = @Usuario", conexion, transaccion))
+                    {
+                        comando.Parameters.AddWithValue("@Usuario", conGrupo.Key);
+                        comando.ExecuteNonQuery();
+                    }
+
+                    Anotar(conexion, transaccion, AccionDeCambio.Mover, "usuarios_grupo", conGrupo.Key, null,
+                        NombresDe(conexion, transaccion, new[] { conGrupo.Key }) + " sale del grupo «" + conGrupo.Value + "» y pasa a ser administración general (master).",
+                        HistorialCambios.Datos("Grupo", conGrupo.Value), HistorialCambios.Datos("Grupo", "Ninguno (master)"));
+                }
+
+                GuardarLista(conexion, transaccion, validos);
+                string nombresAntes = NombresDe(conexion, transaccion, antes);
+                string nombresDespues = NombresDe(conexion, transaccion, validos);
+                Anotar(conexion, transaccion, AccionDeCambio.Cambio, "configuracion", null, null,
+                    "La administración general (master) ahora es: " + nombresDespues + ".",
+                    HistorialCambios.Datos("Master", nombresAntes), HistorialCambios.Datos("Master", nombresDespues));
+                transaccion.Commit();
+                Log.Info("Lista de masters: " + string.Join(",", validos.OrderBy(i => i)) + ".");
+            }
+        }
+
+        /// <summary>"Master DigLab, Ana López": los nombres de esas cuentas, por orden.</summary>
+        private static string NombresDe(MySqlConnection conexion, MySqlTransaction transaccion, IEnumerable<int> ids)
+        {
+            List<int> lista = ids.Distinct().ToList();
+            if (lista.Count == 0)
+            {
+                return "nadie";
+            }
+
+            List<string> nombres = new List<string>();
+            using (MySqlCommand comando = new MySqlCommand(
+                "SELECT TRIM(CONCAT(IFNULL(nombre, ''), ' ', IFNULL(apellido_paterno, ''))), numero_identificador FROM usuarios WHERE idusuarios IN ("
+                + string.Join(",", lista.Select(i => i.ToString(CultureInfo.InvariantCulture))) + ") ORDER BY nombre, apellido_paterno", conexion, transaccion))
+            using (MySqlDataReader lector = comando.ExecuteReader())
+            {
+                while (lector.Read())
+                {
+                    string nombre = lector.IsDBNull(0) ? "" : lector.GetString(0);
+                    nombres.Add(nombre.Length > 0 ? nombre : (lector.IsDBNull(1) ? "" : lector.GetString(1)));
+                }
+            }
+
+            return string.Join(", ", nombres);
+        }
 
         /// <summary>Lanza ErrorDeDatos si falta db/31.</summary>
         public static MapaDeGrupos Leer()
@@ -135,6 +373,14 @@ namespace DigLab.conexion
                             });
                         }
                     }
+                }
+
+                bool porLista;
+                HashSet<int> masters = Masters(conexion, null, out porLista);
+                mapa.ConListaDeMasters = porLista;
+                foreach (CuentaDeGrupo cuenta in mapa.Cuentas)
+                {
+                    cuenta.EsMaster = cuenta.EsAdministrador && !cuenta.Grupo.HasValue && masters.Contains(cuenta.Id);
                 }
             }
 
@@ -368,8 +614,11 @@ namespace DigLab.conexion
         }
 
         /// <summary>
-        /// Pone una cuenta (administrador o persona responsable) en un grupo, o sin grupo (null):
-        /// un administrador sin grupo es master. Nunca deja la escuela sin un master activo.
+        /// Pone una cuenta (administrador o persona responsable) en un grupo, o sin grupo (null).
+        /// Con lista de masters, un administrador que entra a un grupo sale de la lista, y uno que
+        /// queda sin grupo no es master (no puede entrar hasta que lo metan en otro grupo o lo
+        /// marquen en «Masters...»); sin lista, un administrador sin grupo es master, como antes.
+        /// Nunca deja la escuela sin un master activo.
         /// </summary>
         public static void PonerCuenta(int idUsuario, string nombre, int? idGrupo, string grupoAntes, string grupoDespues)
         {
@@ -381,6 +630,11 @@ namespace DigLab.conexion
                 if (idGrupo.HasValue)
                 {
                     ComprobarQueQuedaMaster(conexion, transaccion, idUsuario);
+                    HashSet<int> lista = ListaDeMasters(conexion, transaccion);
+                    if (lista != null && lista.Remove(idUsuario) && lista.Count > 0)
+                    {
+                        GuardarLista(conexion, transaccion, lista);
+                    }
                 }
 
                 using (MySqlCommand comando = new MySqlCommand(idGrupo.HasValue
@@ -462,33 +716,19 @@ namespace DigLab.conexion
             }
         }
 
-        /// <summary>Que al meter a alguien en un grupo quede al menos otro administrador activo sin grupo.</summary>
+        /// <summary>Que al meter a alguien en un grupo quede al menos otro master.</summary>
         private static void ComprobarQueQuedaMaster(MySqlConnection conexion, MySqlTransaction transaccion, int idUsuario)
         {
-            bool conBajas = Esquema.TieneBajas(conexion, transaccion);
-            using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT u.fk_tipo_usuario,
-                       (SELECT COUNT(*) FROM usuarios m
-                        LEFT JOIN usuarios_grupo mg ON mg.usuarios_idusuarios = m.idusuarios
-                        WHERE m.fk_tipo_usuario = @Admin AND mg.usuarios_idusuarios IS NULL AND m.idusuarios <> @Usuario"
-                        + (conBajas ? " AND m.activo = 1" : "") + @")
-                FROM usuarios u WHERE u.idusuarios = @Usuario", conexion, transaccion))
+            bool porLista;
+            HashSet<int> masters = Masters(conexion, transaccion, out porLista);
+            if (masters.Contains(idUsuario) && masters.Count == 1)
             {
-                comando.Parameters.AddWithValue("@Usuario", idUsuario);
-                comando.Parameters.AddWithValue("@Admin", TiposUsuario.Administrador);
-                using (MySqlDataReader lector = comando.ExecuteReader())
-                {
-                    if (lector.Read() && Convert.ToInt32(lector.GetValue(0), CultureInfo.InvariantCulture) == TiposUsuario.Administrador
-                        && Convert.ToInt32(lector.GetValue(1), CultureInfo.InvariantCulture) == 0)
-                    {
-                        throw new ErrorDeDatos("Es la única cuenta de la administración general (master): si entra a un grupo, nadie podría "
-                            + "volver a manejar los grupos. Primero registra otro administrador y déjalo sin grupo.");
-                    }
-                }
+                throw new ErrorDeDatos("Es la única cuenta de la administración general (master): si entra a un grupo, nadie podría "
+                    + "volver a manejar los grupos. Primero marca otra cuenta como master en «Masters...».");
             }
         }
 
-        private static void Anotar(MySqlConnection conexion, MySqlTransaction transaccion, string accion, string tabla, int id, int? laboratorio,
+        private static void Anotar(MySqlConnection conexion, MySqlTransaction transaccion, string accion, string tabla, int? id, int? laboratorio,
             string descripcion, string antes, string despues)
         {
             HistorialCambios.Anotar(conexion, transaccion, new CambioPorAnotar

@@ -756,6 +756,44 @@ namespace DigLab.Infraestructura
         }
 
         /// <summary>
+        /// Reinicia el equipo desde el boton "Reiniciar el equipo" del inicio de sesion del kiosco
+        /// (pedido del 2026-11-30, DigLab 1.4.2), como ApagarEquipo: sin EWX_FORCE, para que un
+        /// programa con algo sin guardar pueda preguntar. True si Windows acepto la orden.
+        /// Fuera del kiosco no reinicia nada.
+        /// </summary>
+        public static bool ReiniciarEquipoAPeticion()
+        {
+            if (!Kiosco.Activo)
+            {
+                Log.Aviso("Modo escritorio: aqui se reiniciaria el equipo. No se reinicia nada.");
+                return false;
+            }
+
+            foreach (string variable in new[] { VariableSimularReinicio, VariableSimularApagado })
+            {
+                if (Kiosco.EsVerdadero(Environment.GetEnvironmentVariable(variable)))
+                {
+                    Log.Aviso("SIMULACION (" + variable + "): aqui se reiniciaria el equipo.");
+                    return false;
+                }
+            }
+
+            if (!HabilitarPrivilegio(SE_SHUTDOWN_NAME))
+            {
+                return false;
+            }
+
+            Log.Info("Reiniciando el equipo a peticion del usuario.");
+            if (!ExitWindowsEx(EWX_REBOOT | EWX_FORCEIFHUNG, SHTDN_REASON_FLAG_PLANNED))
+            {
+                Log.Aviso("ExitWindowsEx (reinicio) fallo con el error " + Marshal.GetLastWin32Error() + ".");
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Activa un privilegio en el token del proceso. Una cuenta estandar SI
         /// puede apagar el equipo, pero Windows entrega el privilegio presente y
         /// deshabilitado: hay que pedirlo antes de usarlo.

@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
+using DigLab.conexion;
 using DigLab.Infraestructura;
 using DrawingFont = System.Drawing.Font;
 
@@ -58,6 +59,13 @@ namespace DigLab
             Renglon(ref y, "Apagar equipos...", true,
                 "Apaga las computadoras encendidas de todos los laboratorios o de uno; a quien esté usando una, Windows le avisa 2 minutos antes.",
                 () => DialogoApagarEquipos.Mostrar(this, 0));
+            Renglon(ref y, "Reiniciar equipos...", true,
+                "Reinicia las computadoras encendidas de todos los laboratorios o de uno; a quien esté usando una, Windows le avisa 2 minutos antes.",
+                () => DialogoApagarEquipos.Mostrar(this, 0, OrdenDeEquipos.Reiniciar));
+            Renglon(ref y, "Suspender equipos...", true,
+                "Suspende las computadoras de todos los laboratorios o de uno: las libres en el próximo minuto, y las que alguien esté usando "
+                + "al terminar su clase. Se despiertan con el botón de encendido.",
+                () => DialogoApagarEquipos.Mostrar(this, 0, OrdenDeEquipos.Suspender));
 
             Button cerrar = EstiloHorarios.CrearBoton("Cerrar", new Point(Ancho - 24 - 120, y + 12), new Size(120, 40));
             cerrar.DialogResult = DialogResult.Cancel;

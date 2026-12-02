@@ -1,0 +1,50 @@
+{
+  "runtime": "Net80",
+  "defaultVariables": null,
+  "documentGenerator": {
+    "fromDocument": {
+      "url": "openapi.yaml",
+      "output": null,
+      "newLineBehavior": "Auto"
+    }
+  },
+  "codeGenerators": {
+    "openApiToCSharpController": {
+      "className": "{controller}",
+      "namespace": "DigLab.Api.Contrato",
+      "controllerBaseClass": "System.Web.Http.ApiController",
+      "controllerStyle": "Abstract",
+      "controllerTarget": "AspNet",
+      "aspNetNamespace": "System.Web.Http",
+      "routeNamingStrategy": "None",
+      "useCancellationToken": false,
+      "useActionResultType": false,
+      "generateModelValidationAttributes": false,
+      "basePath": null,
+      "operationGenerationMode": "MultipleClientsFromFirstTagAndOperationId",
+      "additionalNamespaceUsages": [],
+      "additionalContractNamespaceUsages": [],
+      "generateContractClasses": true,
+      "jsonLibrary": "NewtonsoftJson",
+      "requiredPropertiesMustBeDefined": true,
+      "dateType": "System.DateTimeOffset",
+      "dateTimeType": "System.DateTimeOffset",
+      "timeType": "System.TimeSpan",
+      "timeSpanType": "System.TimeSpan",
+      "arrayType": "System.Collections.Generic.List",
+      "arrayInstanceType": "System.Collections.Generic.List",
+      "dictionaryType": "System.Collections.Generic.Dictionary",
+      "dictionaryInstanceType": "System.Collections.Generic.Dictionary",
+      "arrayBaseType": "System.Collections.Generic.List",
+      "dictionaryBaseType": "System.Collections.Generic.Dictionary",
+      "classStyle": "Poco",
+      "generateDefaultValues": true,
+      "generateDataAnnotations": true,
+      "generateNullableReferenceTypes": false,
+      "generateOptionalPropertiesAsNullable": false,
+      "inlineNamedAny": false,
+      "output": "../src/DigLab.Api/Generado/Contrato.g.cs",
+      "newLineBehavior": "CRLF"
+    }
+  }
+}

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<!--
+  Swagger UI 5.36.0 (swagger-ui-dist de npm, licencia Apache 2.0: ver LICENSE y NOTICE en esta carpeta).
+  Muestra el contrato con el que se compilo la API (GET ../contrato) y deja probar cada endpoint.
+-->
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>DigLab API</title>
+  <link rel="stylesheet" href="swagger-ui.css" />
+  <link rel="icon" type="image/png" href="favicon-32x32.png" sizes="32x32" />
+  <link rel="icon" type="image/png" href="favicon-16x16.png" sizes="16x16" />
+  <style>
+    html { box-sizing: border-box; overflow-y: scroll; }
+    *, *:before, *:after { box-sizing: inherit; }
+    body { margin: 0; background: #fafafa; }
+  </style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="swagger-ui-bundle.js" charset="utf-8"></script>
+  <script src="swagger-ui-standalone-preset.js" charset="utf-8"></script>
+  <script>
+    window.onload = function () {
+      window.ui = SwaggerUIBundle({
+        url: "../contrato",
+        dom_id: "#swagger-ui",
+        deepLinking: true,
+        displayRequestDuration: true,
+        presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+        plugins: [SwaggerUIBundle.plugins.DownloadUrl],
+        layout: "StandaloneLayout"
+      });
+    };
+  </script>
+</body>
+</html>

@@ -635,10 +635,23 @@ namespace DigLab
                 SinFechas = true,
                 SinCodigos = true,
                 ResaltarHoy = false,
-                SoloLectura = true
+                SoloLectura = true,
+                // 1.4.3: ▼ alarga o acorta unas horas; arrastrarlas desde su nombre las mueve
+                // (solo cuando se puede editar: con SoloLectura no hace nada).
+                PermiteArrastrar = true
             };
             lienzo.SabadoVisible = true;
-            lienzo.FranjaClic += f =>
+            lienzo.FranjaArrastrada += (f, nuevo, soloFin) =>
+            {
+                if (Editable && f != null)
+                {
+                    lienzo.Seleccionada = f;
+                    CambiarHoras(nuevo);
+                }
+            };
+            // 1.4.3: el clic izquierdo solo elige (y arrastra); las opciones, con el derecho.
+            lienzo.FranjaClic += f => ActualizarBotonesSemana();
+            lienzo.FranjaMenu += f =>
             {
                 ActualizarBotonesSemana();
                 // Solo para verla no hay opciones: los datos salen al pasar el raton.
@@ -654,7 +667,8 @@ namespace DigLab
                     CambiarHoras();
                 }
             };
-            lienzo.HuecosSeleccionados += rangos => MostrarMenuHueco();
+            lienzo.HuecosSeleccionados += rangos => ActualizarBotonesSemana();
+            lienzo.HuecosMenu += rangos => MostrarMenuHueco();
             lienzo.HuecoDobleClic += (dia, hora) => PonerEligiendo(dia, hora);
             lienzo.SelectionChanged += (s, e) => ActualizarBotonesSemana();
             contenedorSemana.Controls.Add(lienzo);
@@ -2320,11 +2334,11 @@ namespace DigLab
         // =====================================================================
 
         // Cortas a proposito: a 1366 caben en dos lineas entre los botones y "Mas acciones".
-        private const string LeyendaPreparacion = "Arrastra o usa Ctrl+clic para elegir cuadros; clic en una clase: sus opciones. En rojo, lo que choca.";
+        private const string LeyendaPreparacion = "Arrastra o usa Ctrl+clic para elegir cuadros; clic derecho: opciones. En rojo, lo que choca.";
         // Si la de arriba no cabe en dos lineas (ventanas estrechas).
-        private const string LeyendaPreparacionCorta = "Arrastra para elegir cuadros; clic en una clase: sus opciones.";
+        private const string LeyendaPreparacionCorta = "Arrastra para elegir cuadros; clic derecho: opciones.";
         // Con "Imprimir PDF" en la fila, a 1366 quedan unos 160 px: esta cabe en dos lineas.
-        private const string LeyendaPreparacionMinima = "Arrastra para elegir cuadros; clic: opciones.";
+        private const string LeyendaPreparacionMinima = "Arrastra para elegir; clic derecho: opciones.";
         private const string LeyendaLectura = "Pasa el ratón por una clase para ver sus datos. En rojo, lo que choca.";
         // Si "Imprimir PDF" cabe en la fila del laboratorio (si no, sale en "Mas acciones").
         private bool imprimirEnLaFila = true;
@@ -2554,7 +2568,8 @@ namespace DigLab
             ayuda.SetToolTip(lblLeyenda, prep
                 ? "Un cuadro por hora. Arrastra o usa Ctrl+clic para elegir cuadros y pulsa «Poner clase...»: la clase se pone todas las semanas.\n"
                   + "Encima de otra clase de este laboratorio, la reemplaza (antes te pregunta): se le quita solo lo que se cruza, y eso queda en «Falta asignar».\n"
-                  + "Clic en una clase: sus opciones (cambiar sus horas, quitarlas, cambiar su docente...). Doble clic: cambiar sus horas.\n"
+                  + "Clic derecho en una clase: sus opciones (cambiar sus horas, quitarlas, cambiar su docente...). Doble clic: cambiar sus horas.\n"
+                  + "Arrastra una clase desde su nombre para moverla, o jala ▼ (abajo) para alargarla o acortarla.\n"
                   + "Cada docente tiene su color, el mismo en todo DigLab. Haz clic en su nombre, debajo, para ver solo sus clases (otro clic, todas).\n"
                   + "En rojo, las clases que chocan (la misma persona docente o el mismo grupo a la misma hora en otro laboratorio): no dejan aplicar."
                 : "Un cuadro por hora. Pasa el ratón por una clase para ver quién la da, la materia y el grupo.\n"
@@ -3158,7 +3173,7 @@ namespace DigLab
             btnQuitarHoras.Enabled = hay;
         }
 
-        /// <summary>Clic en una clase de la semana de la preparacion: sus opciones, como en Horario semanal.</summary>
+        /// <summary>Clic derecho en una clase de la semana de la preparacion (1.4.3): sus opciones, como en Horario semanal.</summary>
         private void MostrarMenuFranja(FranjaInfo franja)
         {
             franjaEnMenu = franja;
@@ -3521,6 +3536,12 @@ namespace DigLab
         /// <summary>"Cambiar horas..." (boton, menu y doble clic): el dia, las horas o la clase de las horas elegidas.</summary>
         private void CambiarHoras()
         {
+            CambiarHoras(null);
+        }
+
+        /// <param name="propuesta">Arrastradas en la cuadricula (1.4.3): el dia y las horas nuevos, ya puestos en el dialogo; null, como siempre.</param>
+        private void CambiarHoras(RangoHueco propuesta)
+        {
             FranjaInfo elegida = lienzo.Seleccionada ?? franjaEnMenu;
             if (!Editable || elegida == null || Permisos.Bloquear(this, "Cambiar unas horas del horario en preparacion"))
             {
@@ -3539,6 +3560,11 @@ namespace DigLab
             FranjaCiclo nueva;
             using (DialogoHorasDePlantilla dialogo = new DialogoHorasDePlantilla(() => leido, ClasesDeLaPlantilla(), laboratorio, carga, actual, null, null, null))
             {
+                if (propuesta != null)
+                {
+                    dialogo.ProponerHoras(propuesta.Dia, propuesta.Inicio, propuesta.Fin);
+                }
+
                 if (dialogo.ShowDialog(this) != DialogResult.OK)
                 {
                     return;
@@ -4586,6 +4612,16 @@ namespace DigLab
             cboFin.TextChanged += (s, e) => RevisarChoques();
             RevisarChoques();
             ActiveControl = existente != null ? (Control)cboInicio : selector;
+        }
+
+        /// <summary>Arrastradas en la cuadricula (1.4.3): el dia y las horas nuevos ya puestos; se guardan con «Guardar», como siempre.</summary>
+        public void ProponerHoras(int dia, TimeSpan inicio, TimeSpan fin)
+        {
+            List<OpcionCombo> dias = TextosDelHorario.DiasParaElegir(existente != null ? existente.DiaSemana : (int?)null);
+            EstiloHorarios.Rellenar(cboDia, dias, dias.Any(d => d.Id == dia) ? dia : 1);
+            cboInicio.Text = HorariosDatos.Hora(inicio);
+            cboFin.Text = HorariosDatos.Hora(fin);
+            RevisarChoques();
         }
 
         /// <summary>Una nueva con una clase ya elegida (la traida de "Falta asignar" con «Ponerla...»).</summary>

@@ -1,8 +1,23 @@
 # DigLab: lo primero al abrir este proyecto
 
-## ⚠ Tarea pendiente en la escuela: aplicar db/30 y db/31 antes de publicar DigLab 1.4.1
+## Cómo está la escuela (30/11/2026)
 
-**Estado: PENDIENTE** (24/11/2026). Ni la 1.3.5 ni la 1.4.0 se publicaron en la escuela: va directo la 1.4.1, que no trae migraciones propias.
+- **Base:** migraciones hasta la db/31 (ver abajo). **DigLab 1.4.1 publicada** por el usuario desde MASTER01 el 30/11/2026, en «Equipos y versiones».
+- **Cuentas master:** solo **MASTER01** («Master DigLab», tipo 3, sin grupo). La dio de alta el 30/11/2026 un guion directo en la base, a pedido del usuario; su contraseña la tecleó la persona y no está escrita en ningún lado. El usuario entró con ella a la 1.4.1. Respaldo previo: `C:\DigLab-respaldos\usuarios-antes-de-MASTER01-20261130-131630.sql`.
+- **Grupos:** «Sistemas Computacionales» (id 1), creado el 30/11/2026 a nombre de MASTER01 con su historial. Tiene los 5 laboratorios: DESARROLLO DE SOFTWARE, el único activo, y BASE DE DE DATOS, CISCO, MULTIDICIPLINARIO y SISTEMAS PROGRAMABLES, que están dados de baja. También tiene a **ADMIN001** («Administrador DigBit»), que así dejó de ser master. Las 6 plantillas de horario de antes de los grupos (Próximo ciclo: ids 4, 25, 29, 31, 32 y 34) también pasaron a ese grupo. Ya no queda nada «sin grupo». Respaldos previos en `C:\DigLab-respaldos\`: `grupos-antes-de-sistemas-20261130-134050.sql` y `labs-a-sistemas-antes-20261130-140831.sql`.
+- **Servidor saturado:** el 30/11/2026 tenía `max_connections` 151, 141 conexiones abiertas, un máximo usado de 152 y `wait_timeout` 28800 (8 h). Por eso salía a ratos «Too many connections». La 1.3.5 y la 1.4.0 cierran las conexiones que no usan. **Con los equipos en la 1.4.1 bajó:** el 01/12/2026 a las 12:19 había 21 conexiones en todo el servidor, 10 de ellas de `teschi_otru`, y ninguna llevaba más de 10 minutos sin hacer nada. Si vuelve a subir, quien administre el servidor tendría que bajar `wait_timeout` o subir `max_connections`.
+- **1.4.2 publicada** por el usuario el 01/12/2026, desde MASTER01. Falta comprobar en uso lo nuevo (ver la lista de abajo). El instalador está en `E:\DigLab 1.4.2\DigLab-Setup.exe` y en `instalador\DigLab-Setup.exe`, con SHA256 `463BE76A9D321CE56A807626FFEAB502208C60F2184C81CADD87CC6D7BE7CD0B` (se volvió a armar a las 14:08 con lo de los laboratorios deshabilitados; el de antes no se publicó). Lo armó `crear_setup.ps1` con `-Servidor sql.teschi.edu.mx -Base teschi_otru -Usuario teschi_otru`. Compila sin advertencias, pero no se probó funcionando contra una base: lo nuevo se prueba al publicarla. Trae:
+  - El master es una lista (Grupos › «Masters...», `configuracion.cuentas_master`) y no cualquier administrador sin grupo. Un administrador sin grupo que no es master no entra. Sin migración.
+  - «Reiniciar el equipo» en el inicio de sesión del kiosco.
+  - Reiniciar los equipos desde Mantenimiento («Reiniciar sus equipos...», «Reiniciar todos...») y desde «Equipos y versiones». Es una orden nueva, `reiniciar` en `ordenes_equipos`, que la 1.4.1 ignora.
+  - Los laboratorios deshabilitados ya no salen en el panel del master. El usuario no quiere que los vea el asesor. Siguen en Grupos y, al entrar al grupo, en Laboratorios, donde se pueden volver a habilitar. El panel de los administradores de grupo ya los ocultaba.
+  - Para compilar en `DESKTOP-3FHK0UO` se instalaron Build Tools 2022 e Inno Setup 7.1.1 (este para el usuario: `%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe`, que se le pasa a `crear_setup.ps1` con `-Inno`).
+
+## ✓ Tarea de la escuela: aplicar db/30 y db/31 antes de publicar DigLab 1.4.1
+
+**Estado: HECHA el 30/11/2026**, con `deploy/migrar_bd.ps1` y la cuenta `teschi_otru`. El guion respaldó la base en `teschi_otru-20261130-130656.sql` (36 MB; sin rutinas ni eventos, que esa cuenta no puede volcar y la base no tiene; movido de la USB a `C:\DigLab-respaldos` en la computadora `DESKTOP-3FHK0UO`), la revisión salió sin bloqueos y todas las migraciones dijeron «ok», con los AVISO de permisos de siempre. Comprobado después solo leyendo: las cinco tablas existen desde el 30/11/2026 a las 13:08 (hora de México), vacías, y también las columnas `laboratorios_kiosco.al_terminar`, `suspensiones.grupos_idgrupos` y `ciclos_preliminares.grupo_labs`. No hay que volver a aplicarlas. La 1.4.1 ya se publicó.
+
+Ni la 1.3.5 ni la 1.4.0 se publicaron en la escuela: va directo la 1.4.1, que no trae migraciones propias.
 
 - **`db/30_equipos.sql`** crea dos tablas: `equipos_estado` y `laboratorios_kiosco` (con su columna `al_terminar`).
 - **`db/31_grupos.sql`** crea tres tablas (`grupos_laboratorios`, `laboratorios_grupo` y `usuarios_grupo`). También agrega una columna vacía a `suspensiones` y otra a `ciclos_preliminares`.
@@ -12,8 +27,6 @@ Ninguna de las dos cambia datos. Sin ellas la 1.4.1 funciona, pero sin Mantenimi
 **Cómo aplicarlas:** igual que la db/29 de abajo (pasos 1 a 4). En la consulta del paso 2 van las tablas `equipos_estado` y `grupos_laboratorios`. `deploy/migrar_bd.ps1` ya las incluye y respalda la base antes. Las dos se probaron el 23/11/2026 en la VM con MariaDB 5.5 y la cuenta `teschi_otru`; sale el AVISO de permisos de siempre.
 
 **Después:** se publica `instalador/DigLab-Setup.exe` (1.4.1) desde un equipo de la administración, que todavía tiene la 1.3.4: Laboratorios › «Versión de DigLab...». En adelante, las versiones las publica la administración general (el master) desde su panel, en «Equipos y versiones».
-
-Al terminar, cambia este estado por «HECHA el dd/mm/aaaa».
 
 ## ✓ Tarea de la escuela: aplicar db/29 antes de instalar DigLab 1.3
 
@@ -58,5 +71,6 @@ Hazlo en una computadora de la escuela que tenga este repositorio y llegue a la 
 
 - Responde en español. El programa se llama DigLab (antes DigBit; ver README.md).
 - No escribas en la base de la escuela salvo esta tarea, y solo con el respaldo que hace `migrar_bd.ps1`.
+- **Cliente de MySQL para la base de la escuela (MariaDB 5.5.68):** usa el de MariaDB 5.5.68 (zip oficial de mariadb.org). El `mysqldump` de MariaDB 10.2 o posterior falla con «Unknown column 'generation_expression'», y `migrar_bd.ps1` se detiene sin respaldo (pasó el 30/11/2026). En la computadora `DESKTOP-3FHK0UO` está en `%LOCALAPPDATA%\Programs\MariaDB\mariadb-5.5.68-winx64\bin` y en el PATH del usuario.
 - Copia de pruebas: `docs/copia-de-pruebas.md` explica cómo el profe, con root, copia `teschi_otru` a `teschi_pruebas` en el mismo servidor y crea el usuario `teschi_observa`. Ese usuario solo puede leer `teschi_otru` y en la copia puede todo. Las pruebas que escriben van en `teschi_pruebas`, y solo cuando el usuario lo pida; en `teschi_otru`, nunca. La contraseña de `teschi_observa` tampoco se escribe en archivos, commits ni conversación.
 - Los pendientes y las decisiones están en `docs/pendientes.md` (para la 1.3, los puntos 1m, 1n y 1o). Cómo instalar: `INSTALAR.md`.

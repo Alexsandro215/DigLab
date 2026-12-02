@@ -59,6 +59,8 @@ namespace DigLab.Vigilante
         private static readonly TimeSpan EsperaOrdenes = TimeSpan.FromSeconds(40);
         private const string ArgumentoOrdenes = "--revisar-ordenes";
         private const int CodigoApagar = 20;
+        // "Reiniciar sus equipos..." / "Reiniciar todos..." (DigLab 1.4.2).
+        private const int CodigoReiniciar = 21;
         private const int SegundosAvisoEnUso = 120;
         private const int SegundosAvisoLibre = 15;
         private static readonly Random Azar = new Random();
@@ -83,8 +85,18 @@ namespace DigLab.Vigilante
         // 2026-11-23): al terminar cada clase, cerrar la sesion y suspender en lugar de
         // reiniciar. Llega con las ordenes, cada minuto; mientras no llega, se reinicia.
         private volatile bool suspenderAlTerminar;
+        // Una orden de suspender de la administracion (DigLab 1.4.3) que este equipo aun no cumple
+        // porque alguien lo usa: se cumple al quedar libre o al terminar la clase (en lugar de
+        // reiniciar). Null si no hay.
+        private volatile string ordenSuspender;
         // Ya hay una suspension esperando a que el equipo vuelva al inicio de sesion.
         private int suspendiendo;
+
+        /// <summary>Al terminar la clase se cierra la sesion y se suspende: lo eligio la administracion para el laboratorio, o mando suspender.</summary>
+        private bool SuspenderAlTerminarAhora
+        {
+            get { return suspenderAlTerminar || ordenSuspender != null; }
+        }
 
         // Lo que el vigilante RECUERDA de la sesion vigente. El archivo lo puede
         // tocar el alumno (tiene permiso de escritura sobre la carpeta): si lo
@@ -568,6 +580,9 @@ namespace DigLab.Vigilante
         ///   APAGAR id      se apaga con shutdown.exe y el aviso de Windows: 2 minutos si alguien
         ///                  usa el equipo, unos segundos si esta libre. Cada orden se cumple una
         ///                  vez (HKLM\SOFTWARE\DigLab\OrdenCumplida) y queda en su estado.
+        ///   REINICIAR id   lo mismo, pero se reinicia (1.4.2).
+        ///   SUSPENDER id   se suspende si esta libre; si alguien lo usa, al terminar su clase
+        ///                  (cerrando su sesion, en lugar de reiniciar). Una vez por orden (1.4.3).
         ///   ACTUALIZAR id  "Actualizar ya": se busca e instala la version nueva sin esperar.
         ///   KIOSCO SI|NO   si se volvio a poner el kiosco y este equipo lo tenia quitado (el
         ///                  escritorio abierto sin bitacora), se reinicia con aviso.
@@ -590,12 +605,14 @@ namespace DigLab.Vigilante
                 // La base sin db/29 (codigo 3): se vuelve a mirar en 10 minutos, no cada minuto.
                 sinTabla = codigo == 3;
                 // Al log solo cuando cambia: cada minuto, "Sin ordenes" lo llenaria.
-                AnotarOrden("Ordenes de la administracion: " + resultado.Replace('\n', ' ').Replace('\r', ' '), codigo == 0 || codigo == 3 || codigo == CodigoApagar);
-                if (codigo != 0 && codigo != CodigoApagar)
+                AnotarOrden("Ordenes de la administracion: " + resultado.Replace('\n', ' ').Replace('\r', ' '),
+                    codigo == 0 || codigo == 3 || codigo == CodigoApagar || codigo == CodigoReiniciar);
+                if (codigo != 0 && codigo != CodigoApagar && codigo != CodigoReiniciar)
                 {
                     return;
                 }
 
+                bool conSuspender = false;
                 foreach (string linea in dicho.Split('\n'))
                 {
                     string[] partes = linea.Trim().Split(' ');
@@ -609,6 +626,13 @@ namespace DigLab.Vigilante
                         case "APAGAR":
                             AtenderApagar(partes[1]);
                             break;
+                        case "REINICIAR":
+                            AtenderApagar(partes[1], true);
+                            break;
+                        case "SUSPENDER":
+                            conSuspender = true;
+                            AtenderSuspender(partes[1]);
+                            break;
                         case "ACTUALIZAR":
                             AtenderActualizarYa(partes[1]);
                             break;
@@ -619,6 +643,14 @@ namespace DigLab.Vigilante
                             AtenderAlTerminar(partes[1] == "SUSPENDER");
                             break;
                     }
+                }
+
+                // La orden de suspender caduco (o la de apagar o reiniciar la tapa): ya no se espera.
+                if (!conSuspender && ordenSuspender != null)
+                {
+                    Log.Info("La orden de suspender " + ordenSuspender + " ya no esta vigente: este equipo ya no la espera.");
+                    ordenSuspender = null;
+                    EscribirAlTerminar();
                 }
             }
             catch (Exception ex)
@@ -677,39 +709,94 @@ namespace DigLab.Vigilante
             return " --estado " + (HayEscritorioEnConsola() ? "escritorio" : "libre");
         }
 
-        private void AtenderApagar(string orden)
+        /// <summary>Una orden de apagar (o de reiniciar, 1.4.2) de la administracion, una sola vez.</summary>
+        private void AtenderApagar(string orden, bool reiniciar = false)
         {
             if (OrdenYaCumplida(orden))
             {
                 return;
             }
 
+            string verbo = reiniciar ? "reiniciaria" : "apagaria";
             string porQue;
             bool libre = EquipoLibre(out porQue);
             int segundos = libre ? SegundosAvisoLibre : SegundosAvisoEnUso;
             if (simular)
             {
-                Log.Aviso("SIMULACION: aqui se apagaria el equipo (orden " + orden + " de la administracion, en " + segundos + " s"
+                Log.Aviso("SIMULACION: aqui se " + verbo + " el equipo (orden " + orden + " de la administracion, en " + segundos + " s"
                     + (libre ? "" : "; " + porQue) + ").");
                 MarcarOrdenCumplida(orden);
                 return;
             }
 
-            Log.Info("La administracion mando apagar los equipos (orden " + orden + "): se apaga en " + segundos + " s"
-                + (libre ? "." : " (" + porQue + "; Windows le avisa)."));
+            Log.Info("La administracion mando " + (reiniciar ? "reiniciar" : "apagar") + " los equipos (orden " + orden + "): se "
+                + (reiniciar ? "reinicia" : "apaga") + " en " + segundos + " s" + (libre ? "." : " (" + porQue + "; Windows le avisa)."));
             MarcarOrdenCumplida(orden);
-            if (!Apagar(segundos))
+            if (!EjecutarShutdown(reiniciar ? ArgumentosDeReinicioPorOrden(segundos) : ArgumentosDeApagado(segundos)))
             {
                 // Que se reintente en la siguiente vuelta.
                 OlvidarOrdenCumplida();
                 return;
             }
 
-            // En su estado, para Mantenimiento: la cumplio y se esta apagando. Una conexion
-            // mas, una sola vez por orden.
+            // En su estado, para Mantenimiento: la cumplio y se esta apagando (o reiniciando). Una
+            // conexion mas, una sola vez por orden.
             int codigo;
             string dicho;
-            LanzarDigLab(RutaDigLab(), ArgumentoOrdenes + " --estado apagando --cumplida " + orden, EsperaOrdenes, out codigo, out dicho);
+            LanzarDigLab(RutaDigLab(), ArgumentoOrdenes + " --estado " + (reiniciar ? "reiniciando" : "apagando") + " --cumplida " + orden,
+                EsperaOrdenes, out codigo, out dicho);
+        }
+
+        /// <summary>
+        /// Una orden de suspender de la administracion (1.4.3), una sola vez: si nadie usa el equipo,
+        /// se suspende ya; si alguien lo usa, se espera a que termine su clase (AlTerminarLaClase
+        /// cierra su sesion y suspende, en lugar de reiniciar) o a que quede libre (cada minuto se
+        /// vuelve a mirar). A nadie se le corta.
+        /// </summary>
+        private void AtenderSuspender(string orden)
+        {
+            if (SuspensionYaCumplida(orden))
+            {
+                if (ordenSuspender != null)
+                {
+                    ordenSuspender = null;
+                    EscribirAlTerminar();
+                }
+
+                return;
+            }
+
+            bool nueva = ordenSuspender != orden;
+            ordenSuspender = orden;
+            if (nueva)
+            {
+                // Para que DigLab, en la sesion del estudiante, no reinicie al terminar la clase.
+                EscribirAlTerminar();
+            }
+
+            string porQue;
+            if (!EquipoLibre(out porQue))
+            {
+                if (nueva)
+                {
+                    Log.Info("La administracion mando suspender los equipos (orden " + orden + "): " + porQue
+                        + "; se suspende al terminar su clase o al quedar libre.");
+                }
+
+                return;
+            }
+
+            if (simular)
+            {
+                Log.Aviso("SIMULACION: aqui se suspenderia el equipo (orden " + orden + " de la administracion).");
+                MarcarSuspensionCumplida(orden);
+                ordenSuspender = null;
+                EscribirAlTerminar();
+                return;
+            }
+
+            Log.Info("La administracion mando suspender los equipos (orden " + orden + "): este equipo esta libre, se suspende.");
+            ProgramarSuspension(EsperaParaSuspenderLibre);
         }
 
         /// <summary>"Actualizar ya" de la administracion: se busca e instala ya (si nadie usa el equipo), una vez por orden.</summary>
@@ -781,9 +868,14 @@ namespace DigLab.Vigilante
             return "/s /f /t " + segundos + " /d p:0:0 /c \"DigLab: " + mensaje + "\"";
         }
 
-        private static bool Apagar(int segundos)
+        /// <summary>Como ArgumentosDeApagado, pero reiniciar (/r): "Reiniciar sus equipos..." de la administracion (1.4.2).</summary>
+        internal static string ArgumentosDeReinicioPorOrden(int segundos)
         {
-            return EjecutarShutdown(ArgumentosDeApagado(segundos));
+            string mensaje = segundos >= 60
+                ? "La administración reinicia los equipos del laboratorio. Guarda tu trabajo: este equipo se reinicia en "
+                  + (segundos / 60) + " minutos."
+                : "La administración reinicia los equipos del laboratorio.";
+            return "/r /f /t " + segundos + " /d p:0:0 /c \"DigLab: " + mensaje + "\"";
         }
 
         /// <summary>shutdown.exe con esos argumentos. True si quedo en marcha (o ya habia uno en marcha).</summary>
@@ -888,6 +980,42 @@ namespace DigLab.Vigilante
             catch (Exception)
             {
                 // Se intentara con la marca puesta: la orden caduca sola.
+            }
+        }
+
+        // Aparte de OrdenCumplida: una orden de suspender vale todo el dia y el equipo sigue encendido
+        // (no se reinicia), asi que si la marca la pisara una de apagar, al despertar se volveria a suspender.
+        private const string ValorSuspension = "SuspensionCumplida";
+
+        private static bool SuspensionYaCumplida(string orden)
+        {
+            try
+            {
+                using (RegistryKey equipo = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey clave = equipo.OpenSubKey(ClaveDigLab))
+                {
+                    return clave != null && Convert.ToString(clave.GetValue(ValorSuspension)) == orden;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static void MarcarSuspensionCumplida(string orden)
+        {
+            try
+            {
+                using (RegistryKey equipo = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey clave = equipo.CreateSubKey(ClaveDigLab))
+                {
+                    clave.SetValue(ValorSuspension, orden, RegistryValueKind.String);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Aviso("No se pudo anotar la orden de suspender " + orden + " como cumplida: " + ex.Message);
             }
         }
 
@@ -1132,7 +1260,7 @@ namespace DigLab.Vigilante
                 {
                     // Con "suspender", DigLab cierra la sesion al terminar la clase (no reinicia);
                     // si se adelanto al vigilante, el equipo se suspende igual.
-                    bool alTerminar = suspenderAlTerminar && motivo == "SessionLogoff"
+                    bool alTerminar = SuspenderAlTerminarAhora && motivo == "SessionLogoff"
                         && DateTime.Now >= recordada.FinLocal - TimeSpan.FromSeconds(30);
                     Log.Info("Sesion de Windows " + sesionWindows + " (" + motivo + "): se olvida la sesion recordada de "
                         + recordada.Usuario + " y se borra su traspaso.");
@@ -1141,7 +1269,7 @@ namespace DigLab.Vigilante
                     if (alTerminar && !simular)
                     {
                         Log.Info("Termino la clase y DigLab cerro la sesion: el equipo se suspende al volver al inicio de sesion.");
-                        ProgramarSuspension();
+                        ProgramarSuspension(EsperaParaSuspender);
                     }
                 }
             }
@@ -1158,12 +1286,12 @@ namespace DigLab.Vigilante
         {
             if (simular)
             {
-                Log.Aviso("SIMULACION: aqui se " + (suspenderAlTerminar ? "cerraria la sesion y se suspenderia" : "reiniciaria")
+                Log.Aviso("SIMULACION: aqui se " + (SuspenderAlTerminarAhora ? "cerraria la sesion y se suspenderia" : "reiniciaria")
                     + " el equipo (termino la clase de " + sesion.Usuario + ", sesion de Windows " + sesion.SesionWindows + ").");
             }
-            else if (suspenderAlTerminar && CerrarParaSuspender(sesion))
+            else if (SuspenderAlTerminarAhora && CerrarParaSuspender(sesion))
             {
-                ProgramarSuspension();
+                ProgramarSuspension(EsperaParaSuspender);
             }
             else
             {
@@ -1240,6 +1368,9 @@ namespace DigLab.Vigilante
         // kiosco (el inicio automatico de Windows) antes de suspender.
         private static readonly TimeSpan EsperaParaSuspender = TimeSpan.FromSeconds(45);
 
+        // Con la orden de suspender y el equipo libre: casi ya.
+        private static readonly TimeSpan EsperaParaSuspenderLibre = TimeSpan.FromSeconds(5);
+
         /// <summary>Lo que eligio la administracion para este laboratorio, en memoria y en el archivo para DigLab.</summary>
         private void AtenderAlTerminar(bool suspender)
         {
@@ -1250,10 +1381,19 @@ namespace DigLab.Vigilante
             }
 
             suspenderAlTerminar = suspender;
+            EscribirAlTerminar();
+        }
+
+        /// <summary>
+        /// Deja a DigLab, junto a DigLab.exe, que hacer al terminar la clase: "suspender" si lo eligio
+        /// la administracion o si hay una orden de suspender pendiente; si no, "reiniciar".
+        /// </summary>
+        private void EscribirAlTerminar()
+        {
             try
             {
                 string ruta = Path.Combine(Path.GetDirectoryName(RutaDigLab()) ?? "", ArchivoAlTerminar);
-                string texto = suspender ? "suspender" : "reiniciar";
+                string texto = SuspenderAlTerminarAhora ? "suspender" : "reiniciar";
                 if (!File.Exists(ruta) || File.ReadAllText(ruta).Trim() != texto)
                 {
                     File.WriteAllText(ruta, texto, new UTF8Encoding(false));
@@ -1285,10 +1425,12 @@ namespace DigLab.Vigilante
 
         /// <summary>
         /// Espera a que el equipo vuelva al inicio de sesion y lo suspende, si mientras tanto nadie
-        /// registro su bitacora. Si Windows no lo suspende (un equipo sin suspension, o con la
-        /// "espera moderna"), se queda en el inicio de sesion: la sesion del estudiante ya se cerro.
+        /// registro su bitacora ni abrio el escritorio. Si Windows no lo suspende (un equipo sin
+        /// suspension, o con la "espera moderna"), se queda en el inicio de sesion: la sesion del
+        /// estudiante ya se cerro. Antes deja en su estado "suspendido" (y la orden de suspender que
+        /// cumple, si la hay), para Mantenimiento.
         /// </summary>
-        private void ProgramarSuspension()
+        private void ProgramarSuspension(TimeSpan espera)
         {
             if (Interlocked.Exchange(ref suspendiendo, 1) == 1)
             {
@@ -1299,7 +1441,7 @@ namespace DigLab.Vigilante
             {
                 try
                 {
-                    await Task.Delay(EsperaParaSuspender).ConfigureAwait(false);
+                    await Task.Delay(espera).ConfigureAwait(false);
                     lock (candado)
                     {
                         if (recordada != null || SesionActiva.Leer() != null)
@@ -1309,6 +1451,26 @@ namespace DigLab.Vigilante
                         }
                     }
 
+                    string porQue;
+                    if (!EquipoLibre(out porQue))
+                    {
+                        Log.Info("Antes de suspender, " + porQue + ": el equipo no se suspende.");
+                        return;
+                    }
+
+                    // La orden que cumple (si la hay), una sola vez: al despertar no se vuelve a suspender.
+                    string orden = ordenSuspender;
+                    if (orden != null)
+                    {
+                        MarcarSuspensionCumplida(orden);
+                        ordenSuspender = null;
+                        EscribirAlTerminar();
+                    }
+
+                    int codigo;
+                    string dicho;
+                    LanzarDigLab(RutaDigLab(), ArgumentoOrdenes + " --estado suspendido" + (orden != null ? " --cumplida " + orden : ""),
+                        EsperaOrdenes, out codigo, out dicho);
                     Suspender();
                 }
                 catch (Exception ex)
@@ -1330,7 +1492,7 @@ namespace DigLab.Vigilante
                 return;
             }
 
-            Log.Info("Se suspende el equipo (termino la clase).");
+            Log.Info("Se suspende el equipo.");
             // Vuelve cuando el equipo despierta.
             if (!SetSuspendState(false, false, false))
             {

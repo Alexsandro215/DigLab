@@ -66,7 +66,7 @@ namespace DigLab
                 Location = new Point(Izquierda, 56),
                 Size = new Size(Ancho - 48, 40),
                 Text = "Cada administrador de un grupo solo ve y cambia los laboratorios de su grupo; los del mismo grupo comparten todo. "
-                    + "Quien no tiene grupo es la administración general (master) y ve todo. Los cambios se guardan al momento."
+                    + "La administración general (master) son las cuentas de «Masters...» y ve todo. Los cambios se guardan al momento."
             });
 
             // Los grupos.
@@ -144,7 +144,11 @@ namespace DigLab
             // administracion general y lo que salio de cualquier cambio), junto a Cerrar.
             int pie = FilaBotones + 38 + 14;
             Controls.Add(Linea(new Point(Izquierda, pie), new Size(Ancho - 2 * Izquierda, 1)));
-            int anchoPie = Ancho - 2 * Izquierda - 120 - 20;
+            // «Masters...» (DigLab 1.4.2): quienes son la administracion general, junto a la linea que los nombra.
+            int anchoPie = Ancho - 2 * Izquierda - 120 - 20 - 130 - 10;
+            Button btnMasters = EstiloHorarios.CrearBoton("Masters...", new Point(Ancho - 24 - 120 - 10 - 130, pie + 18), new Size(130, 40));
+            btnMasters.Click += (s, e) => ElegirMasters();
+            Controls.Add(btnMasters);
             lblMaster = new Label
             {
                 AutoSize = false,
@@ -164,7 +168,20 @@ namespace DigLab
             Controls.Add(btnCerrar);
             ClientSize = new Size(Ancho, ClientSize.Height + EstiloAdmin.AireBajoBotones);
 
-            Shown += (s, e) => Leer(null);
+            Shown += (s, e) =>
+            {
+                // La primera vez con la 1.4.2, la lista de masters se fija con los de hoy (GruposDatos).
+                try
+                {
+                    GruposDatos.FijarListaDeMasters();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Fijar la lista de masters", ex);
+                }
+
+                Leer(null);
+            };
         }
 
         private static Label Linea(Point posicion, Size tamano)
@@ -486,10 +503,13 @@ namespace DigLab
             GrupoInfo grupo = GrupoElegido();
             CuentaDeGrupo cuenta = CuentaElegida();
             if (grupo == null || cuenta == null || Permisos.Bloquear(this, "Cambiar el grupo de un administrador o de una persona responsable")) return;
-            string detalle = cuenta.EsAdministrador
-                ? "Sin grupo, " + cuenta.Nombre + " pasa a ser administración general (master): verá y cambiará TODOS los laboratorios, "
-                  + "y podrá manejar los grupos. Si solo quieres cambiarlo de grupo, usa «Agregar al grupo...» en el otro grupo."
-                : "Sin grupo, " + cuenta.Nombre + " verá todos los laboratorios (sin poder cambiar nada).";
+            string detalle = !cuenta.EsAdministrador
+                ? "Sin grupo, " + cuenta.Nombre + " verá todos los laboratorios (sin poder cambiar nada)."
+                : mapa.ConListaDeMasters
+                    ? "Sin grupo, " + cuenta.Nombre + " no podrá entrar a DigLab hasta que lo agregues a otro grupo o lo marques en «Masters...». "
+                      + "Si solo quieres cambiarlo de grupo, usa «Agregar al grupo...» en el otro grupo."
+                    : "Sin grupo, " + cuenta.Nombre + " pasa a ser administración general (master): verá y cambiará TODOS los laboratorios, "
+                      + "y podrá manejar los grupos. Si solo quieres cambiarlo de grupo, usa «Agregar al grupo...» en el otro grupo.";
             if (!DialogoContrasenaAdmin.Confirmar(this, "¿Quitar a " + cuenta.Nombre + " del grupo «" + grupo.Nombre + "»?",
                 detalle, "Quitar del grupo", "Quitar a una cuenta de su grupo"))
             {
@@ -501,7 +521,8 @@ namespace DigLab
                 GruposDatos.PonerCuenta(cuenta.Id, cuenta.Nombre, null, grupo.Nombre, null);
                 lblError.Text = "";
                 if (Leer(grupo.Id))
-                    Listo(cuenta.Nombre + " ya no está en «" + grupo.Nombre + "»" + (cuenta.EsAdministrador ? ": ahora es administración general." : "."));
+                    Listo(cuenta.Nombre + " ya no está en «" + grupo.Nombre + "»"
+                    + (!cuenta.EsAdministrador ? "." : mapa.ConListaDeMasters ? ": no podrá entrar hasta que esté en un grupo o sea master." : ": ahora es administración general."));
             }
             catch (Exception ex)
             {
@@ -536,8 +557,10 @@ namespace DigLab
             }
             catch (Exception ex)
             {
-                // La cuenta ya se creo: sin grupo seria master. Se avisa fuerte.
-                Fallo("Poner en el grupo al administrador nuevo (la cuenta ya existe y, sin grupo, es administración general: agrégala al grupo)", ex);
+                // La cuenta ya se creo: sin grupo no entra (o, sin lista de masters, seria master). Se avisa fuerte.
+                Fallo(mapa.ConListaDeMasters
+                    ? "Poner en el grupo al administrador nuevo (la cuenta ya existe y, sin grupo, no puede entrar: agrégala al grupo)"
+                    : "Poner en el grupo al administrador nuevo (la cuenta ya existe y, sin grupo, es administración general: agrégala al grupo)", ex);
             }
 
             Leer(grupo.Id);
@@ -611,6 +634,59 @@ namespace DigLab
                     + "Si tiene DigLab abierto, que cierre sesión y vuelva a entrar con él: hasta entonces, "
                     + "DigLab no le aceptará su contraseña cuando se la pida para un cambio.",
                     "Usuario cambiado", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        /// <summary>
+        /// «Masters...» (pedido del 2026-11-30, DigLab 1.4.2): quienes son la administracion general.
+        /// Uno que estaba en un grupo sale de el; uno que deja de serlo se queda sin grupo y no entra
+        /// hasta que lo metan en uno. Pide la contrasena, como lo demas que da o quita acceso.
+        /// </summary>
+        private void ElegirMasters()
+        {
+            const string Accion = "Elegir quién es la administración general (master)";
+            if (Permisos.Bloquear(this, Accion)) return;
+            List<CuentaDeGrupo> administradores = mapa.Cuentas.Where(c => c.EsAdministrador && c.Activo).ToList();
+            HashSet<int> elegidos = DialogoMasters.Elegir(this, administradores, NombreDe);
+            if (elegidos == null)
+            {
+                return;
+            }
+
+            List<CuentaDeGrupo> entran = administradores.Where(c => elegidos.Contains(c.Id) && !c.EsMaster).ToList();
+            List<CuentaDeGrupo> salen = administradores.Where(c => !elegidos.Contains(c.Id) && c.EsMaster).ToList();
+            if (entran.Count == 0 && salen.Count == 0)
+            {
+                return;
+            }
+
+            List<string> cambios = new List<string>();
+            foreach (CuentaDeGrupo cuenta in entran)
+            {
+                cambios.Add(cuenta.Nombre + " pasa a ser master" + (cuenta.Grupo.HasValue ? " y sale de «" + NombreDe(cuenta.Grupo) + "»" : "") + ".");
+            }
+
+            foreach (CuentaDeGrupo cuenta in salen)
+            {
+                cambios.Add(cuenta.Nombre + " deja de ser master: no podrá entrar hasta que lo agregues a un grupo.");
+            }
+
+            if (!DialogoContrasenaAdmin.Confirmar(this, "¿Cambiar la administración general (master)?", string.Join(" ", cambios), "Guardar", Accion))
+            {
+                return;
+            }
+
+            try
+            {
+                GruposDatos.GuardarMasters(elegidos);
+                lblError.Text = "";
+                if (Leer(null))
+                    Listo("La administración general (master) ahora es: "
+                        + string.Join(", ", administradores.Where(c => elegidos.Contains(c.Id)).Select(c => c.Nombre)) + ". Lo verán la próxima vez que entren.");
+            }
+            catch (Exception ex)
+            {
+                Fallo(Accion, ex);
             }
         }
 
@@ -693,6 +769,93 @@ namespace DigLab
         }
     }
 
+    /// <summary>
+    /// Quienes son la administracion general (DigLab 1.4.2): los administradores activos, marcados los
+    /// que hoy son master. Devuelve los ids marcados, o null si se cancela. Siempre al menos uno, y
+    /// quien tiene la sesion no se puede desmarcar (GruposDatos.GuardarMasters lo vuelve a comprobar).
+    /// </summary>
+    internal class DialogoMasters : Form
+    {
+        private readonly CheckedListBox lista;
+        private readonly List<CuentaDeGrupo> cuentas;
+        private readonly Label lblError;
+
+        public static HashSet<int> Elegir(IWin32Window dueno, List<CuentaDeGrupo> cuentas, Func<int?, string> nombreDeGrupo)
+        {
+            using (DialogoMasters dialogo = new DialogoMasters(cuentas, nombreDeGrupo))
+            {
+                return dialogo.ShowDialog(dueno) == DialogResult.OK ? dialogo.Elegidos : null;
+            }
+        }
+
+        public HashSet<int> Elegidos { get; private set; }
+
+        private DialogoMasters(List<CuentaDeGrupo> cuentas, Func<int?, string> nombreDeGrupo)
+        {
+            this.cuentas = cuentas;
+            EstiloHorarios.PrepararDialogo(this, "Masters", new Size(620, 500));
+            Controls.Add(EstiloAdmin.TituloDialogo("Administración general (master)", 572));
+            Controls.Add(new Label
+            {
+                AutoSize = false,
+                Font = new DrawingFont("Century Gothic", 9.5F),
+                ForeColor = Color.FromArgb(80, 80, 80),
+                Location = new Point(24, 58),
+                Size = new Size(572, 58),
+                Text = "Marca las cuentas que son master: ven todo y manejan los grupos, las versiones y lo de toda la escuela. "
+                    + "Un administrador sin grupo que no es master no puede entrar. Si marcas a uno que está en un grupo, sale de él."
+            });
+            lista = new CheckedListBox
+            {
+                CheckOnClick = true,
+                Font = new DrawingFont("Century Gothic", 10F),
+                IntegralHeight = false,
+                Location = new Point(24, 122),
+                Size = new Size(572, 240)
+            };
+            foreach (CuentaDeGrupo cuenta in cuentas)
+            {
+                string donde = cuenta.EsMaster ? "master" : cuenta.Grupo.HasValue ? "en «" + nombreDeGrupo(cuenta.Grupo) + "»" : "sin grupo (no puede entrar)";
+                lista.Items.Add(cuenta.Nombre + "  (" + cuenta.Numero + ") — " + donde, cuenta.EsMaster);
+            }
+
+            lista.ItemCheck += (s, e) => lblError.Text = "";
+            Controls.Add(lista);
+            lblError = EstiloAdmin.LineaError(new Point(24, 368), 572, 40);
+            Controls.Add(lblError);
+            EstiloAdmin.BotonesDialogo(this, "Guardar", Aceptar);
+            ActiveControl = lista;
+        }
+
+        private void Aceptar()
+        {
+            HashSet<int> elegidos = new HashSet<int>();
+            for (int i = 0; i < cuentas.Count; i++)
+            {
+                if (lista.GetItemChecked(i))
+                {
+                    elegidos.Add(cuentas[i].Id);
+                }
+            }
+
+            if (elegidos.Count == 0)
+            {
+                lblError.Text = "Marca al menos una cuenta: la escuela no puede quedarse sin master.";
+                return;
+            }
+
+            CuentaDeGrupo yo = cuentas.FirstOrDefault(c => string.Equals(c.Numero, Datos_User.getUser() ?? "", StringComparison.OrdinalIgnoreCase));
+            if (yo != null && !elegidos.Contains(yo.Id))
+            {
+                lblError.Text = "No puedes quitarte a ti mismo: pídeselo a otro master.";
+                return;
+            }
+
+            Elegidos = elegidos;
+            DialogResult = DialogResult.OK;
+        }
+    }
+
     /// <summary>A quien agregar a un grupo: los administradores y las personas responsables que no estan en el.</summary>
     internal class DialogoElegirCuenta : Form
     {
@@ -733,7 +896,8 @@ namespace DigLab
             foreach (CuentaDeGrupo cuenta in cuentas)
             {
                 string donde = cuenta.EsMaster ? "administración general (master)"
-                    : cuenta.Grupo.HasValue ? "en «" + nombreDeGrupo(cuenta.Grupo) + "»" : "sin grupo";
+                    : cuenta.Grupo.HasValue ? "en «" + nombreDeGrupo(cuenta.Grupo) + "»"
+                    : cuenta.EsAdministrador ? "sin grupo (no puede entrar)" : "sin grupo";
                 lista.Items.Add(cuenta.Nombre + "  (" + cuenta.Numero + ") — " + (cuenta.EsAdministrador ? "administrador" : "responsable") + ", " + donde);
             }
 

@@ -33,16 +33,30 @@ namespace DigLab.conexion
         /// </summary>
         public bool CambiaElPasado;
 
+        /// <summary>
+        /// Es de otro laboratorio (1.4.3): la misma clase, la misma persona docente o el mismo
+        /// grupo que la que entra, a esa hora. Antes eso no dejaba ponerla; ahora se le quita alla.
+        /// </summary>
+        public bool OtroLaboratorio;
+        /// <summary>Con OtroLaboratorio: es la misma clase que entra (se pasa de laboratorio).</summary>
+        public bool MismaClase;
+        /// <summary>Con OtroLaboratorio y otra clase: "la misma persona docente", "el mismo grupo" o los dos.</summary>
+        public string PorQue = "";
+
         public int Minutos
         {
             get { return HorariosDatos.MinutosEntre(QuitaInicio, QuitaFin); }
         }
 
-        /// <summary>"Redes, 5A (Ana Ruiz) del lunes 08:00–10:00 (2 h)", como lo dice la confirmacion.</summary>
+        /// <summary>
+        /// "Redes, 5A (Ana Ruiz) del lunes 08:00–10:00 (2 h)", como lo dice la confirmacion; de otro
+        /// laboratorio, "... (2 h), en CISCO: la misma persona docente".
+        /// </summary>
         public string Describir()
         {
             return Materia + ", " + Grupo + " (" + Profesor + ") del " + HorariosDatos.NombresDia[DiaSemana].ToLowerInvariant() + " "
-                + HorariosDatos.Hora(QuitaInicio) + "–" + HorariosDatos.Hora(QuitaFin) + " (" + HorariosDatos.Duracion(Minutos) + ")";
+                + HorariosDatos.Hora(QuitaInicio) + "–" + HorariosDatos.Hora(QuitaFin) + " (" + HorariosDatos.Duracion(Minutos) + ")"
+                + (!OtroLaboratorio ? "" : ", en " + Laboratorio + (MismaClase ? ": es la misma clase, se pasa aquí" : ": " + PorQue));
         }
     }
 
@@ -559,7 +573,10 @@ namespace DigLab.conexion
         /// Las franjas de OTRAS clases activas del mismo laboratorio que se cruzan
         /// con esas horas algun dia en que se darian las dos (como ValidarFranjaEn)
         /// y que aun se dan desde el corte: las que ya terminaron no se tocan (si
-        /// chocan, siguen chocando, como antes).
+        /// chocan, siguen chocando, como antes). Desde 1.4.3 (pedido del 2026-12-01:
+        /// "que lo haga directo, advirtiendo que se cancelara"), tambien las de OTROS
+        /// laboratorios de la misma clase, la misma persona docente o el mismo grupo:
+        /// antes no dejaban ponerla (un choque) y habia que ir a quitarlas a mano.
         /// </summary>
         private static List<FranjaReemplazada> QueSeReemplaza(MySqlConnection conexion, MySqlTransaction transaccion, int? excluir, VentanaDeReemplazo v,
             int idLaboratorio, int diaSemana, TimeSpan inicio, TimeSpan fin)
@@ -579,25 +596,30 @@ namespace DigLab.conexion
             }
 
             using (MySqlCommand comando = new MySqlCommand(@"
-                SELECT h.idhorarios, h.clases_idclases, h.hora_inicio, h.hora_fin, l.nombre_laboratorio, m.nombre_materia, g.nombre_grupo,
-                       CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor
+                SELECT h.idhorarios, h.clases_idclases, h.hora_inicio, h.hora_fin, h.laboratorios_idlaboratorios, l.nombre_laboratorio,
+                       m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor,
+                       (c.usuarios_idusuarios = @Profesor) AS mismo_profesor, (c.grupos_idgrupos = @Grupo) AS mismo_grupo
                 FROM horarios h
                 INNER JOIN clases c       ON c.idclases = h.clases_idclases
                 INNER JOIN grupos g       ON g.idgrupos = c.grupos_idgrupos
                 INNER JOIN materias m     ON m.id_materia = c.materias_id_materia
                 INNER JOIN laboratorios l ON l.idlaboratorios = h.laboratorios_idlaboratorios
                 LEFT JOIN usuarios u      ON u.idusuarios = c.usuarios_idusuarios
-                WHERE h.laboratorios_idlaboratorios = @Lab AND h.dia_semana = @Dia
-                  AND h.idhorarios <> @Excluir AND c.idclases <> @Clase AND c.activa = 1
+                WHERE h.dia_semana = @Dia AND h.idhorarios <> @Excluir AND c.activa = 1
+                  AND ((h.laboratorios_idlaboratorios = @Lab AND c.idclases <> @Clase)
+                       OR (h.laboratorios_idlaboratorios <> @Lab
+                           AND (c.idclases = @Clase OR c.usuarios_idusuarios = @Profesor OR c.grupos_idgrupos = @Grupo)))
                   AND h.hora_inicio < @Fin AND h.hora_fin > @Inicio
                   AND " + cruce + @"
                   AND " + VigenciaFranjas.Hasta(v.ConVigencia) + @" >= @Corte
-                ORDER BY h.hora_inicio, h.idhorarios", conexion, transaccion))
+                ORDER BY (h.laboratorios_idlaboratorios = @Lab) DESC, h.hora_inicio, h.idhorarios", conexion, transaccion))
             {
                 comando.Parameters.AddWithValue("@Lab", idLaboratorio);
                 comando.Parameters.AddWithValue("@Dia", diaSemana);
                 comando.Parameters.AddWithValue("@Excluir", excluir ?? 0);
                 comando.Parameters.AddWithValue("@Clase", v.Clase.Id);
+                comando.Parameters.AddWithValue("@Profesor", v.Clase.ProfesorId);
+                comando.Parameters.AddWithValue("@Grupo", v.Clase.GrupoId);
                 comando.Parameters.AddWithValue("@Inicio", inicio);
                 comando.Parameters.AddWithValue("@Fin", fin);
                 comando.Parameters.AddWithValue("@Desde", v.Desde);
@@ -610,20 +632,28 @@ namespace DigLab.conexion
                         TimeSpan suInicio = LeerHora(reader["hora_inicio"]) ?? TimeSpan.Zero;
                         TimeSpan suFin = LeerHora(reader["hora_fin"]) ?? TimeSpan.Zero;
                         TramoHorario cruza = Cruce(suInicio, suFin, inicio, fin);
+                        int suLaboratorio = Convert.ToInt32(reader["laboratorios_idlaboratorios"], CultureInfo.InvariantCulture);
+                        int suClase = Convert.ToInt32(reader["clases_idclases"], CultureInfo.InvariantCulture);
+                        bool mismoProfesor = Convert.ToInt32(reader["mismo_profesor"], CultureInfo.InvariantCulture) == 1;
+                        bool mismoGrupo = Convert.ToInt32(reader["mismo_grupo"], CultureInfo.InvariantCulture) == 1;
                         lista.Add(new FranjaReemplazada
                         {
                             FranjaId = Convert.ToInt32(reader["idhorarios"], CultureInfo.InvariantCulture),
-                            ClaseId = Convert.ToInt32(reader["clases_idclases"], CultureInfo.InvariantCulture),
+                            ClaseId = suClase,
                             Materia = Texto(reader, "nombre_materia"),
                             Grupo = Texto(reader, "nombre_grupo"),
                             Profesor = Texto(reader, "profesor").Trim(),
-                            LaboratorioId = idLaboratorio,
+                            LaboratorioId = suLaboratorio,
                             Laboratorio = Texto(reader, "nombre_laboratorio"),
                             DiaSemana = diaSemana,
                             Inicio = suInicio,
                             Fin = suFin,
                             QuitaInicio = cruza.Inicio,
-                            QuitaFin = cruza.Fin
+                            QuitaFin = cruza.Fin,
+                            OtroLaboratorio = suLaboratorio != idLaboratorio,
+                            MismaClase = suClase == v.Clase.Id,
+                            PorQue = mismoProfesor && mismoGrupo ? "la misma persona docente y el mismo grupo"
+                                : mismoProfesor ? "la misma persona docente" : mismoGrupo ? "el mismo grupo" : ""
                         });
                     }
                 }
@@ -695,8 +725,9 @@ namespace DigLab.conexion
 
                 // Partida (CambiarFranjaDesdeEn con el primer trozo): sus recortes le
                 // tienen que caber al trozo de antes, que se queda con sus cancelaciones.
+                // En SU laboratorio (1.4.3: puede ser otro que el de la que entra).
                 List<DateTime> recortes = RecortesQueNoCaben(conexion, transaccion, CanceladasDesde(conexion, transaccion, q.FranjaId, enSuSitio ? hoy : v.Corte),
-                    franja, q.ClaseId, idLaboratorio, q.DiaSemana, restos[0].Inicio, restos[0].Fin, !enSuSitio);
+                    franja, q.ClaseId, q.LaboratorioId, q.DiaSemana, restos[0].Inicio, restos[0].Fin, !enSuSitio);
                 if (recortes.Count > 0)
                 {
                     return cual + Minuscula(TextoDeRecortesQueNoCaben(recortes, !enSuSitio));
@@ -708,7 +739,7 @@ namespace DigLab.conexion
                     : franja.FranjaDesde.HasValue && franja.FranjaDesde.Value > v.Corte ? franja.FranjaDesde : v.Corte;
                 foreach (TramoHorario trozo in restos)
                 {
-                    string choque = ValidarFranjaEn(conexion, transaccion, q.FranjaId, q.ClaseId, idLaboratorio, q.DiaSemana, trozo.Inicio, trozo.Fin,
+                    string choque = ValidarFranjaEn(conexion, transaccion, q.FranjaId, q.ClaseId, q.LaboratorioId, q.DiaSemana, trozo.Inicio, trozo.Fin,
                         suDesde, franja.FranjaHasta);
                     if (choque != null)
                     {
@@ -792,10 +823,16 @@ namespace DigLab.conexion
                 throw new InvalidOperationException(problema);
             }
 
+            // Cada una en SU laboratorio: desde 1.4.3 tambien las de otro (la misma clase, persona docente o grupo).
+            string aqui = quitadas.Any(q => q.OtroLaboratorio) ? NombreDeLaboratorio(conexion, transaccion, idLaboratorio) : null;
             foreach (FranjaReemplazada q in quitadas)
             {
-                string porque = "La reemplaza " + quienEntra + " de " + HistorialCambios.Horas(inicio, fin) + "; "
-                    + Duracion(q.Minutos) + " quedan en «Falta asignar».";
+                string porque = !q.OtroLaboratorio
+                    ? "La reemplaza " + quienEntra + " de " + HistorialCambios.Horas(inicio, fin) + "; " + Duracion(q.Minutos) + " quedan en «Falta asignar»."
+                    : q.MismaClase
+                        ? "Se pasa a " + aqui + " de " + HistorialCambios.Horas(inicio, fin) + "."
+                        : "Se cruza con " + quienEntra + " en " + aqui + " de " + HistorialCambios.Horas(inicio, fin) + " (" + q.PorQue + "); "
+                          + Duracion(q.Minutos) + " quedan en «Falta asignar».";
                 List<TramoHorario> restos = Restos(q.Inicio, q.Fin, inicio, fin);
                 if (restos.Count == 0)
                 {
@@ -803,7 +840,7 @@ namespace DigLab.conexion
                 }
                 else
                 {
-                    int primera = CambiarFranjaDesdeEn(conexion, transaccion, q.FranjaId, q.ClaseId, idLaboratorio, q.DiaSemana, restos[0].Inicio, restos[0].Fin,
+                    int primera = CambiarFranjaDesdeEn(conexion, transaccion, q.FranjaId, q.ClaseId, q.LaboratorioId, q.DiaSemana, restos[0].Inicio, restos[0].Fin,
                         v.Corte, porque);
                     if (restos.Count > 1)
                     {
@@ -812,14 +849,14 @@ namespace DigLab.conexion
                         FranjaGuardada antes = LeerFranjaGuardada(conexion, transaccion, primera);
                         DateTime? suDesde = antes == null ? (DateTime?)null : antes.FranjaDesde;
                         DateTime? suHasta = antes == null ? (DateTime?)null : antes.FranjaHasta;
-                        string conflicto = ValidarFranjaEn(conexion, transaccion, null, q.ClaseId, idLaboratorio, q.DiaSemana, restos[1].Inicio, restos[1].Fin, suDesde, suHasta,
+                        string conflicto = ValidarFranjaEn(conexion, transaccion, null, q.ClaseId, q.LaboratorioId, q.DiaSemana, restos[1].Inicio, restos[1].Fin, suDesde, suHasta,
                             null, primera);
                         if (conflicto != null)
                         {
                             throw new InvalidOperationException(TextoDeTrozo(q, restos[1], conflicto));
                         }
 
-                        int segunda = InsertarFranja(conexion, transaccion, q.ClaseId, idLaboratorio, q.DiaSemana, restos[1].Inicio, restos[1].Fin, suDesde, suHasta);
+                        int segunda = InsertarFranja(conexion, transaccion, q.ClaseId, q.LaboratorioId, q.DiaSemana, restos[1].Inicio, restos[1].Fin, suDesde, suHasta);
                         List<DateTime> canceladas = CopiarCanceladas(conexion, transaccion, primera, segunda, v.Corte);
                         if (HistorialCambios.Activo(conexion, transaccion))
                         {
@@ -833,7 +870,7 @@ namespace DigLab.conexion
                     }
                 }
 
-                InsertarPendiente(conexion, transaccion, q.ClaseId, q.Minutos, idLaboratorio, q.DiaSemana, q.QuitaInicio, q.QuitaFin, v.Corte,
+                InsertarPendiente(conexion, transaccion, q.ClaseId, q.Minutos, q.LaboratorioId, q.DiaSemana, q.QuitaInicio, q.QuitaFin, v.Corte,
                     MotivoDesplazada, quien, TextoDeClase(q.Materia, q.Grupo, q.Profesor), "las desplazó " + quienEntra);
             }
         }

@@ -1,0 +1,890 @@
+openapi: 3.0.3
+info:
+  title: DigLab API
+  version: 0.2.1
+  description: |
+    La API de DigLab: lo que hoy cada computadora hace directo contra la base de datos de la escuela,
+    hecho en el servidor. Este archivo es el contrato: primero se escribe y se revisa aquí, y de él
+    salen el código del servidor (NSwag) y, más adelante, el cliente de DigLab.
+
+    - Solo acepta conexiones desde las IP de la escuela (lo configura el servidor).
+    - El inicio de sesión será el mismo de hoy: SIIA o contraseña de DigLab (etapa 2).
+    - Los equipos se identifican con su nombre de Windows y su laboratorio, como ya están registrados.
+    - Las horas van con su zona (-06:00, la de DigLab). Las horas del día, como `HH:mm`.
+    - Los errores que se pueden explicar a la persona vienen en español, en `Error`.
+
+    **Estado:**
+    - `Salud` está implementado (0.1.0).
+    - `Equipos` y `Versiones` son la etapa 1: todo lo que un equipo hace sin sesión. El usuario la
+      aprobó el 01/12/2026 y está implementada (0.2.0).
+      - El kiosco hace su propia llamada.
+      - El instalador se sirve como archivo desde App_Data.
+      - Con servidor, el acceso de emergencia vale para cualquier administrador activo.
+    - 0.2.1 (01/12/2026): la orden de suspender de DigLab 1.4.3 (`ordenes.suspender`) y el
+      estado `suspendido`.
+
+    Inventario de todo lo que falta: `docs/inventario-endpoints.md`.
+
+servers:
+  - url: .
+    description: La misma dirección donde está publicada esta API
+
+tags:
+  - name: Salud
+    description: Si la API está funcionando y llega a la base de datos.
+  - name: Equipos
+    description: |
+      **Etapa 1.** Lo que hacen el kiosco y el vigilante de cada equipo del laboratorio
+      sin que nadie haya iniciado sesión. Hoy son 4 o 5 consultas directas por minuto y por equipo
+      (picos de 59 conexiones con ~50 equipos); aquí se juntan en una sola llamada por minuto.
+  - name: Versiones
+    description: '**Etapa 1.** Descargar el instalador de la versión vigente.'
+
+paths:
+  /v1/salud:
+    get:
+      tags: [Salud]
+      operationId: ObtenerSalud
+      summary: Si la API funciona y llega a la base
+      description: |
+        Sin sesión. Se conecta a la base y responde su versión y cuánto tardó. No dice nada que sirva
+        para entrar (ni el usuario ni la base): si no llega, solo el número del error de MariaDB
+        (1045 contraseña, 1040 servidor lleno, 1042 no se alcanza el servidor) o `configuracion`.
+      responses:
+        '200':
+          description: La API funciona y llega a la base.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+        '503':
+          description: La API funciona, pero no llega a la base (ver `baseDeDatos.error`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+
+  /v1/equipos/{nombre}/latido:
+    post:
+      tags: [Equipos]
+      operationId: Latido
+      summary: 'El vigilante deja su estado y recibe la situación del equipo'
+      description: |
+        Lo llama el vigilante de cada equipo una vez por minuto (más 0 a 20 s al azar, para que los
+        equipos de un laboratorio no lleguen juntos). Reemplaza a `DigLab.exe --revisar-ordenes`
+        (OrdenesEquiposDatos.RevisarParaElEquipo y EquiposDatos.Reportar).
+
+        - Guarda el estado del equipo (lo que ve Mantenimiento): un renglón por equipo que se
+          reescribe.
+        - Responde la situación completa del equipo, con las órdenes: apagar, reiniciar y suspender
+          solo si se mandaron **después** de que el equipo se encendió (por `segundosEncendido`,
+          comparado con la hora del servidor), para que un equipo que se reinició no lo vuelva a
+          hacer. Si hay de apagar, no se manda la de reiniciar; si hay de apagar o de reiniciar, no
+          se manda la de suspender.
+        - Cuando cumple una orden, lo dice en `ordenCumplida` (con estado `apagando`, `reiniciando`
+          o `suspendido`). La de suspender la cumple una vez: al despertar, el equipo no la vuelve
+          a cumplir (lo recuerda él, porque su tiempo encendido sigue contando).
+      parameters:
+        - $ref: '#/components/parameters/NombreDelEquipo'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReporteDelEquipo'
+      responses:
+        '200':
+          description: Se guardó el estado; esta es la situación del equipo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SituacionDelEquipo'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '404':
+          $ref: '#/components/responses/LaboratorioNoExiste'
+        '503':
+          $ref: '#/components/responses/BaseNoDisponible'
+
+  /v1/equipos/{nombre}/situacion:
+    get:
+      tags: [Equipos]
+      operationId: ObtenerSituacion
+      summary: 'La situación del equipo, para la pantalla del kiosco'
+      description: |
+        Lo que necesita la pantalla de inicio de sesión del kiosco, sin nadie con sesión: si hay
+        versión nueva o «actualizar ya», si el kiosco está quitado, la clase de ahora y los ajustes
+        públicos (SIIA y aviso de privacidad). Reemplaza las 3 o 4 consultas por minuto del kiosco
+        (Actualizador.BuscarNueva, HayOrdenParaEsteEquipo, EquiposDatos.KioscoQuitado,
+        HorariosDatos.ClaseEnCurso, InicioConSiia.LeerSinFallar).
+
+        - Mismo cuerpo que el latido, pero `ordenes.apagar` y `ordenes.reiniciar` siempre vienen
+          vacías: esas las atiende el vigilante.
+        - Con `If-None-Match` (el `ETag` de la respuesta anterior) responde **304** si nada cambió.
+          La API guarda la situación de cada laboratorio unos segundos y la comparte entre sus
+          equipos, así que 50 equipos preguntando cada minuto no son 50 consultas a la base.
+      parameters:
+        - $ref: '#/components/parameters/NombreDelEquipo'
+        - name: laboratorio
+          in: query
+          required: true
+          description: El nombre del laboratorio con que se instaló el equipo.
+          schema:
+            type: string
+            maxLength: 80
+        - name: If-None-Match
+          in: header
+          required: false
+          description: El `ETag` de la última situación recibida.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: La situación del equipo.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SituacionDelEquipo'
+        '304':
+          $ref: '#/components/responses/NoCambio'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '404':
+          $ref: '#/components/responses/LaboratorioNoExiste'
+        '503':
+          $ref: '#/components/responses/BaseNoDisponible'
+
+  /v1/laboratorios/{id}/copia-local:
+    get:
+      tags: [Equipos]
+      operationId: ObtenerCopiaLocal
+      summary: 'La copia del horario para trabajar sin conexión'
+      description: |
+        Lo que el kiosco guarda en `horario_local.xml` para seguir registrando bitácoras si se cae
+        la red (CacheHorario.Actualizar): las clases activas, las franjas del laboratorio que aún se
+        dan, las excepciones de 1 día atrás a 14 adelante, los equipos de los últimos 30 días y los
+        estudiantes activos no suspendidos (solo id y matrícula).
+
+        - Se pide cada 10 minutos, y al caerse o volver la red.
+        - Con `If-None-Match` responde **304** si no cambió (la firma también viene en
+          `SituacionDelEquipo.firmas.copiaLocal`, así que el equipo sabe si hace falta pedirla).
+        - Lleva matrículas y códigos de clase: por eso la API solo acepta las IP de la escuela.
+      parameters:
+        - $ref: '#/components/parameters/IdLaboratorio'
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: La copia del laboratorio.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CopiaLocal'
+        '304':
+          $ref: '#/components/responses/NoCambio'
+        '404':
+          $ref: '#/components/responses/LaboratorioNoExiste'
+        '503':
+          $ref: '#/components/responses/BaseNoDisponible'
+
+  /v1/equipos/{nombre}/emergencia:
+    get:
+      tags: [Equipos]
+      operationId: ObtenerEmergencia
+      summary: 'Lo que el equipo guarda para el acceso de emergencia'
+      description: |
+        Para abrir un equipo sin servidor, el vigilante guarda dos archivos junto a DigLab.exe, donde
+        un estudiante no escribe:
+        - `memorias_emergencia.txt`: las huellas PBKDF2 de las memorias USB de emergencia vigentes
+          (MemoriasEmergenciaDatos.HuellasVigentes).
+        - `admin_emergencia.txt`: el número y la huella de la contraseña del administrador que
+          publicó la versión vigente (AdminDeEmergencia.CopiarAlEquipo).
+
+        Nunca van en claro. Se pide cada 10 minutos, o al cambiar `SituacionDelEquipo.firmas.emergencia`.
+      parameters:
+        - $ref: '#/components/parameters/NombreDelEquipo'
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Las huellas vigentes.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HuellasDeEmergencia'
+        '304':
+          $ref: '#/components/responses/NoCambio'
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '503':
+          $ref: '#/components/responses/BaseNoDisponible'
+
+  /v1/equipos/{nombre}/accesos-emergencia:
+    post:
+      tags: [Equipos]
+      operationId: ComprobarAccesoDeEmergencia
+      summary: 'Comprobar a un administrador que abre un equipo que no arranca'
+      description: |
+        Desde la pantalla de un equipo que no puede empezar (sin laboratorio, por ejemplo), un
+        administrador escribe su número y su contraseña para abrir el escritorio
+        (AdminDeEmergencia.Verificar). Con servidor vale cualquier administrador activo; sin servidor,
+        el equipo usa su copia local (`admin_emergencia.txt`). Queda en el registro del servidor.
+      parameters:
+        - $ref: '#/components/parameters/NombreDelEquipo'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredencialesDeAdministrador'
+      responses:
+        '204':
+          description: Es un administrador activo y la contraseña es correcta.
+        '400':
+          $ref: '#/components/responses/DatosInvalidos'
+        '401':
+          description: Número o contraseña incorrectos, o no es un administrador activo. Tarda un segundo a propósito.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/BaseNoDisponible'
+
+  /v1/versiones/{id}/instalador:
+    get:
+      tags: [Versiones]
+      operationId: DescargarInstalador
+      summary: 'Descargar el instalador de una versión publicada'
+      description: |
+        El DigLab-Setup.exe de la versión (el que anuncia `SituacionDelEquipo.version`). Reemplaza la
+        descarga trozo por trozo desde la base (ActualizacionesDatos.Descargar): la API lo arma una
+        vez en su disco y lo sirve como archivo.
+
+        - Acepta `Range`, para seguir una descarga cortada (respuesta 206).
+        - El `ETag` es el SHA-256 del instalador; el equipo lo vuelve a comprobar antes de instalarlo.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int32
+        - name: Range
+          in: header
+          required: false
+          description: 'Para seguir una descarga: `bytes=<desde>-`.'
+          schema:
+            type: string
+      responses:
+        '200':
+          description: El instalador completo.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: La parte pedida con `Range`.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: No hay una versión vigente con ese id (no existe, está incompleta o se retiró).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/BaseNoDisponible'
+
+components:
+  parameters:
+    NombreDelEquipo:
+      name: nombre
+      in: path
+      required: true
+      description: El nombre de Windows del equipo (Environment.MachineName).
+      schema:
+        type: string
+        maxLength: 64
+      example: LAB-DS-07
+    IdLaboratorio:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int32
+
+  headers:
+    ETag:
+      description: Firma del contenido. Mándala en `If-None-Match` para recibir 304 si no cambió.
+      schema:
+        type: string
+
+  responses:
+    NoCambio:
+      description: No cambió desde el `ETag` que se mandó en `If-None-Match` (sin cuerpo).
+    DatosInvalidos:
+      description: Algún dato no sirve (dice cuál en `campo`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    LaboratorioNoExiste:
+      description: No hay un laboratorio con ese nombre o ese id.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BaseNoDisponible:
+      description: La API no llega a la base, o la base está llena. El equipo sigue sin conexión.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Salud:
+      type: object
+      required: [api, version, hora, baseDeDatos]
+      properties:
+        api:
+          type: string
+          example: DigLab.Api
+        version:
+          type: string
+          description: Versión de la API.
+          example: 0.1.0
+        hora:
+          type: string
+          format: date-time
+          description: Hora del servidor de la API.
+          example: '2026-12-01T12:42:19-06:00'
+        baseDeDatos:
+          $ref: '#/components/schemas/EstadoBaseDeDatos'
+
+    EstadoBaseDeDatos:
+      type: object
+      required: [conectada]
+      properties:
+        conectada:
+          type: boolean
+        milisegundos:
+          type: integer
+          format: int64
+          description: Lo que tardó en conectarse y responder.
+          example: 45
+        servidor:
+          type: string
+          nullable: true
+          description: Versión de MariaDB (solo si se conectó).
+          example: 5.5.68-MariaDB
+        hora:
+          type: string
+          format: date-time
+          nullable: true
+          description: Hora de la base, en la zona de DigLab (solo si se conectó).
+        error:
+          type: string
+          nullable: true
+          description: 'Por qué no se conectó: el número del error de MariaDB o `configuracion`.'
+          example: '1045'
+
+    Error:
+      type: object
+      description: Un error que se puede mostrar a la persona tal cual.
+      required: [motivo]
+      properties:
+        motivo:
+          type: string
+          example: No hay un laboratorio que se llame «DESARROLLO DE SOFTWAR».
+        campo:
+          type: string
+          nullable: true
+          description: El campo que hay que corregir, si lo hay.
+          example: laboratorio
+
+    HoraDelDia:
+      type: string
+      description: Una hora del día, `HH:mm` (24 horas).
+      pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+      example: '13:00'
+
+    EstadoDelEquipo:
+      type: string
+      description: |
+        Lo que está pasando en el equipo (EquiposDatos):
+        - `libre`: en la pantalla de inicio de sesión.
+        - `en_uso`: alguien registró su bitácora (ver `enUsoSegundos`).
+        - `emergencia`: abierto con acceso de emergencia.
+        - `sin_kiosco`: escritorio abierto porque se quitó el kiosco del laboratorio.
+        - `escritorio`: escritorio abierto sin saber por qué.
+        - `apagando`, `reiniciando`: cumpliendo una orden.
+        - `suspendido`: se suspende (orden de suspender, o al terminar la clase con «suspender»;
+          0.2.1, DigLab 1.4.3). Mantenimiento lo enseña como «Suspendido» cuando deja de verlo.
+      enum: [libre, en_uso, emergencia, sin_kiosco, escritorio, apagando, reiniciando, suspendido]
+
+    ReporteDelEquipo:
+      type: object
+      description: Lo que el vigilante sabe del equipo (hoy, los argumentos de `--revisar-ordenes`).
+      required: [laboratorio, version, estado, segundosEncendido]
+      properties:
+        laboratorio:
+          type: string
+          maxLength: 80
+          description: El nombre del laboratorio con que se instaló el equipo.
+          example: DESARROLLO DE SOFTWARE
+        numeroMaquina:
+          type: string
+          maxLength: 40
+          nullable: true
+          description: El número de máquina con que se instaló («12», «PC-07»), si se dio.
+        version:
+          type: string
+          maxLength: 20
+          description: La versión de DigLab instalada.
+          example: 1.4.2.0
+        estado:
+          $ref: '#/components/schemas/EstadoDelEquipo'
+        enUsoSegundos:
+          type: integer
+          format: int32
+          minimum: 0
+          nullable: true
+          description: Con `en_uso`, cuánto le queda a quien registró su bitácora (hasta su hora de salida).
+        actualizacion:
+          type: string
+          maxLength: 200
+          nullable: true
+          description: Cómo va la actualización, en palabras.
+          example: 'Descargando la 1.4.3: 45 %'
+        ordenCumplida:
+          type: integer
+          format: int32
+          nullable: true
+          description: El id de la orden que acaba de cumplir, si cumplió una.
+        segundosEncendido:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Cuánto lleva encendido el equipo (GetTickCount64). Decide qué órdenes de apagar o reiniciar le tocan.
+
+    SituacionDelEquipo:
+      type: object
+      description: Todo lo que un equipo necesita saber cada minuto, en una sola respuesta.
+      required: [horaServidor, laboratorio, ordenes, ajustes, firmas]
+      properties:
+        horaServidor:
+          type: string
+          format: date-time
+          description: La hora del servidor. El equipo la usa para su reloj, nunca la suya.
+        laboratorio:
+          $ref: '#/components/schemas/LaboratorioDelEquipo'
+        ordenes:
+          $ref: '#/components/schemas/OrdenesParaElEquipo'
+        version:
+          description: La versión vigente más nueva (completa y sin retirar); null si no hay ninguna publicada.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/VersionVigente'
+        clase:
+          description: La clase que se está dando ahora en el laboratorio (con 15 min de margen); null si no hay.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ClaseDelKiosco'
+        ajustes:
+          $ref: '#/components/schemas/AjustesPublicos'
+        firmas:
+          $ref: '#/components/schemas/FirmasDelEquipo'
+
+    LaboratorioDelEquipo:
+      type: object
+      required: [id, nombre, habilitado, modo, usoLibre, kioscoPuesto, alTerminar]
+      properties:
+        id:
+          type: integer
+          format: int32
+        nombre:
+          type: string
+          example: DESARROLLO DE SOFTWARE
+        habilitado:
+          type: boolean
+          description: False si se deshabilitó (hoy no se registra ahí).
+        modo:
+          $ref: '#/components/schemas/ModoDeAcceso'
+        usoLibre:
+          type: boolean
+          description: Sin clase abierta, se puede registrar uso libre.
+        kioscoPuesto:
+          type: boolean
+          description: False si la administración quitó el kiosco del laboratorio (abre el escritorio sin bitácora).
+        alTerminar:
+          $ref: '#/components/schemas/AlTerminarLaClase'
+
+    ModoDeAcceso:
+      type: string
+      description: 'Cómo entran los estudiantes a su clase: código único (`fijo`), generación de códigos (`renovable`) o sin código.'
+      enum: [fijo, renovable, sin_codigo]
+
+    AlTerminarLaClase:
+      type: string
+      description: Qué hacen los equipos al terminar cada clase.
+      enum: [reiniciar, suspender]
+
+    OrdenesParaElEquipo:
+      type: object
+      description: Las órdenes vigentes de la administración para este equipo (su id, o null si no hay).
+      properties:
+        apagar:
+          type: integer
+          format: int32
+          nullable: true
+          description: Solo en el latido, y solo si se mandó después de que el equipo se encendió.
+        reiniciar:
+          type: integer
+          format: int32
+          nullable: true
+          description: Solo en el latido, igual que apagar. No viene si hay una de apagar.
+        suspender:
+          type: integer
+          format: int32
+          nullable: true
+          description: |
+            Solo en el latido, igual que apagar (0.2.1, DigLab 1.4.3). No viene si hay de apagar o de
+            reiniciar. Vale hasta el final del día: un equipo libre se suspende ya; uno en uso, al
+            terminar la clase de quien lo usa (cierra su sesión y se suspende en lugar de reiniciarse).
+        actualizar:
+          type: integer
+          format: int32
+          nullable: true
+          description: «Actualizar ya» para su laboratorio (o para todos).
+
+    VersionVigente:
+      type: object
+      required: [id, version, archivo, tamano, sha256, cambios, publicadaEn]
+      properties:
+        id:
+          type: integer
+          format: int32
+        version:
+          type: string
+          example: 1.4.2.0
+        archivo:
+          type: string
+          example: DigLab-Setup.exe
+        tamano:
+          type: integer
+          format: int64
+          description: En bytes.
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: El SHA-256 del instalador, en hexadecimal; el equipo lo comprueba antes de instalarlo.
+        cambios:
+          type: array
+          description: Qué cambia, un renglón por cosa (lo que se escribió al publicarla).
+          items:
+            type: string
+        autores:
+          type: string
+          nullable: true
+        publicadaEn:
+          type: string
+          format: date-time
+
+    ClaseDelKiosco:
+      type: object
+      description: Lo que el kiosco enseña bajo la hora (Login.ClaseKiosco).
+      required: [materia, grupo, docente, inicio, fin, esExtra]
+      properties:
+        materia:
+          type: string
+        grupo:
+          type: string
+        docente:
+          type: string
+        inicio:
+          $ref: '#/components/schemas/HoraDelDia'
+        fin:
+          $ref: '#/components/schemas/HoraDelDia'
+        esExtra:
+          type: boolean
+          description: Es una sesión extra, fuera del horario de siempre.
+
+    AjustesPublicos:
+      type: object
+      description: Los ajustes de la escuela que necesitan las pantallas sin sesión. Lista cerrada, sin claves secretas.
+      required: [siiaDocentes, siiaEstudiantes]
+      properties:
+        siiaDocentes:
+          type: boolean
+          description: Los docentes entran con su contraseña y su NIP del SIIA.
+        siiaEstudiantes:
+          type: boolean
+          description: Los estudiantes entran con su matrícula, su contraseña y su NIP del SIIA.
+        siiaRecuperarUrl:
+          type: string
+          nullable: true
+          description: La página del SIIA para recuperar la contraseña.
+        siiaPaginaUrl:
+          type: string
+          nullable: true
+          description: La página de inicio del SIIA, donde se crea el NIP.
+        avisoPrivacidadTexto:
+          type: string
+          nullable: true
+          description: El aviso de privacidad simplificado; null si no se muestra.
+        avisoPrivacidadUrl:
+          type: string
+          nullable: true
+          description: La dirección del aviso de privacidad integral.
+
+    FirmasDelEquipo:
+      type: object
+      description: Firmas de lo que el equipo guarda aparte; si cambió alguna, lo vuelve a pedir.
+      required: [copiaLocal, emergencia]
+      properties:
+        copiaLocal:
+          type: string
+          description: El `ETag` actual de `/v1/laboratorios/{id}/copia-local`.
+        emergencia:
+          type: string
+          description: El `ETag` actual de `/v1/equipos/{nombre}/emergencia`.
+
+    CopiaLocal:
+      type: object
+      description: La copia del horario del laboratorio para trabajar sin conexión (horario_local.xml).
+      required: [laboratorio, generada, modo, usoLibre, deshabilitado, conAvisosDeRed, equipos, clases, franjas, excepciones, estudiantes]
+      properties:
+        laboratorio:
+          $ref: '#/components/schemas/LaboratorioDeLaCopia'
+        generada:
+          type: string
+          format: date-time
+          description: La hora del servidor al armarla. Con ella, el equipo estima la hora sin servidor.
+        modo:
+          $ref: '#/components/schemas/ModoDeAcceso'
+        usoLibre:
+          type: boolean
+        deshabilitado:
+          type: boolean
+        conAvisosDeRed:
+          type: boolean
+          description: Sin conexión, se pregunta al estudiante por los equipos de alrededor sin internet.
+        equipos:
+          type: array
+          description: Los equipos que registraron bitácoras en el laboratorio en los últimos 30 días.
+          items:
+            type: string
+        clases:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClaseDeLaCopia'
+        franjas:
+          type: array
+          items:
+            $ref: '#/components/schemas/FranjaDeLaCopia'
+        excepciones:
+          type: array
+          description: Cancelaciones y sesiones extra de 1 día atrás a 14 adelante.
+          items:
+            $ref: '#/components/schemas/ExcepcionDeLaCopia'
+        estudiantes:
+          type: array
+          description: Los estudiantes activos y no suspendidos, solo con su id y su matrícula.
+          items:
+            $ref: '#/components/schemas/EstudianteDeLaCopia'
+
+    LaboratorioDeLaCopia:
+      type: object
+      required: [id, nombre]
+      properties:
+        id:
+          type: integer
+          format: int32
+        nombre:
+          type: string
+
+    ClaseDeLaCopia:
+      type: object
+      required: [id, codigo, vigenteDesde, vigenteHasta, docenteId, docente, grupoId, grupo, materiaId, materia]
+      properties:
+        id:
+          type: integer
+          format: int32
+        codigo:
+          type: string
+          maxLength: 16
+          description: El código fijo de la clase.
+        vigenteDesde:
+          type: string
+          format: date
+        vigenteHasta:
+          type: string
+          format: date
+        docenteId:
+          type: integer
+          format: int32
+        docente:
+          type: string
+        grupoId:
+          type: integer
+          format: int32
+        grupo:
+          type: string
+        materiaId:
+          type: integer
+          format: int32
+        materia:
+          type: string
+
+    FranjaDeLaCopia:
+      type: object
+      required: [id, claseId, diaSemana, inicio, fin]
+      properties:
+        id:
+          type: integer
+          format: int32
+        claseId:
+          type: integer
+          format: int32
+        diaSemana:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 7
+          description: 1 = lunes … 7 = domingo.
+        inicio:
+          $ref: '#/components/schemas/HoraDelDia'
+        fin:
+          $ref: '#/components/schemas/HoraDelDia'
+        vigenteDesde:
+          type: string
+          format: date
+          nullable: true
+          description: La vigencia propia de la franja; null es la de su clase.
+        vigenteHasta:
+          type: string
+          format: date
+          nullable: true
+
+    ExcepcionDeLaCopia:
+      type: object
+      required: [id, tipo, fecha]
+      properties:
+        id:
+          type: integer
+          format: int32
+        tipo:
+          type: string
+          enum: [cancelada, extra]
+        fecha:
+          type: string
+          format: date
+        franjaId:
+          type: integer
+          format: int32
+          nullable: true
+          description: La franja que se cancela.
+        claseId:
+          type: integer
+          format: int32
+          nullable: true
+          description: La clase de la sesión extra.
+        inicio:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/HoraDelDia'
+        fin:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/HoraDelDia'
+        motivo:
+          type: string
+          nullable: true
+
+    EstudianteDeLaCopia:
+      type: object
+      required: [id, matricula]
+      properties:
+        id:
+          type: integer
+          format: int32
+        matricula:
+          type: string
+          maxLength: 45
+
+    HuellasDeEmergencia:
+      type: object
+      required: [horaServidor, memorias]
+      properties:
+        horaServidor:
+          type: string
+          format: date-time
+        memorias:
+          type: array
+          description: Las memorias de emergencia vigentes (máximo 20).
+          items:
+            $ref: '#/components/schemas/MemoriaDeEmergencia'
+        administrador:
+          description: El administrador que publicó la versión vigente; null si no hay versión publicada por un administrador.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/AdministradorDeEmergencia'
+
+    MemoriaDeEmergencia:
+      type: object
+      required: [id, huella]
+      properties:
+        id:
+          type: integer
+          format: int32
+        huella:
+          type: string
+          description: PBKDF2 del número de serie, nunca el número.
+
+    AdministradorDeEmergencia:
+      type: object
+      required: [numero, huella]
+      properties:
+        numero:
+          type: string
+          maxLength: 45
+        huella:
+          type: string
+          description: La huella PBKDF2 de su contraseña, tal como está en la base.
+
+    CredencialesDeAdministrador:
+      type: object
+      required: [numero, contrasena]
+      properties:
+        numero:
+          type: string
+          maxLength: 45
+        contrasena:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128

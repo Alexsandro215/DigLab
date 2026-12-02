@@ -282,12 +282,13 @@ namespace DigLab.Infraestructura
                     }
 
                     bool plantillas = Esquema.PlantillasPorGrupo(conexion);
+                    int? suId = null;
                     int? suGrupo = null;
                     string suNombre = "";
                     using (MySqlCommand comando = new MySqlCommand(@"
-                        SELECT ug.grupos_idgrupos, IFNULL(g.nombre, '')
+                        SELECT u.idusuarios, ug.grupos_idgrupos, IFNULL(g.nombre, '')
                         FROM usuarios u
-                        JOIN usuarios_grupo ug ON ug.usuarios_idusuarios = u.idusuarios
+                        LEFT JOIN usuarios_grupo ug ON ug.usuarios_idusuarios = u.idusuarios
                         LEFT JOIN grupos_laboratorios g ON g.idgrupos_laboratorios = ug.grupos_idgrupos
                         WHERE u.numero_identificador = @Yo
                         LIMIT 1", conexion))
@@ -297,14 +298,27 @@ namespace DigLab.Infraestructura
                         {
                             if (lector.Read())
                             {
-                                suGrupo = lector.GetInt32(0);
-                                suNombre = lector.GetString(1);
+                                suId = Convert.ToInt32(lector.GetValue(0));
+                                suGrupo = lector.IsDBNull(1) ? (int?)null : lector.GetInt32(1);
+                                suNombre = lector.GetString(2);
                             }
                         }
                     }
 
                     if (!suGrupo.HasValue)
                     {
+                        // Un administrador sin grupo solo entra si es master (DigLab 1.4.2: la lista de
+                        // Grupos › «Masters...»; sin lista, como antes, cualquiera sin grupo).
+                        bool porLista;
+                        if (Datos_User.TipoUsuario == TiposUsuario.Administrador
+                            && !(suId.HasValue && GruposDatos.Masters(conexion, null, out porLista).Contains(suId.Value)))
+                        {
+                            Log.Aviso("El administrador " + numeroIdentificador + " no tiene grupo y no es master: no entra.");
+                            return "Tu cuenta de administrador todavía no tiene un grupo de laboratorios y no es de la administración general (master)."
+                                + Environment.NewLine + Environment.NewLine
+                                + "Pide a la administración general que te agregue a un grupo en «Grupos y administradores».";
+                        }
+
                         estado = new Estado(null, null, "", true, plantillas, false, null);
                         return null;
                     }

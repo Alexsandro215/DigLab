@@ -87,6 +87,10 @@ namespace DigLab.conexion
         public const string SinKiosco = "sin_kiosco";
         public const string Escritorio = "escritorio";
         public const string Apagando = "apagando";
+        /// <summary>Cumplio una orden de reiniciar de la administracion (DigLab 1.4.2).</summary>
+        public const string Reiniciando = "reiniciando";
+        /// <summary>Se suspendio (orden de suspender, o al terminar la clase con "suspender"; DigLab 1.4.3).</summary>
+        public const string Suspendido = "suspendido";
 
         /// <summary>Sin noticias suyas en mas de esto, se da por apagado (deja su estado cada 60 a 80 s).</summary>
         public const int SegundosEncendido = 200;
@@ -113,6 +117,10 @@ namespace DigLab.conexion
                     return "Escritorio abierto";
                 case Apagando:
                     return "Apagándose";
+                case Reiniciando:
+                    return "Reiniciándose";
+                case Suspendido:
+                    return "Suspendiéndose";
                 default:
                     return "Libre (inicio de sesión)";
             }
