@@ -12,7 +12,7 @@
   - Reiniciar los equipos desde Mantenimiento («Reiniciar sus equipos...», «Reiniciar todos...») y desde «Equipos y versiones». Es una orden nueva, `reiniciar` en `ordenes_equipos`, que la 1.4.1 ignora.
   - Los laboratorios deshabilitados ya no salen en el panel del master. El usuario no quiere que los vea el asesor. Siguen en Grupos y, al entrar al grupo, en Laboratorios, donde se pueden volver a habilitar. El panel de los administradores de grupo ya los ocultaba.
   - Para compilar en `DESKTOP-3FHK0UO` se instalaron Build Tools 2022 e Inno Setup 7.1.1 (este para el usuario: `%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe`, que se le pasa a `crear_setup.ps1` con `-Inno`).
-- **1.4.4 lista, SIN PUBLICAR** (16/12/2026). El instalador está en `instalador\DigLab-Setup.exe`, con SHA256 `7853DB0AFB1EC4805E3AA2D28ECD88DA0506949AE7217D08D7150C0AFAB93D67`. Sin migración. Lleva también la 1.4.3, que no se publicó. Qué trae: `docs/pendientes.md`, punto 1u. **Antes de publicarla, comprueba (solo lectura) que la base tiene la llave única de las bitácoras.** La contraseña la teclea la persona:
+- **1.4.4 lista, SIN PUBLICAR** (16/12/2026). El instalador está en `instalador\DigLab-Setup.exe`, con SHA256 `7853DB0AFB1EC4805E3AA2D28ECD88DA0506949AE7217D08D7150C0AFAB93D67`. Sin migración. Lleva también la 1.4.3, que no se publicó. Probada en las máquinas virtuales (kiosco de la 1.4.2 a la 1.4.4 y administración). Qué trae y qué se probó: `docs/pendientes.md`, punto 1u. **Antes de publicarla, comprueba (solo lectura) que la base tiene la llave única de las bitácoras.** La contraseña la teclea la persona:
 
   ```powershell
   mysql -h sql.teschi.edu.mx -u teschi_otru -p teschi_otru -e "SHOW INDEX FROM registros_bitacoras WHERE Key_name = 'uq_bitacora_codigo_usuario';"
