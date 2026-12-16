@@ -3175,7 +3175,7 @@ namespace DigLab
             string motivo;
             DateTime lunes;
             using (DialogoExcepcionCuadricula dialogo = new DialogoExcepcionCuadricula(ClasesActivas(), laboratorio, rangos, lienzo.Franjas, lienzo.Excepciones,
-                lienzo.Ahora, selectorSemana.Lunes, LeerExcepcionesDeLaSemana, CrearClaseDesdeDialogo, claseQueSeCambia))
+                lienzo.Ahora, selectorSemana.Lunes, LeerExcepcionesDeLaSemana, LeerRegistrosDeLaSemana, CrearClaseDesdeDialogo, claseQueSeCambia))
             {
                 if (dialogo.ShowDialog(this) != DialogResult.OK)
                 {
@@ -3280,6 +3280,13 @@ namespace DigLab
         {
             OpcionCombo laboratorio = LaboratorioHorario();
             return laboratorio == null ? new List<ExcepcionInfo>() : datos.ObtenerExcepciones(lunes, lunes.AddDays(6), laboratorio.Id);
+        }
+
+        /// <summary>Lo ya registrado en las clases del laboratorio del horario en la semana de ese lunes.</summary>
+        private List<RegistrosDeFranja> LeerRegistrosDeLaSemana(DateTime lunes)
+        {
+            OpcionCombo laboratorio = LaboratorioHorario();
+            return laboratorio == null ? new List<RegistrosDeFranja>() : datos.ObtenerRegistrosDeFranjas(lunes, lunes.AddDays(6), laboratorio.Id);
         }
 
         /// <summary>Lleva a la pestana Cambios de un dia con ese laboratorio y esa fecha (en "Un dia").</summary>
@@ -9445,10 +9452,18 @@ namespace DigLab
         /// </summary>
         private void QuitarLaOtraYPonerEsta(string cruceAqui, List<string> enOtros, ClaseInfo clase, TimeSpan inicio, TimeSpan fin)
         {
-            if (cruceAqui != null && !DialogoConfirmacion.Preguntar(this, "Poner otra clase solo ese día", "¿Quitar lo que hay a esa hora, solo ese día, y poner esta clase?",
-                cruceAqui + " A lo que se cruza se le quita solo lo que se cruza; las demás semanas no cambian.", "Poner esta clase", false))
+            if (cruceAqui != null)
             {
-                return;
+                // Tan alta como su texto: con varias clases, o diciendo las bitacoras que ya tienen, no cabia en DialogoConfirmacion.
+                string texto = "¿Quitar lo que hay a esa hora, solo ese día, y poner esta clase?" + Environment.NewLine + Environment.NewLine
+                    + cruceAqui + " A lo que se cruza se le quita solo lo que se cruza; las demás semanas no cambian.";
+                using (DialogoTextoYBotones dialogo = new DialogoTextoYBotones("Poner otra clase solo ese día", texto, "Poner esta clase", false))
+                {
+                    if (dialogo.ShowDialog(this) != DialogResult.OK)
+                    {
+                        return;
+                    }
+                }
             }
 
             if (enOtros.Count > 0 && !ConfirmarCancelarEnOtros.Preguntar(this, enOtros))
@@ -10024,6 +10039,9 @@ namespace DigLab
         // Las excepciones del laboratorio por semana (su lunes): las de la semana
         // de la cuadricula vienen dadas; las de otra, se leen al ir a ella.
         private readonly Dictionary<DateTime, List<ExcepcionInfo>> excepcionesPorSemana = new Dictionary<DateTime, List<ExcepcionInfo>>();
+        private readonly Func<DateTime, List<RegistrosDeFranja>> leerRegistros;
+        // Lo ya registrado en las clases del laboratorio, por semana: se avisa antes de taparlas (1.4.4). Null si no se pudo leer.
+        private readonly Dictionary<DateTime, List<RegistrosDeFranja>> registrosPorSemana = new Dictionary<DateTime, List<RegistrosDeFranja>>();
         private readonly SelectorSemana selectorSemana;
         private readonly RadioButton rbCancelar;
         private readonly RadioButton rbExtra;
@@ -10049,18 +10067,20 @@ namespace DigLab
         /// <param name="excepcionesDeLaSemana">Las del laboratorio en la semana de lunes (las que dibuja la cuadricula).</param>
         /// <param name="ahora">Reloj del servidor: lo que ya paso.</param>
         /// <param name="leerExcepciones">Las del laboratorio en la semana de ese lunes, si se cambia de semana aqui.</param>
+        /// <param name="leerRegistros">Lo ya registrado en las clases del laboratorio en la semana de ese lunes.</param>
         /// <param name="claseQueSeCambia">
         /// Desde el menu de una clase: se dice cual y sus horas se pueden acortar (un
         /// solo bloque en rangos). Null, desde los cuadros elegidos: esas horas.
         /// </param>
         public DialogoExcepcionCuadricula(List<ClaseInfo> clasesActivas, OpcionCombo laboratorio, List<RangoHueco> rangos, List<FranjaInfo> franjasDelLaboratorio,
             List<ExcepcionInfo> excepcionesDeLaSemana, DateTime ahora, DateTime lunes, Func<DateTime, List<ExcepcionInfo>> leerExcepciones,
-            Func<IWin32Window, List<ClaseInfo>> crearClase, FranjaInfo claseQueSeCambia = null)
+            Func<DateTime, List<RegistrosDeFranja>> leerRegistros, Func<IWin32Window, List<ClaseInfo>> crearClase, FranjaInfo claseQueSeCambia = null)
         {
             this.rangos = rangos;
             this.franjasDelLaboratorio = franjasDelLaboratorio ?? new List<FranjaInfo>();
             this.ahora = ahora;
             this.leerExcepciones = leerExcepciones;
+            this.leerRegistros = leerRegistros;
             excepcionesPorSemana[CuadriculaSemanal.LunesDe(lunes)] = excepcionesDeLaSemana ?? new List<ExcepcionInfo>();
             // Lo que ocupa la clase y sus horas: lo de abajo baja eso.
             int abajo = claseQueSeCambia == null ? 0 : 66;
@@ -10235,6 +10255,30 @@ namespace DigLab
             return lista;
         }
 
+        /// <summary>Lo ya registrado en las clases de la semana elegida; null si no se pudo leer (el resumen lo dice).</summary>
+        private List<RegistrosDeFranja> RegistrosDeLaSemana()
+        {
+            DateTime lunes = selectorSemana.Lunes;
+            List<RegistrosDeFranja> lista;
+            if (!registrosPorSemana.TryGetValue(lunes, out lista))
+            {
+                try
+                {
+                    lista = (leerRegistros == null ? null : leerRegistros(lunes)) ?? new List<RegistrosDeFranja>();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("DialogoExcepcionCuadricula: leer lo registrado en la semana del " + lunes.ToString("dd/MM/yyyy"), ex);
+                    lista = null;
+                }
+
+                // Tambien si fallo: sin red, cada tecla en las horas no vuelve a esperar. Al hacer el cambio se lee otra vez.
+                registrosPorSemana[lunes] = lista;
+            }
+
+            return lista;
+        }
+
         /// <summary>Una sesion extra de ese dia en la simulacion: las que ya hay y las que irian quedando.</summary>
         private sealed class ExtraSimulada
         {
@@ -10273,6 +10317,8 @@ namespace DigLab
             public ExcepcionPlaneada Plan;
             public readonly List<string> Lineas = new List<string>();
             public int AQuitar;
+            /// <summary>Lo que se quita y ya se estaba dando: "AB12c Redes - 5A (Ana Ruiz, 08:00-10:00): ya tiene 2 bitácoras (no se borran)".</summary>
+            public readonly List<string> ConRegistros = new List<string>();
             /// <summary>Por que no se aplicaria nada de ese bloque, o null.</summary>
             public string Rechazo;
 
@@ -10296,6 +10342,7 @@ namespace DigLab
         private List<BloqueSimulado> Simular(ClaseInfo elegida)
         {
             List<ExcepcionInfo> excepciones = ExcepcionesDeLaSemana();
+            List<RegistrosDeFranja> registros = RegistrosDeLaSemana() ?? new List<RegistrosDeFranja>();
             Dictionary<DateTime, DiaSimulado> dias = new Dictionary<DateTime, DiaSimulado>();
             List<BloqueSimulado> bloques = new List<BloqueSimulado>();
             foreach (ExcepcionPlaneada p in Planear())
@@ -10388,17 +10435,22 @@ namespace DigLab
                         });
                     }
 
-                    bloque.Lineas.Add(restos.Count == 0 ? quien + ": se cancela ese día."
-                        : quien + ": se le quita " + HorariosDatos.Cruce(f.Inicio, f.Fin, inicio, fin) + "; ese día da " + string.Join(" y ", restos) + ".");
+                    bloque.Lineas.Add((restos.Count == 0 ? quien + ": se cancela ese día."
+                        : quien + ": se le quita " + HorariosDatos.Cruce(f.Inicio, f.Fin, inicio, fin) + "; ese día da " + string.Join(" y ", restos) + ".")
+                        + AvisarRegistros(bloque, quien, registros.FirstOrDefault(r => r.FranjaId == f.Id && r.Fecha == p.Fecha.Date)));
                 }
 
                 foreach (ExtraSimulada x in extrasQueSeCruzan)
                 {
                     bloque.AQuitar++;
                     List<TramoHorario> restos = HorariosDatos.Restos(x.Inicio, x.Fin, inicio, fin);
-                    bloque.Lineas.Add(restos.Count == 0 ? "Sesión extra de " + x.Describir() + ": se quita."
+                    // Lo que quedo de una clase recortada o alargada ya empezada: sus bitacoras estan en la sesion de su franja.
+                    RegistrosDeFranja deSuFranja = registros.FirstOrDefault(r => r.Fecha == p.Fecha.Date
+                        && franjasDelLaboratorio.Any(f => f.Id == r.FranjaId && f.ClaseId == x.ClaseId && HorariosDatos.Continua(f.Inicio, f.Fin, x.Inicio, x.Fin)));
+                    bloque.Lineas.Add((restos.Count == 0 ? "Sesión extra de " + x.Describir() + ": se quita."
                         : "Sesión extra de " + x.Describir() + ": se le quita " + HorariosDatos.Cruce(x.Inicio, x.Fin, inicio, fin)
-                          + "; queda " + string.Join(" y ", restos) + ".");
+                          + "; queda " + string.Join(" y ", restos) + ".")
+                        + AvisarRegistros(bloque, x.Describir(), deSuFranja));
                     dia.Extras.Remove(x);
                     dia.Extras.AddRange(restos.Select(x.Trozo));
                 }
@@ -10419,6 +10471,19 @@ namespace DigLab
             }
 
             return bloques;
+        }
+
+        /// <summary>" Ojo: ya tiene 2 bitácoras (no se borran)." si en esa clase ya se registro algo (y queda en ConRegistros, por lo que pregunta Aceptar); si no, "".</summary>
+        private static string AvisarRegistros(BloqueSimulado bloque, string quien, RegistrosDeFranja registros)
+        {
+            string queTiene = registros == null ? null : HorariosDatos.QueYaTiene(registros.Bitacoras, registros.Dadas);
+            if (queTiene == null)
+            {
+                return "";
+            }
+
+            bloque.ConRegistros.Add(quien + ": " + queTiene);
+            return " Ojo: " + queTiene + ".";
         }
 
         /// <summary>Desde el menu de una clase, las horas escritas pasan a su unico bloque. False si no se pueden leer.</summary>
@@ -10454,7 +10519,9 @@ namespace DigLab
             txtResumen.Text = string.Join(Environment.NewLine + Environment.NewLine,
                     bloques.Select(b => b.Titulo + ":" + Environment.NewLine + string.Join(Environment.NewLine, b.Lineas.Select(l => "   • " + l))))
                 + (sinExcepciones ? Environment.NewLine + Environment.NewLine
-                    + "(No se pudieron leer las cancelaciones y sesiones extra de esa semana: al hacer el cambio, la base dirá si algo choca.)" : "");
+                    + "(No se pudieron leer las cancelaciones y sesiones extra de esa semana: al hacer el cambio, la base dirá si algo choca.)" : "")
+                + (RegistrosDeLaSemana() == null ? Environment.NewLine + Environment.NewLine
+                    + "(No se pudo leer si en esas clases ya hay bitácoras registradas.)" : "");
         }
 
         private const string TextoHorasNoValidas = "Escribe las horas como HH:mm (por ejemplo 08:00), y la de fin después de la de inicio.";
@@ -10480,6 +10547,8 @@ namespace DigLab
                 }
             }
 
+            // Lo registrado, otra vez: con la clase en curso pudo llegar alguien mientras se elegia.
+            registrosPorSemana.Remove(selectorSemana.Lunes);
             List<BloqueSimulado> bloques = Simular(elegida);
             BloqueSimulado rechazado = bloques.FirstOrDefault(b => b.Rechazo != null);
             if (rechazado != null)
@@ -10496,6 +10565,13 @@ namespace DigLab
                 return;
             }
 
+            List<string> conRegistros = bloques.SelectMany(b => b.ConRegistros).Distinct().ToList();
+            if (conRegistros.Count > 0 && !ConfirmarConRegistros(conRegistros))
+            {
+                Recalcular();
+                return;
+            }
+
             if (elegida != null)
             {
                 ClaseId = elegida.Id;
@@ -10505,6 +10581,19 @@ namespace DigLab
             EsExtra = rbExtra.Checked;
             Motivo = txtMotivo.Text.Trim();
             DialogResult = DialogResult.OK;
+        }
+
+        /// <summary>Lo que se quita ya se estaba dando (1.4.4): se pregunta aparte, y Enter no lo hace.</summary>
+        private bool ConfirmarConRegistros(List<string> conRegistros)
+        {
+            bool una = conRegistros.Count == 1;
+            string texto = (una ? "En esta clase ya se registró gente ese día:" : "En estas clases ya se registró gente ese día:")
+                + Environment.NewLine + string.Join(Environment.NewLine, conRegistros.Select(c => "   • " + c)) + Environment.NewLine + Environment.NewLine
+                + "Si haces el cambio, " + (una ? "queda cancelada" : "quedan canceladas") + " ese día en las horas que se cruzan.";
+            using (DialogoTextoYBotones dialogo = new DialogoTextoYBotones("Ya hay bitácoras registradas", texto, "Hacer el cambio", true))
+            {
+                return dialogo.ShowDialog(this) == DialogResult.OK;
+            }
         }
     }
 

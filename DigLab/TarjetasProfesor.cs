@@ -2403,13 +2403,13 @@ namespace DigLab
 
         /// <summary>
         /// Una franja cancelada ese dia que tiene restos: extras de su misma clase
-        /// y laboratorio dentro de sus horas (lo que le quedo al recortarla, la
-        /// regla de HorariosDatos.MarcarRestos).
+        /// y laboratorio que la continuan (lo que le quedo al recortarla, o la misma
+        /// alargada ese dia: la regla de HorariosDatos.MarcarRestos).
         /// </summary>
         private static bool TapadaPorSusRestos(SesionAgenda franja, List<SesionAgenda> delDia)
         {
             return franja.Cancelada && !franja.EsExtra && delDia.Any(r => r.EsExtra && !r.Cancelada && r.ClaseId == franja.ClaseId
-                && r.LaboratorioId == franja.LaboratorioId && r.Inicio >= franja.Inicio && r.Fin <= franja.Fin);
+                && r.LaboratorioId == franja.LaboratorioId && HorariosDatos.Continua(franja.Inicio, franja.Fin, r.Inicio, r.Fin));
         }
 
         /// <summary>
@@ -3292,7 +3292,7 @@ namespace DigLab
                     {
                         // Sus bitacoras quedaron en otra sesion: se dice cual (al pulsarla se abre esa).
                         return s.EnLaDeAntes ? "Registraron con el horario de antes"
-                            : s.EsResto ? "Registraron antes del recorte" : "Llegaron antes: quedaron en la de las " + HorariosDatos.Hora(s.EnOtra.Inicio);
+                            : s.EsResto ? "Registraron antes del cambio" : "Llegaron antes: quedaron en la de las " + HorariosDatos.Hora(s.EnOtra.Inicio);
                     }
 
                     color = Naranja;
@@ -3331,7 +3331,7 @@ namespace DigLab
             string fallas = s.ConFallas > 0 ? ", " + s.ConFallas + " con fallas" : "";
             string donde = s.Alumnos == 0 && s.EnOtra != null
                 ? (s.EnLaDeAntes ? " (registraron con el horario de antes)"
-                    : s.EsResto ? " (registraron antes del recorte)" : " (llegaron antes y quedaron en tu clase de las " + HorariosDatos.Hora(s.EnOtra.Inicio) + ")")
+                    : s.EsResto ? " (registraron antes del cambio de horas)" : " (llegaron antes y quedaron en tu clase de las " + HorariosDatos.Hora(s.EnOtra.Inicio) + ")")
                 : "";
             string como;
             switch (estado)

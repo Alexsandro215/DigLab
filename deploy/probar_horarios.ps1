@@ -219,7 +219,7 @@ $script:total++; if (@($agenda | Where-Object { $_.Codigo -eq 'TST01' }).Count -
 $args = [object[]]@(1, $null)
 $enCurso = $mClaseEnCurso.Invoke($h, $args)
 $script:total++; if ($enCurso -ne $null -and $enCurso.Codigo -eq 'TST01') { Write-Host "[OK ] clase en curso lab 1: $($enCurso.Descripcion) (servidor: $($args[1]))" } else { $script:fallos++; Write-Host "[FALLO] clase en curso: $(if ($enCurso) { $enCurso.Codigo } else { 'ninguna' })" }
-$clases = $mClases.Invoke($h, [object[]]@($false))
+$clases = $mClases.Invoke($h, [object[]]@($false, $false))
 $script:total++; $tst = $clases | Where-Object { $_.Codigo -eq 'TST01' }; if ($clases.Count -ge 5 -and $tst -and $tst.Sesiones -eq 1) { Write-Host "[OK ] ObtenerClases: $($clases.Count) clases; TST01 tiene $($tst.Sesiones) sesion" } else { $script:fallos++; Write-Host "[FALLO] clases: $($clases.Count)" }
 
 LimpiarPruebas

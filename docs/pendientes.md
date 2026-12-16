@@ -428,6 +428,33 @@ Pedido: «las actualizaciones ya no serán desde ADMIN, será desde el master; e
 - **Auditorías del 2026-11-24.** Hubo dos, y lo que encontraron está arreglado. Se probó en la copia local (MySQL) y en el SQL Server local con la 2.0. En la 2.0 (rama `sql-server`) va lo mismo.
 - **Diseño en Figma:** Fig 154, 155 y 165 al día, y Fig 166 nueva (quitar un laboratorio del grupo).
 
+### 1u. DigLab 1.4.4: lo que salió de las pruebas de estrés y de seguridad (2026-12-16, sin publicar; sin migración)
+
+**Hecho:**
+
+- **Guardar la bitácora ya no bloquea a los demás equipos.** Antes, el INSERT revisaba en la misma orden si ya existía (`INSERT ... SELECT ... WHERE NOT EXISTS`) y, con 150 equipos a la vez, MariaDB 5.5 cancelaba unos por otros (interbloqueos): más de la mitad pasaba a la cola y la última llegaba al minuto o a los dos. Ahora se revisa con una lectura aparte (Consultas.YaRegistrada) y se inserta directo; la repetida la rechaza la llave única `uq_bitacora_codigo_usuario` (db/03). Igual en ColaBitacoras. Medido con 5 vueltas de cada prueba: 3,905 de 3,905 bitácoras en la base, sin interbloqueos, y la última de los 150 equipos en 1 segundo como mucho.
+- **El archivo de la sesión marcado como de solo lectura** (SesionActiva) ya se puede reemplazar y borrar. Antes, si alguien lo marcaba así, el vigilante no se enteraba de la siguiente persona. Los 15 casos del vigilante, bien (simulados).
+
+**Antes de publicarla:** comprobar, solo leyendo, que la base de la escuela tiene la llave `uq_bitacora_codigo_usuario`: la db/03 no la pone si ya había bitácoras repetidas, y sin ella nada rechaza dos iguales que lleguen en el mismo instante. La 1.4.3 no se publicó, así que la 1.4.4 lleva también sus cambios de horarios.
+
+**Pruebas de los horarios de la 1.4.3** (MariaDB 5.5.68 local, con datos de ejemplo):
+
+- Pasan probar_choques (69), probar_configuraciones (79), probar_falta_asignar (74), probar_aplicar (78) y probar_horarios (31). Las tres últimas se actualizaron: comprobaban reglas o llamadas de antes de la 1.4.0 y la 1.4.3.
+- Nueva: deploy/probar_cambios_de_un_dia.ps1 (cancelar en otros laboratorios, la regla de los grupos y mover, alargar o acortar un día). De ahí salieron los dos primeros puntos de abajo.
+- En la ventana de Horario semanal, con el ratón simulado: jalar ▼, mover desde el nombre, pasar a otro día, cancelar, soltar donde mismo y un día que ya pasó hacen lo que dicen. Falta probar ese gesto en Próximo ciclo.
+
+**Lo que salió de esas pruebas, ya corregido (2026-12-16, a pedido del usuario):**
+
+- **Una clase alargada a media clase ya no sale como si no se hubiera dado.** Si se alargaba «solo ese día» una clase en curso y después ya nadie más registraba, salía en rojo en Faltas, contaba en Estadísticas y en la ficha del docente, Alertas decía «En curso y nadie ha registrado» y el panel del docente la pintaba dos veces, sin sus bitácoras. Solo se reconocía como la misma clase lo que cae dentro de sus horas de antes. Ahora la regla es una (HorariosDatos.Continua: empieza a la misma hora, o cae dentro) y la usan los cuatro lugares.
+- **Antes de tapar una clase que ya tiene bitácoras, se dice cuántas** (y si su docente dio asistencias), en el mismo laboratorio y en otro: al moverla con el ratón, al dar una sesión extra y en «Cambio de un día», que además pregunta aparte (Enter no lo hace). Se puede hacer igual y no se borra nada. También si antes se alargó o se recortó (sus bitácoras están en la sesión de antes). HorariosDatos.QueYaTiene, OcupadoEseDia, CrucesEnOtrosLaboratorios y ObtenerRegistrosDeFranjas.
+- **El aviso de respaldo del vigilante** (sale si DigLab no está abierto) dice «se cierra sola» en los laboratorios con «Suspender en lugar de reiniciar», y «el equipo se reinicia» en los demás.
+
+Comprobado: probar_cambios_de_un_dia 88 de 88 (con la versión de antes falla justo en esto), las otras cinco pruebas de horarios completas, los tres avisos en la ventana real (con el ratón simulado) y los 15 casos del vigilante. Sin migración.
+
+**Por decidir:**
+
+- «Cancelar esta clase solo el...» (menú de la clase) y «Cancelar» en Cambios de un día tampoco dicen si la clase ya tiene bitácoras. Es el mismo aviso; no se tocó porque ahí se cancela a propósito.
+
 ### 1k. Aviso del SIIA en el inicio de sesión (pedido del usuario, 2026-11-07)
 
 En el kiosco, con la entrada de los estudiantes por el SIIA encendida en Ajustes, en lugar del subtítulo gris sale un recuadro verde: «Entra con tu cuenta del SIIA: la misma matrícula y contraseña con las que consultas tus calificaciones.» En el paso del NIP se quita. Sin el SIIA, todo como antes. En los equipos de la administración y de los docentes no cambia.

@@ -14,11 +14,11 @@
       - lo que no deja aplicar, llamando a Aplicar por reflexion (se revisa
         dentro de su transaccion y no cambia nada): fechas, un ultimo dia del
         horario de ahora anterior a una sesion ya registrada, una clase sin
-        docente, de una persona docente de baja, en un laboratorio
-        desactivado, repetida, igual que una que ya esta en Clases en esas
+        docente, de una persona docente de baja, repetida, igual que una que ya esta en Clases en esas
         fechas, con un choque con ella (la misma persona docente y grupo en
         otro laboratorio), encimada con ella en el mismo laboratorio, y un
         nombre repetido en el registro;
+      - una clase en un laboratorio deshabilitado solo avisa en ambar (1.4.0);
       - aplicar con el ultimo dia del de ahora en la vispera: se recortan las
         que valen ese dia (tambien una futura que empiece antes), las nuevas
         llevan el codigo de su docente y franjas sin fecha propia, un solo
@@ -475,7 +475,11 @@ try {
         $script:labsDePrueba.Add($apagado)
         $r = Llamar 'AgregarClase' @($b, $docente, $grupo, $materias[1], (Franjas @(@($apagado, (($dow % 6) + 1), '07:00', '08:00'))), $script:idAdmin)
         if (Bien 'una clase con horas en un laboratorio desactivado' $r) {
-            NoAplica '... no deja aplicar' $Desde $Hasta $Fin 'laboratorio desactivado'
+            # Desde la 1.4.0 no detiene la plantilla: se avisa en ambar y sus horas corren al habilitarlo.
+            $dL = (Llamar 'LeerParaAplicar' @($b, $Desde, $Hasta, $Fin)).Valor
+            $rL = Renglones $dL $Desde $Hasta $Fin 'PRUEBA P4 aplicado'
+            Ver '... avisa en ambar y no detiene la plantilla' ((Rojos $rL).Count -eq 0 -and
+                @($rL | Where-Object { "$($_.Nivel)" -eq 'Ambar' -and $_.Texto -match 'laboratorio deshabilitado \(.*PRUEBA P4 apagado' }).Count -eq 1) (((Rojos $rL) | ForEach-Object { $_.Texto }) -join ' / ')
             $null = Llamar 'QuitarClases' @((Lista @([int]$r.Valor)), $script:idAdmin)
         }
         $null = Sql "DELETE FROM laboratorios WHERE idlaboratorios = $apagado"

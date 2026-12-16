@@ -524,7 +524,8 @@ namespace DigLab.conexion
         /// <summary>
         /// Las de hoy en curso desde hace MinutosSinRegistro o mas, sin canceladas y
         /// sin nadie registrado. No avisa de una sesion extra que es el resto de una
-        /// franja cancelada de la misma clase con alumnos (registraron en esa), ni,
+        /// franja cancelada de la misma clase con alumnos (registraron en esa), o la
+        /// misma alargada ese dia, ni,
         /// con el codigo unico, de la que sigue a otra clase del mismo profesor en la
         /// que registraron los que llegaron antes (la misma regla que Faltas).
         /// </summary>
@@ -545,7 +546,7 @@ namespace DigLab.conexion
                 && s.Inicio + espera <= hora && hora < s.Fin && s.BitacorasDeLaClase == 0))
             {
                 if (s.EsExtra && agenda.Any(f => !f.EsExtra && f.Cancelada && f.ClaseId == s.ClaseId && f.LaboratorioId == s.LaboratorioId
-                    && f.Inicio <= s.Inicio && f.Fin >= s.Fin && f.Alumnos > 0))
+                    && HorariosDatos.Continua(f.Inicio, f.Fin, s.Inicio, s.Fin) && f.Alumnos > 0))
                 {
                     continue;
                 }

@@ -113,6 +113,7 @@ namespace DigLab.Infraestructura
             File.WriteAllText(temporal, Serializar(), Encoding.UTF8);
             if (File.Exists(Ruta))
             {
+                QuitarSoloLectura();
                 File.Replace(temporal, Ruta, null);
             }
             else
@@ -139,12 +140,26 @@ namespace DigLab.Infraestructura
             }
         }
 
+        /// <summary>
+        /// Cualquiera puede marcar el traspaso como de solo lectura. Asi no se podia borrar
+        /// ni reemplazar, y el vigilante se quedaba sin enterarse de la siguiente persona.
+        /// </summary>
+        private static void QuitarSoloLectura()
+        {
+            FileAttributes atributos = File.GetAttributes(Ruta);
+            if ((atributos & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(Ruta, atributos & ~FileAttributes.ReadOnly);
+            }
+        }
+
         public static void Borrar()
         {
             try
             {
                 if (File.Exists(Ruta))
                 {
+                    QuitarSoloLectura();
                     File.Delete(Ruta);
                 }
             }

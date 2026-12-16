@@ -377,15 +377,19 @@ namespace DigLab.conexion
                 // pero una base con duplicados viejos (la base vieja de la escuela, con
                 // pares de 2024) no lo tiene: la 03 no lo pone si los hay. Donde si
                 // esta, salta el 1062 de abajo.
+                if (Consultas.YaRegistrada(conexion, idSesion, idUsuario))
+                {
+                    Log.Aviso("Bitacora pendiente de " + b.Matricula + " descartada: ya existia en la sesion " + idSesion + ".");
+                    return EstadoEnvio.Duplicada;
+                }
+
                 using (MySqlCommand comando = new MySqlCommand(@"
                     INSERT INTO registros_bitacoras
                         (fk_codigo_accesos, fk_usuario, numero_computadora, falla_red, comentarios_red, falla_hardware, comentarios_hardware,
                          falla_software, comentarios_software, registrado_sin_conexion, registrado_en"
                         + (conAviso ? ", equipos_sin_internet" : "") + (conLlegada ? ", recibido_en" : "") + @")
-                    SELECT @S, @U, @C, @FR, @CR, @FH, @CH, @FS, @CS, @SinConexion, @En"
-                        + (conAviso ? ", @Equipos" : "") + (conLlegada ? ", NOW()" : "") + @"
-                    FROM DUAL
-                    WHERE NOT EXISTS (SELECT 1 FROM registros_bitacoras WHERE fk_codigo_accesos = @S AND fk_usuario = @U)", conexion))
+                    VALUES (@S, @U, @C, @FR, @CR, @FH, @CH, @FS, @CS, @SinConexion, @En"
+                        + (conAviso ? ", @Equipos" : "") + (conLlegada ? ", NOW()" : "") + ")", conexion))
                 {
                     comando.Parameters.AddWithValue("@S", idSesion);
                     comando.Parameters.AddWithValue("@U", idUsuario);

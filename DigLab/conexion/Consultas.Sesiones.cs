@@ -1286,6 +1286,17 @@ namespace DigLab.conexion
             return partes.Count == 0 ? "Sin novedad" : string.Join(" | ", partes);
         }
 
+        /// <summary>Lectura sin bloqueos: el INSERT directo no choca con el de otro alumno y el UNIQUE de la 03 rechaza la repetida.</summary>
+        internal static bool YaRegistrada(MySqlConnection conexion, int idSesion, int idUsuario)
+        {
+            using (MySqlCommand comando = new MySqlCommand("SELECT 1 FROM registros_bitacoras WHERE fk_codigo_accesos = @S AND fk_usuario = @U LIMIT 1", conexion))
+            {
+                comando.Parameters.AddWithValue("@S", idSesion);
+                comando.Parameters.AddWithValue("@U", idUsuario);
+                return comando.ExecuteScalar() != null;
+            }
+        }
+
         /// <summary>
         /// Guarda la bitacora del alumno en una sesion. Sustituye a consultaFinal
         /// (que buscaba la sesion por el texto del codigo). Dice donde quedo: en
@@ -1365,16 +1376,20 @@ namespace DigLab.conexion
                             + "), pero la base aun no tiene donde guardarlo (falta db/10).");
                     }
 
+                    if (YaRegistrada(conexion, idSesion, idUsuario))
+                    {
+                        Log.Info("Bitacora de " + matricula + " no guardada: ya tenia una en la sesion " + idSesion + ".");
+                        return NoGuardada(MotivoNoGuardada.Duplicada, "Ya registraste tu bitácora en esta clase.");
+                    }
+
                     using (MySqlCommand cmdInsertar = new MySqlCommand(@"
                         INSERT INTO registros_bitacoras
                             (fk_codigo_accesos, fk_usuario, numero_computadora, falla_red, comentarios_red, falla_hardware, comentarios_hardware,
                              falla_software, comentarios_software, registrado_en"
                             + (conAviso ? ", equipos_sin_internet" : "") + (conLlegada ? ", recibido_en" : "") + @")
-                        SELECT @IdCodigoAcceso, @codigo_usuario, @computadora, @fallared, @comentariored, @fallahardware, @comentariohardware,
+                        VALUES (@IdCodigoAcceso, @codigo_usuario, @computadora, @fallared, @comentariored, @fallahardware, @comentariohardware,
                                @fallasoftware, @comentariosoftware, NOW()"
-                            + (conAviso ? ", @equipos" : "") + (conLlegada ? ", NOW()" : "") + @"
-                        FROM DUAL
-                        WHERE NOT EXISTS (SELECT 1 FROM registros_bitacoras WHERE fk_codigo_accesos = @IdCodigoAcceso AND fk_usuario = @codigo_usuario)", conexion))
+                            + (conAviso ? ", @equipos" : "") + (conLlegada ? ", NOW()" : "") + ")", conexion))
                     {
                         cmdInsertar.Parameters.AddWithValue("@equipos", equiposSinInternet ?? "");
                         cmdInsertar.Parameters.AddWithValue("@IdCodigoAcceso", idSesion);

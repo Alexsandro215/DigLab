@@ -4386,7 +4386,7 @@ namespace DigLab.conexion
                         if (!propias)
                         {
                             dia.Ayuda = c.EsResto
-                                ? "Sus estudiantes registraron en la sesión de su franja, antes de que la clase se recortara."
+                                ? "Sus estudiantes registraron en la sesión de su franja, antes de que la clase se recortara o se alargara."
                                 : "Sus estudiantes llegaron antes y registraron en la sesión de la clase anterior del mismo docente (código fijo).";
                         }
 

@@ -1587,17 +1587,28 @@ namespace DigLab.Vigilante
         private static extern bool AdjustTokenPrivileges(IntPtr token, bool quitarTodos,
             ref TOKEN_PRIVILEGES nuevas, int tamano, IntPtr anteriores, IntPtr devuelto);
 
+        /// <summary>
+        /// Lo que lee la persona, con su acento (escrito \u00f3 porque este archivo es ASCII); el log, en
+        /// ASCII. Con "Suspender" en Mantenimiento no se reinicia: se cierra su sesion (AlTerminarLaClase),
+        /// como lo dice DigLab.
+        /// </summary>
+        private static string TextoDelAviso(string hora, bool suspender)
+        {
+            return "Tu sesi\u00f3n en este equipo termina a las " + hora + " y entonces "
+                + (suspender ? "se cierra sola. " : "el equipo se reinicia. ") + "Guarda tu trabajo y cierra tus programas.";
+        }
+
         private void EnviarAviso(SesionActiva sesion)
         {
             string titulo = "DigLab";
             string hora = sesion.FinLocal.ToString("HH:mm");
-            // Lo que lee la persona va con su acento (escrito \u00f3 porque este archivo es ASCII); el log, en ASCII.
-            string mensaje = "Tu sesi\u00f3n en este equipo termina a las " + hora + " y entonces el equipo se reinicia. "
-                + "Guarda tu trabajo y cierra tus programas.";
+            bool suspender = SuspenderAlTerminarAhora;
+            string mensaje = TextoDelAviso(hora, suspender);
 
             if (simular)
             {
-                Log.Aviso("SIMULACION: aqui se avisaria en la sesion " + sesion.SesionWindows + " que la suya termina a las " + hora + ".");
+                Log.Aviso("SIMULACION: aqui se avisaria en la sesion " + sesion.SesionWindows + " que la suya termina a las " + hora
+                    + (suspender ? " y se cierra sola." : " y el equipo se reinicia."));
                 return;
             }
 

@@ -11,8 +11,8 @@
         pendiente y el log dice por que;
       - sin "Los cambios de horario aplican desde una fecha": reemplazo
         completo (la otra se quita) y parcial (en medio: se parte en dos), lo
-        que queda por asignar ('desplazada'), y el choque con la misma persona
-        docente en otro laboratorio, que sigue sin dejar guardar;
+        que queda por asignar ('desplazada'), y la misma persona docente en otro
+        laboratorio, que desde la 1.4.3 tambien se quita alla;
       - que se resuelva solo al ponerle horas a la clase, en parte y del todo
         (lo mas antiguo primero), tambien con "Cambiar horas" que anade tiempo;
       - "Quitar horas" con Si (queda 'quitada') y con No (nada pendiente), y
@@ -316,14 +316,35 @@ try {
     Ver '... B tiene 13:00-14:00' ((FranjasDe $cB) -eq 'PRUEBA FA 1 08:00-10:00; PRUEBA FA 1 13:00-14:00') (FranjasDe $cB)
     Ver '... y a A le falta 1 h mas' ((PendientesDe $cA) -eq '120/pendiente/desplazada; 60/pendiente/desplazada') (PendientesDe $cA)
 
-    Write-Host "`n== La misma persona docente en otro laboratorio: sigue sin dejar ==" -ForegroundColor Cyan
+    # Desde la 1.4.3 (pedido del 2026-12-01: "que lo haga directo, advirtiendo que se
+    # cancelara"), ya no choca: a la otra se le quita alla. Al terminar se deja como estaba,
+    # para que lo que sigue no dependa de esto.
+    Write-Host "`n== La misma persona docente en otro laboratorio: se le quita alla (1.4.3) ==" -ForegroundColor Cyan
     $y = Franja $cC $lab2 '18:00:00' '19:00:00'
     $x3 = Franja $cA $lab1 '18:00:00' '19:00:00'
     $r = Plan $null $cB $lab1 '18:00' '19:00' $null
-    Ver 'PlanDeReemplazo dice el bloqueo (misma persona docente)' ($r.Ok -and "$($r.Valor.Bloqueo)" -match 'misma persona docente' -and "$($r.Valor.Bloqueo)" -match 'PRUEBA FA 2') "$($r.Valor.Bloqueo)"
+    if (Bien 'PlanDeReemplazo (B sobre A, con C en el otro laboratorio)' $r) {
+        $q = @($r.Valor.Quitadas)
+        Ver '... quita las dos, sin bloqueo' ($q.Count -eq 2 -and $r.Valor.Bloqueo -eq $null) "quitadas=$($q.Count) bloqueo=$($r.Valor.Bloqueo)"
+        $deOtro = @($q | Where-Object { $_.OtroLaboratorio })
+        Ver "... la del otro laboratorio dice donde y por que: '$(if ($deOtro.Count) { $deOtro[0].Describir() })'" ($deOtro.Count -eq 1 -and $deOtro[0].FranjaId -eq $y -and
+            $deOtro[0].Describir() -match ', en PRUEBA FA 2: la misma persona docente$')
+    }
     $pendientesAntes = PendientesDe $cA
-    Falla 'PonerClaseReemplazando choca (B y C son de la misma docente)' (Poner $cB $lab1 '18:00' '19:00' $null) 'InvalidOperationException' 'misma persona docente'
-    Ver '... A sigue entera y no queda nada pendiente de eso' ("$(Uno "SELECT CONCAT(TIME_FORMAT(hora_inicio, '%H:%i'), '-', TIME_FORMAT(hora_fin, '%H:%i')) FROM horarios WHERE idhorarios = $x3")" -eq '18:00-19:00' -and (PendientesDe $cA) -eq $pendientesAntes)
+    $ultimoPendiente = [int](Uno 'SELECT IFNULL(MAX(idhoras_por_asignar), 0) FROM horas_por_asignar')
+    $ultimoCambio = $(if ($conHistorial) { [int](Uno 'SELECT IFNULL(MAX(idhistorial_cambios), 0) FROM historial_cambios') } else { 0 })
+    $r = Poner $cB $lab1 '18:00' '19:00' $null
+    Bien 'PonerClaseReemplazando (B y C son de la misma docente)' $r | Out-Null
+    Ver '... A y C ya no tienen esas horas' ("$(Uno "SELECT COUNT(*) FROM horarios WHERE idhorarios IN ($x3, $y)")" -eq '0') "$(FranjasDe $cA) / $(FranjasDe $cC)"
+    Ver '... y a cada una le falta 1 h' ((PendientesDe $cA) -eq "$pendientesAntes; 60/pendiente/desplazada" -and (PendientesDe $cC) -eq '60/pendiente/desplazada') "$(PendientesDe $cA) / $(PendientesDe $cC)"
+    if ($conHistorial) {
+        Ver '... en el historial, la de C dice con quien se cruza y por que' ([int](Uno "SELECT COUNT(*) FROM historial_cambios WHERE idhistorial_cambios > $ultimoCambio AND laboratorio_id = $lab2 AND descripcion LIKE '%Se cruza con%en PRUEBA FA 1%la misma persona docente%'") -eq 1)
+        $null = Sql "DELETE FROM historial_cambios WHERE idhistorial_cambios > $ultimoCambio"
+    }
+    $null = Sql "DELETE FROM horas_por_asignar WHERE idhoras_por_asignar > $ultimoPendiente"
+    if ($r.Ok) { $null = Sql "DELETE FROM horarios WHERE idhorarios = $($r.Valor.FranjaId)" }
+    $y = Franja $cC $lab2 '18:00:00' '19:00:00'
+    $x3 = Franja $cA $lab1 '18:00:00' '19:00:00'
 
     Write-Host "`n== Se resuelve solo (lo mas antiguo primero) ==" -ForegroundColor Cyan
     $r = Poner $cA $lab2 '06:00' '07:00' $null
@@ -417,7 +438,6 @@ try {
         $reemplazos = $(if ($conVigencia) { 6 } else { 4 })
         Ver "cada reemplazo dice que la reemplaza ($reemplazos)" ((Historial "tipo = 'franja' AND descripcion LIKE '%La reemplaza%'") -eq $reemplazos) "$(Historial "tipo = 'franja' AND descripcion LIKE '%La reemplaza%'")"
         Ver 'y la nueva dice en lugar de quien' ((Historial "tipo = 'franja' AND accion = 'alta' AND descripcion LIKE '%En lugar de%'") -ge $(if ($conVigencia) { 4 } else { 2 }))
-        Ver 'el choque no dejo nada' ((Historial "laboratorio_id = $lab1 AND descripcion LIKE '%18:00 a 19:00%'") -eq 0)
     }
 
     if (-not $SinConsulta) {

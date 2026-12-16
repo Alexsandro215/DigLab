@@ -223,6 +223,16 @@ namespace DigLab.conexion
         }
     }
 
+    /// <summary>Lo ya registrado en la sesion de una franja una fecha (ObtenerRegistrosDeFranjas).</summary>
+    public class RegistrosDeFranja
+    {
+        public int FranjaId;
+        public DateTime Fecha;
+        public int Bitacoras;
+        /// <summary>Asistencias que dio su docente (db/22), sin las anuladas.</summary>
+        public int Dadas;
+    }
+
     /// <summary>Un tramo de horas de un dia: "09:00-10:00".</summary>
     public class TramoHorario
     {
@@ -737,6 +747,103 @@ namespace DigLab.conexion
         internal static string YaTieneRegistros(int dadas)
         {
             return dadas > 0 ? "ya tiene bitácoras registradas o asistencias que dio su docente" : "ya tiene bitácoras registradas";
+        }
+
+        /// <summary>
+        /// "ya tiene 1 bitácora (no se borra)", "ya tiene 2 bitácoras y asistencias que dio su
+        /// docente (no se borran)": lo que se avisa de una clase antes de que un cambio de un dia
+        /// la tape (1.4.4). Se puede hacer, pero sabiendo que ya se estaba dando. Null si nada.
+        /// </summary>
+        internal static string QueYaTiene(int bitacoras, int dadas)
+        {
+            if (bitacoras <= 0 && dadas <= 0)
+            {
+                return null;
+            }
+
+            string cuantas = bitacoras <= 0 ? "" : bitacoras == 1 ? "1 bitácora" : bitacoras + " bitácoras";
+            string asistencias = dadas <= 0 ? "" : "asistencias que dio su docente";
+            return "ya tiene " + cuantas + (cuantas.Length > 0 && asistencias.Length > 0 ? " y " : "") + asistencias
+                + (bitacoras == 1 && dadas <= 0 ? " (no se borra)" : " (no se borran)");
+        }
+
+        /// <summary>
+        /// Lo registrado en las sesiones (ca) que cumplen esa condicion, como columnas
+        /// "bitacoras" y "dadas" (las asistencias que dio su docente sin las anuladas, db/22;
+        /// sin la 22, 0). s es la franja de la sesion, si la tiene.
+        /// </summary>
+        private static string RegistrosDe(bool conDadas, string condicion)
+        {
+            const string Sesiones = " INNER JOIN codigos_accesos ca ON ca.idcodigos_accesos = r.fk_codigo_accesos"
+                + " LEFT JOIN horarios s ON s.idhorarios = ca.horarios_idhorarios WHERE ";
+            return "(SELECT COUNT(*) FROM registros_bitacoras r" + Sesiones + condicion + ") AS bitacoras, "
+                + (conDadas ? "(SELECT COUNT(*) FROM asistencias_dadas r" + Sesiones + condicion + " AND r.activa = 1) AS dadas" : "0 AS dadas");
+        }
+
+        /// <summary>RegistrosDe la sesion de la franja h en @Fecha.</summary>
+        private static string RegistrosDeLaFranja(bool conDadas)
+        {
+            return RegistrosDe(conDadas, "ca.horarios_idhorarios = h.idhorarios AND ca.fecha = @Fecha");
+        }
+
+        /// <summary>
+        /// RegistrosDe la sesion de la extra x en @Fecha y de la franja que continua (la regla de
+        /// Continua): en una clase recortada o alargada ya empezada, sus estudiantes registraron
+        /// en la de su franja, que quedo cancelada.
+        /// </summary>
+        private static string RegistrosDeLaExtra(bool conDadas)
+        {
+            return RegistrosDe(conDadas, "ca.fecha = @Fecha AND (ca.horario_excepciones_id = x.idhorario_excepciones"
+                + " OR (s.clases_idclases = x.clases_idclases AND s.laboratorios_idlaboratorios = x.laboratorios_idlaboratorios"
+                + " AND (s.hora_inicio = x.hora_inicio OR (s.hora_inicio <= x.hora_inicio AND s.hora_fin >= x.hora_fin))))");
+        }
+
+        /// <summary>", que ya tiene 2 bitácoras (no se borran)" con las columnas de RegistrosDe, o "".</summary>
+        private static string ComaQueYaTiene(MySqlDataReader reader)
+        {
+            string queTiene = QueYaTiene(Convert.ToInt32(reader["bitacoras"]), Convert.ToInt32(reader["dadas"]));
+            return queTiene == null ? "" : ", que " + queTiene;
+        }
+
+        /// <summary>
+        /// Lo ya registrado en las sesiones de las franjas de ese laboratorio entre esas fechas
+        /// (solo las que tienen algo): lo que un cambio de un dia avisa antes de hacerlo.
+        /// </summary>
+        public List<RegistrosDeFranja> ObtenerRegistrosDeFranjas(DateTime desde, DateTime hasta, int idLaboratorio)
+        {
+            List<RegistrosDeFranja> lista = new List<RegistrosDeFranja>();
+            using (MySqlConnection conexion = mconexion.GetConexion())
+            {
+                bool conDadas = Esquema.AsistenciaDada(conexion);
+                using (MySqlCommand comando = new MySqlCommand(@"
+                    SELECT ca.horarios_idhorarios AS franja, ca.fecha,
+                           (SELECT COUNT(*) FROM registros_bitacoras rb WHERE rb.fk_codigo_accesos = ca.idcodigos_accesos) AS bitacoras,
+                           " + (conDadas ? "(SELECT COUNT(*) FROM asistencias_dadas ad WHERE ad.fk_codigo_accesos = ca.idcodigos_accesos AND ad.activa = 1)" : "0") + @" AS dadas
+                    FROM codigos_accesos ca
+                    INNER JOIN horarios h ON h.idhorarios = ca.horarios_idhorarios
+                    WHERE h.laboratorios_idlaboratorios = @Lab AND ca.fecha BETWEEN @Desde AND @Hasta
+                      AND " + ConRegistros(conDadas, "ca"), conexion))
+                {
+                    comando.Parameters.AddWithValue("@Lab", idLaboratorio);
+                    comando.Parameters.AddWithValue("@Desde", desde.Date);
+                    comando.Parameters.AddWithValue("@Hasta", hasta.Date);
+                    using (MySqlDataReader reader = comando.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            lista.Add(new RegistrosDeFranja
+                            {
+                                FranjaId = Convert.ToInt32(reader["franja"]),
+                                Fecha = Convert.ToDateTime(reader["fecha"]).Date,
+                                Bitacoras = Convert.ToInt32(reader["bitacoras"]),
+                                Dadas = Convert.ToInt32(reader["dadas"])
+                            });
+                        }
+                    }
+                }
+            }
+
+            return lista;
         }
 
         /// <summary>
@@ -3382,7 +3489,8 @@ namespace DigLab.conexion
         /// <summary>
         /// Lo que hay a esas horas ese dia en este laboratorio (franjas que se dan y no estan
         /// canceladas, y sesiones extra), sin esa franja: lo que un cambio de un dia le quitaria.
-        /// "AB12c Redes - 5A (Ana Ruiz, 08:00-10:00)". Vacia si nada.
+        /// "AB12c Redes - 5A (Ana Ruiz, 08:00-10:00)"; si ya se registro algo en ella, con
+        /// ", que ya tiene 2 bitácoras (no se borran)" (QueYaTiene). Vacia si nada.
         /// </summary>
         public List<string> OcupadoEseDia(int idLaboratorio, DateTime fecha, TimeSpan inicio, TimeSpan fin, int sinFranja)
         {
@@ -3390,9 +3498,10 @@ namespace DigLab.conexion
             using (MySqlConnection conexion = mconexion.GetConexion())
             {
                 bool conVigencia = Esquema.VigenciaDeFranjas(conexion);
+                bool conDadas = Esquema.AsistenciaDada(conexion);
                 using (MySqlCommand comando = new MySqlCommand(@"
                     SELECT c.codigo, m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor,
-                           h.hora_inicio AS inicio, h.hora_fin AS fin, 0 AS extra
+                           h.hora_inicio AS inicio, h.hora_fin AS fin, 0 AS extra, " + RegistrosDeLaFranja(conDadas) + @"
                     FROM horarios h
                     INNER JOIN clases c   ON c.idclases = h.clases_idclases
                     INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
@@ -3405,7 +3514,7 @@ namespace DigLab.conexion
                                        WHERE y.tipo = 'cancelada' AND y.horarios_idhorarios = h.idhorarios AND y.fecha = @Fecha)
                     UNION ALL
                     SELECT c.codigo, m.nombre_materia, g.nombre_grupo, CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno),
-                           x.hora_inicio, x.hora_fin, 1
+                           x.hora_inicio, x.hora_fin, 1, " + RegistrosDeLaExtra(conDadas) + @"
                     FROM horario_excepciones x
                     INNER JOIN clases c   ON c.idclases = x.clases_idclases
                     INNER JOIN usuarios u ON u.idusuarios = c.usuarios_idusuarios
@@ -3423,7 +3532,7 @@ namespace DigLab.conexion
                         {
                             ocupado.Add((Convert.ToInt32(reader["extra"]) == 1 ? "sesión extra de " : "") + Texto(reader, "codigo") + " " + Texto(reader, "nombre_materia")
                                 + " - " + Texto(reader, "nombre_grupo") + " (" + Texto(reader, "profesor").Trim() + ", "
-                                + Hora(reader.GetTimeSpan("inicio")) + "-" + Hora(reader.GetTimeSpan("fin")) + ")");
+                                + Hora(reader.GetTimeSpan("inicio")) + "-" + Hora(reader.GetTimeSpan("fin")) + ")" + ComaQueYaTiene(reader));
                         }
                     }
                 }
@@ -3604,7 +3713,8 @@ namespace DigLab.conexion
         /// Lo que una sesion extra de esa clase cancelaria ese dia en OTROS laboratorios
         /// (AplicarExcepcion con cancelarEnOtros), para avisarlo antes: franjas que se dan ese
         /// dia y no estan canceladas, y sesiones extra, de la misma clase, persona docente o
-        /// grupo, que se cruzan con esas horas. "CISCO: AB12c Redes - 5A (Ana Ruiz, 08:00-10:00)".
+        /// grupo, que se cruzan con esas horas. "CISCO: AB12c Redes - 5A (Ana Ruiz, 08:00-10:00)";
+        /// si ya se registro algo en ella, con ", que ya tiene 2 bitácoras (no se borran)".
         /// Vacia si nada. InvalidOperationException (AvisoDeLaboratorioAjeno) si alguno es de un
         /// laboratorio que la sesion no puede tocar (opcion A: de otro grupo).
         /// </summary>
@@ -3620,11 +3730,12 @@ namespace DigLab.conexion
             using (MySqlConnection conexion = mconexion.GetConexion())
             {
                 bool conVigencia = Esquema.VigenciaDeFranjas(conexion);
+                bool conDadas = Esquema.AsistenciaDada(conexion);
                 const string Otros = "(c.idclases = @ClaseQueEntra OR c.usuarios_idusuarios = @ProfesorQueEntra OR c.grupos_idgrupos = @GrupoQueEntra)";
                 using (MySqlCommand comando = new MySqlCommand(@"
                     SELECT l.nombre_laboratorio AS laboratorio, c.codigo, m.nombre_materia, g.nombre_grupo,
                            CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno) AS profesor, h.hora_inicio AS inicio, h.hora_fin AS fin, 0 AS extra,
-                           h.laboratorios_idlaboratorios AS lab_id
+                           h.laboratorios_idlaboratorios AS lab_id, " + RegistrosDeLaFranja(conDadas) + @"
                     FROM horarios h
                     INNER JOIN clases c       ON c.idclases = h.clases_idclases
                     INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
@@ -3639,7 +3750,7 @@ namespace DigLab.conexion
                     UNION ALL
                     SELECT l.nombre_laboratorio, c.codigo, m.nombre_materia, g.nombre_grupo,
                            CONCAT_WS(' ', u.nombre, u.apellido_paterno, u.apellido_materno), x.hora_inicio, x.hora_fin, 1,
-                           x.laboratorios_idlaboratorios
+                           x.laboratorios_idlaboratorios, " + RegistrosDeLaExtra(conDadas) + @"
                     FROM horario_excepciones x
                     INNER JOIN clases c       ON c.idclases = x.clases_idclases
                     INNER JOIN usuarios u     ON u.idusuarios = c.usuarios_idusuarios
@@ -3668,7 +3779,7 @@ namespace DigLab.conexion
                                 ajenoQue = que;
                             }
 
-                            cruces.Add(Texto(reader, "laboratorio") + ": " + que);
+                            cruces.Add(Texto(reader, "laboratorio") + ": " + que + ComaQueYaTiene(reader));
                         }
                     }
 
@@ -5587,7 +5698,7 @@ namespace DigLab.conexion
                 {
                     // Un resto que aun no termina (ContarRecortadas solo ve los que ya
                     // pasaron): sus alumnos ya registraron en la sesion de su franja.
-                    otra = franjasConBitacoras[ClaveDeClaseDia(clase)].FirstOrDefault(f => f.Inicio <= clase.Inicio && f.Fin >= clase.Fin);
+                    otra = franjasConBitacoras[ClaveDeClaseDia(clase)].FirstOrDefault(f => Continua(f, clase));
                     clase.BitacorasEnOtra = otra == null ? 0 : otra.Bitacoras;
                 }
 
@@ -5605,7 +5716,8 @@ namespace DigLab.conexion
         /// <summary>
         /// Marca como resto (ClaseDelCalendario.EsResto) cada extra que cae dentro
         /// de una franja cancelada ese dia de su misma clase y laboratorio: lo que
-        /// le quedo al recortarla (AplicarExcepcion). Se puso con la hora de ese
+        /// le quedo al recortarla (AplicarExcepcion), o la misma clase alargada ese
+        /// dia (MoverUnDia; Continua). Se puso con la hora de ese
         /// momento, a veces con la clase ya empezada o ya pasada, asi que no se
         /// juzga como "puesta despues de su hora".
         /// </summary>
@@ -5614,8 +5726,22 @@ namespace DigLab.conexion
             ILookup<string, ClaseDelCalendario> canceladas = calendario.Clases.Where(c => !c.EsExtra && c.Cancelada).ToLookup(ClaveDeClaseDia);
             foreach (ClaseDelCalendario extra in calendario.Clases.Where(c => c.EsExtra))
             {
-                extra.EsResto = canceladas[ClaveDeClaseDia(extra)].Any(f => f.Inicio <= extra.Inicio && f.Fin >= extra.Fin);
+                extra.EsResto = canceladas[ClaveDeClaseDia(extra)].Any(f => Continua(f, extra));
             }
+        }
+
+        /// <summary>
+        /// Si esa extra es lo que quedo de la franja cancelada: un resto dentro de sus horas, o la
+        /// misma clase alargada ese dia (MoverUnDia), que empieza a su hora y termina despues.
+        /// </summary>
+        internal static bool Continua(TimeSpan franjaInicio, TimeSpan franjaFin, TimeSpan extraInicio, TimeSpan extraFin)
+        {
+            return franjaInicio == extraInicio || (franjaInicio <= extraInicio && franjaFin >= extraFin);
+        }
+
+        private static bool Continua(ClaseDelCalendario franja, ClaseDelCalendario extra)
+        {
+            return Continua(franja.Inicio, franja.Fin, extra.Inicio, extra.Fin);
         }
 
         /// <summary>
@@ -5628,7 +5754,7 @@ namespace DigLab.conexion
             ILookup<string, ClaseDelCalendario> canceladas = calendario.Clases.Where(c => !c.EsExtra && c.Cancelada && c.Bitacoras > 0).ToLookup(ClaveDeClaseDia);
             foreach (ClaseDelCalendario resto in calendario.Clases.Where(c => c.EsResto && c.SinBitacorasPropias).ToList())
             {
-                ClaseDelCalendario franja = canceladas[ClaveDeClaseDia(resto)].FirstOrDefault(c => c.Inicio <= resto.Inicio && c.Fin >= resto.Fin);
+                ClaseDelCalendario franja = canceladas[ClaveDeClaseDia(resto)].FirstOrDefault(c => Continua(c, resto));
                 if (franja != null)
                 {
                     resto.BitacorasEnOtra = franja.Bitacoras;

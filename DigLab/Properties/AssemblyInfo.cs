@@ -74,5 +74,10 @@ using System.Runtime.InteropServices;
 // misma clase, persona docente o grupo en otro laboratorio se quita con aviso en lugar de no dejar (todas las semanas: queda
 // en "Falta asignar"; un dia: se cancela ese dia); y en Horarios y Proximo ciclo, jalar la flecha de abajo de una clase la
 // alarga o acorta, y arrastrarla desde su nombre la mueve (solo ese dia o todas las semanas). Sin migracion.
-[assembly: AssemblyVersion("1.4.3.0")]
-[assembly: AssemblyFileVersion("1.4.3.0")]
+// 1.4.4: de las pruebas de estres y de seguridad del 2026-12-15: guardar la bitacora ya no bloquea a los demas equipos (se
+// revisa sin bloquear y la llave unica de db/03 rechaza la repetida), y el archivo de la sesion marcado como de solo lectura
+// se puede reemplazar y borrar (el vigilante no se quedaba con la siguiente persona). De las pruebas de los horarios: una
+// clase alargada ya empezada cuenta con sus bitacoras (Faltas, Alertas, Estadisticas y el panel del docente), se avisa
+// cuantas tiene una clase antes de taparla con otra, y el aviso del vigilante dice si se reinicia o se cierra. Sin migracion.
+[assembly: AssemblyVersion("1.4.4.0")]
+[assembly: AssemblyFileVersion("1.4.4.0")]
