@@ -428,12 +428,14 @@ Pedido: «las actualizaciones ya no serán desde ADMIN, será desde el master; e
 - **Auditorías del 2026-11-24.** Hubo dos, y lo que encontraron está arreglado. Se probó en la copia local (MySQL) y en el SQL Server local con la 2.0. En la 2.0 (rama `sql-server`) va lo mismo.
 - **Diseño en Figma:** Fig 154, 155 y 165 al día, y Fig 166 nueva (quitar un laboratorio del grupo).
 
-### 1u. DigLab 1.4.4: lo que salió de las pruebas de estrés y de seguridad (2026-12-16, sin publicar; sin migración)
+### 1u. DigLab 1.4.4: lo que salió de las pruebas de estrés y de seguridad (2026-12-16, con instalador, sin publicar; sin migración)
 
 **Hecho:**
 
 - **Guardar la bitácora ya no bloquea a los demás equipos.** Antes, el INSERT revisaba en la misma orden si ya existía (`INSERT ... SELECT ... WHERE NOT EXISTS`) y, con 150 equipos a la vez, MariaDB 5.5 cancelaba unos por otros (interbloqueos): más de la mitad pasaba a la cola y la última llegaba al minuto o a los dos. Ahora se revisa con una lectura aparte (Consultas.YaRegistrada) y se inserta directo; la repetida la rechaza la llave única `uq_bitacora_codigo_usuario` (db/03). Igual en ColaBitacoras. Medido con 5 vueltas de cada prueba: 3,905 de 3,905 bitácoras en la base, sin interbloqueos, y la última de los 150 equipos en 1 segundo como mucho.
 - **El archivo de la sesión marcado como de solo lectura** (SesionActiva) ya se puede reemplazar y borrar. Antes, si alguien lo marcaba así, el vigilante no se enteraba de la siguiente persona. Los 15 casos del vigilante, bien (simulados).
+
+**Instalador:** `instalador\DigLab-Setup.exe`, armado el 2026-12-16 con Inno Setup 7.1.1 desde una copia limpia del commit. Con el programa que lleva dentro pasaron las seis pruebas de horarios y los 15 casos del vigilante (simulados). No se ha instalado en ningún equipo.
 
 **Antes de publicarla:** comprobar, solo leyendo, que la base de la escuela tiene la llave `uq_bitacora_codigo_usuario`: la db/03 no la pone si ya había bitácoras repetidas, y sin ella nada rechaza dos iguales que lleguen en el mismo instante. La 1.4.3 no se publicó, así que la 1.4.4 lleva también sus cambios de horarios.
 
